@@ -10,7 +10,7 @@ UPDATE "trip_lines" SET "quantity_typed" = true
 WHERE "id" IN (
 	SELECT ("payload"->>'line_id')::uuid
 	FROM "events"
-	WHERE "kind" = 'trip_changed'
+	WHERE "kind"::text = 'trip_changed'
 		AND "payload"->>'line_id' IS NOT NULL
 		AND jsonb_typeof("payload"->'before') = 'object'
 		AND jsonb_typeof("payload"->'after') = 'object'
