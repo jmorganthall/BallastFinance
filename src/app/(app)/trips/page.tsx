@@ -68,6 +68,7 @@ import {
   type TripStage,
 } from '@/domain'
 import { TravelerFields } from './traveler-fields'
+import { CarFields } from './car-fields'
 import { ParkCalendar } from './park-calendar'
 import { ExploreSection } from './explore'
 
@@ -157,7 +158,7 @@ export default async function TripsPage({
     drive: driveParam,
   } = await searchParams
   const { engine } = await requireEngine()
-  const [trips, prices, home, blackouts, today, daysOff, schoolYears, calendarSources, pendingCalendar, horizonMonths, weekWeights, outlookUrl, waitParkNames, pendingCrowds] =
+  const [trips, prices, home, blackouts, today, daysOff, schoolYears, calendarSources, pendingCalendar, horizonMonths, weekWeights, outlookUrl, waitParkNames, pendingCrowds, carOptions] =
     await Promise.all([
       engine.listTrips(),
       engine.referencePrices(),
@@ -173,6 +174,7 @@ export default async function TripsPage({
       engine.outlookUrl(),
       engine.waitParkNames(),
       engine.pendingCrowdPull(),
+      engine.newTripCarOptions(),
     ])
   const readerOn = readerEnabled()
   const open = trips.filter((t) => !t.retiredAt)
@@ -350,18 +352,9 @@ export default async function TripsPage({
                 </p>
               ) : null}
               <TravelerFields />
-              <div className="grid grid-cols-2 gap-4">
-                <label className="block text-sm font-medium">
-                  Car, miles per gallon
-                  <input name="car_mpg" inputMode="numeric" placeholder="25" className={input} />
-                </label>
-                <label className="block text-sm font-medium">
-                  Seats
-                  <input name="car_seats" inputMode="numeric" placeholder="7" className={input} />
-                </label>
-              </div>
+              <CarFields options={carOptions} car="" seats="" />
               <p className="text-xs text-[var(--color-ink-soft)]">
-                The car is only for pricing the drive. Leave it blank if you would fly.
+                The car is only for pricing the drive. Pick no car if you would fly.
                 {home
                   ? homeIsLocated(home)
                     ? ` Home is ${home.label}, from the settings below.`

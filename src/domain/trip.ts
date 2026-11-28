@@ -20,6 +20,7 @@
 import { addDays, compareDates, maxDate, minDate, type CivilDate } from './dates'
 import { ceilDiv, ceilToWholeDollars, parseAmountOrNull, type Cents } from './money'
 import { INTAKE_CONTRACT_VERSION, type PackageIntake } from './intake'
+import { isValidMpg, mpgWords, type Asset } from './equity'
 import type { Id } from './types'
 
 export class TripDataError extends Error {}
@@ -66,9 +67,111 @@ export function homeIsLocated(home: HomeLocation | null | undefined): home is Lo
   )
 }
 
-export interface TripCar {
-  mpg: number
-  seats: number
+/**
+ * The car a trip drives (D67). Normally one of the household's own vehicles
+ * (an asset of kind vehicle), whose stated miles per gallon the fuel figure
+ * reads, so a better figure on the vehicle reprices every trip that drives
+ * it. A trip made before vehicles carried miles per gallon keeps the figure
+ * typed on it (`typed`) until someone picks a vehicle; nothing new is typed
+ * that way. Seats are the trip's own fact either way.
+ */
+export type TripCar =
+  | { source: 'vehicle'; vehicleId: Id; seats: number }
+  | { source: 'typed'; mpg: number; seats: number }
+
+/** What a trip reads from the vehicle it drives. */
+export type TripVehicle = Pick<Asset, 'id' | 'name' | 'kind' | 'state' | 'cityMpg' | 'highwayMpg'>
+
+/** Seats a car takes when nobody says: a five-seat car. */
+export const DEFAULT_CAR_SEATS = 5
+
+/**
+ * The miles per gallon the drive is priced at (D67). The drive to the parks
+ * is a long road trip, nearly all of it on the interstate, so the vehicle's
+ * highway figure is the one that fits. With only a city figure stated, the
+ * city figure is used: it is the lower of the two on any car that burns
+ * fuel, so the plan sets aside more, never less (the household's rounding
+ * rule). A trip with a figure typed before D67 keeps that figure.
+ */
+export type TripFuelEconomy =
+  | { state: 'no_car' }
+  | { state: 'no_mpg'; vehicleName: string }
+  | { state: 'known'; mpg: number; basis: 'highway' | 'city' | 'typed'; vehicleName: string | null }
+
+export function tripFuelEconomy(car: TripCar | null, vehicle: TripVehicle | null): TripFuelEconomy {
+  if (!car) return { state: 'no_car' }
+  if (car.source === 'typed') return { state: 'known', mpg: car.mpg, basis: 'typed', vehicleName: null }
+  if (!vehicle || vehicle.id !== car.vehicleId) throw new TripDataError('The trip drives a vehicle that was not found.')
+  if (vehicle.highwayMpg !== null) return { state: 'known', mpg: vehicle.highwayMpg, basis: 'highway', vehicleName: vehicle.name }
+  if (vehicle.cityMpg !== null) return { state: 'known', mpg: vehicle.cityMpg, basis: 'city', vehicleName: vehicle.name }
+  return { state: 'no_mpg', vehicleName: vehicle.name }
+}
+
+/** The trip's car in a sentence, for the trip's summary line. */
+export function tripCarSentence(car: TripCar | null, economy: TripFuelEconomy): string {
+  if (!car || economy.state === 'no_car') return 'No car on this trip.'
+  if (economy.state === 'no_mpg') {
+    return `Car: ${economy.vehicleName}, ${car.seats} seats. It has no miles per gallon yet, so the fuel waits.`
+  }
+  if (economy.basis === 'typed') return `Car: ${economy.mpg} mpg (typed on this trip), ${car.seats} seats.`
+  return `Car: ${economy.vehicleName}, ${economy.mpg} mpg ${economy.basis}, ${car.seats} seats.`
+}
+
+/** One entry in the trip form's car picker. */
+export interface TripCarOption {
+  /** What the form posts: a vehicle's id, `typed` for the figure typed before D67, or empty for no car. */
+  value: string
+  label: string
+}
+
+/**
+ * The car picker (D67): no car, every vehicle the household still owns, the
+ * vehicle the trip drives even if it has since been sold, and the figure
+ * typed on an older trip while it is still the trip's.
+ */
+export function tripCarOptions(car: TripCar | null, vehicles: readonly TripVehicle[]): TripCarOption[] {
+  const shown = vehicles.filter(
+    (v) => v.kind === 'vehicle' && (v.state === 'owned' || (car?.source === 'vehicle' && car.vehicleId === v.id)),
+  )
+  const options: TripCarOption[] = [{ value: '', label: 'No car (we would fly)' }]
+  for (const v of shown) {
+    const mpg = mpgWords(v)
+    options.push({ value: v.id, label: `${v.name}${v.state === 'sold' ? ' (sold)' : ''}: ${mpg === null ? 'no miles per gallon yet' : mpg}` })
+  }
+  if (car?.source === 'typed') options.push({ value: 'typed', label: `Keep the ${car.mpg} mpg typed on this trip` })
+  return options
+}
+
+/** What the trip form's car boxes start at. */
+export function tripCarFormValues(car: TripCar | null): { car: string; seats: string } {
+  if (!car) return { car: '', seats: '' }
+  return { car: car.source === 'vehicle' ? car.vehicleId : 'typed', seats: String(car.seats) }
+}
+
+/**
+ * The car boxes as posted. `typed` keeps the trip's own figure, which the
+ * engine checks is still the trip's: a typed figure is never new (D67).
+ */
+export type TripCarChoice =
+  | { pick: 'none' }
+  | { pick: 'vehicle'; vehicleId: Id; seats: number }
+  | { pick: 'typed'; seats: number }
+
+export function parseTripCarChoice(carBox: string, seatsBox: string): TripCarChoice {
+  const value = carBox.trim()
+  if (value === '') return { pick: 'none' }
+  const seatsText = seatsBox.trim()
+  const seats = seatsText === '' ? DEFAULT_CAR_SEATS : Number(seatsText)
+  if (!Number.isInteger(seats) || seats < 1 || seats > 15) throw new TripDataError('The car needs a number of seats.')
+  return value === 'typed' ? { pick: 'typed', seats } : { pick: 'vehicle', vehicleId: value, seats }
+}
+
+/** The car a posted choice makes, given the trip's car before (null on a new trip). */
+export function tripCarFromChoice(choice: TripCarChoice, before: TripCar | null): TripCar | null {
+  if (choice.pick === 'none') return null
+  if (choice.pick === 'vehicle') return { source: 'vehicle', vehicleId: choice.vehicleId, seats: choice.seats }
+  if (before?.source !== 'typed') throw new TripDataError('Pick one of your vehicles for the car.')
+  return { source: 'typed', mpg: before.mpg, seats: choice.seats }
 }
 
 /**
@@ -326,7 +429,7 @@ export function validateTripInputs(input: {
     if (!['adult', 'child', 'infant'].includes(t.band)) throw new TripDataError(`"${t.name}" needs an age band.`)
   }
   if (input.car) {
-    if (!Number.isInteger(input.car.mpg) || input.car.mpg < 1 || input.car.mpg > 200) throw new TripDataError('The car needs miles per gallon, like 28.')
+    if (input.car.source === 'typed' && !isValidMpg(input.car.mpg)) throw new TripDataError('The car needs miles per gallon, like 28.')
     if (!Number.isInteger(input.car.seats) || input.car.seats < 1 || input.car.seats > 15) throw new TripDataError('The car needs a number of seats.')
   }
 }
@@ -523,6 +626,8 @@ export interface DefaultLinesContext {
   drive?: DriveEstimate | null
   gasPrice?: GasPrice | null
   maxDriveMinutes?: number
+  /** The vehicle the trip drives, when it drives one of the household's (D67). */
+  vehicle?: TripVehicle | null
   today: CivilDate
 }
 
@@ -579,17 +684,24 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
 
   // Getting there.
   if (choices.travel === 'drive') {
-    if (drive && gas && trip.car) {
+    const economy = tripFuelEconomy(trip.car, context.vehicle ?? null)
+    if (drive && gas && economy.state === 'known') {
+      const mpgNote =
+        economy.basis === 'typed' ? `${economy.mpg} mpg` : `${economy.mpg} mpg ${economy.basis} (${economy.vehicleName})`
       push({
         category: 'travel',
         label: 'Fuel, there and back',
         quantity: 1,
-        unitAmountCents: fuelCents({ roundTripMiles: drive.miles * 2, mpg: trip.car.mpg, centsPerGallon: gas.centsPerGallon }),
+        unitAmountCents: fuelCents({ roundTripMiles: drive.miles * 2, mpg: economy.mpg, centsPerGallon: gas.centsPerGallon }),
         dueDate: due(start),
         source: 'fetched',
         asOf: minDate(drive.fetchedOn, gas.observationDate),
-        note: `${Math.round(drive.miles * 2)} miles at ${trip.car.mpg} mpg, gas ${(gas.centsPerGallon / 100).toFixed(2)}/gal`,
+        note: `${Math.round(drive.miles * 2)} miles at ${mpgNote}, gas ${(gas.centsPerGallon / 100).toFixed(2)}/gal`,
       })
+    } else if (economy.state === 'no_mpg') {
+      typed('travel', 'Fuel, there and back', 1, start, `Add miles per gallon to ${economy.vehicleName} under What could we buy? to fill this in`)
+    } else if (economy.state === 'no_car') {
+      typed('travel', 'Fuel, there and back', 1, start, 'Pick the car on the trip to fill this in')
     } else {
       typed('travel', 'Fuel, there and back', 1, start, 'Check the drive and the gas price to fill this in')
     }

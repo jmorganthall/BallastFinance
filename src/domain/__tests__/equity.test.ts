@@ -28,6 +28,8 @@ function asset(overrides: Partial<Asset> = {}): Asset {
     valueCents: 50_000_000,
     valueAsOf: TODAY,
     sellingCostBasisPoints: 700,
+    cityMpg: null,
+    highwayMpg: null,
     state: 'owned',
     ...overrides,
   }

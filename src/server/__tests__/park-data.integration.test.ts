@@ -252,7 +252,7 @@ describeDb('park data', () => {
   })
 
   it('a calendar month comes back with mixed horizons and sources, the tapped day has its hours, and the freshness is the newest fetch', async () => {
-    await engine.typeCrowdLevel((await engine.createTrip({ name: 'Disney', startDate: '2026-10-19', endDate: '2026-10-25', travelers: [{ name: 'Josh', band: 'adult' }], car: null })).id, { date: '2026-10-21', park: 'magic_kingdom', level: 2 })
+    await engine.typeCrowdLevel((await engine.createTrip({ name: 'Disney', startDate: '2026-10-19', endDate: '2026-10-25', travelers: [{ name: 'Josh', band: 'adult' }], car: { pick: 'none' } })).id, { date: '2026-10-21', park: 'magic_kingdom', level: 2 })
     const month = await engine.calendarMonth('2026-10')
     expect(month.label).toBe('October 2026')
     const cell = (date: string) => month.weeks.flat().find((c) => c?.date === date)!
@@ -268,7 +268,7 @@ describeDb('park data', () => {
   })
 
   it("the calendar carries the household's trips not put away, and each park's own figure on a day (D54)", async () => {
-    const away = await engine.createTrip({ name: 'Put away', startDate: '2026-10-05', endDate: '2026-10-07', travelers: [{ name: 'Josh', band: 'adult' }], car: null })
+    const away = await engine.createTrip({ name: 'Put away', startDate: '2026-10-05', endDate: '2026-10-07', travelers: [{ name: 'Josh', band: 'adult' }], car: { pick: 'none' } })
     await engine.retireTrip(away.id)
     const month = await engine.calendarMonth('2026-10')
     const cell = (date: string) => month.weeks.flat().find((c) => c?.date === date)!
@@ -301,7 +301,7 @@ describeDb('park data', () => {
         .then((rows) => rows.map((r) => r.payload as { day_id?: string; trip_id: string; before: { park: string; plan: { parkChosen: boolean } } | null; after: { park: string; plan: { parkChosen: boolean } } | null }).filter((e) => e.day_id && e.trip_id === tripId))
 
     beforeAll(async () => {
-      tripId = (await engine.createTrip({ name: 'Which park', startDate: '2026-10-26', endDate: '2026-10-31', travelers: [{ name: 'Josh', band: 'adult' }], car: null })).id
+      tripId = (await engine.createTrip({ name: 'Which park', startDate: '2026-10-26', endDate: '2026-10-31', travelers: [{ name: 'Josh', band: 'adult' }], car: { pick: 'none' } })).id
       // Every park a 5, except: EPCOT 2 on the 27th and 28th, Animal Kingdom 3 on the 29th.
       const typed = days.flatMap((date) => PARKS.map((park) => ({ date, park, level: (date === '2026-10-27' || date === '2026-10-28') && park === 'epcot' ? 2 : date === '2026-10-29' && park === 'animal_kingdom' ? 3 : 5 })))
       await engine.recordCrowdLevels(typed, { destination: 'wdw', source: 'typed', fetchedOn: TODAY })

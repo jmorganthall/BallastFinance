@@ -239,6 +239,13 @@
       "when": 1795895489367,
       "tag": "0033_points_charts",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795897292127,
+      "tag": "0034_trip_car_from_vehicle",
+      "breakpoints": true
     }
   ]
 }

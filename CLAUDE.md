@@ -501,6 +501,18 @@ principles, and they are non-negotiable.
   sourced figure a person stated, and a typed figure is never overwritten by
   the drive or gas-price fetch. The cushion and the price tag are computed,
   never stored.
+- **A trip's car is one of the household's vehicles** (D67, proposed in
+  `docs/superpowers/specs/2026-11-28-trip-car-from-vehicle-design.md`;
+  migration 0034). Miles per gallon lives on the vehicle, city and highway
+  apart (`assets.city_mpg` / `highway_mpg`, null on a home, 1 to 200), typed
+  under What could we buy?. A trip stores `vehicle_id` and `car_seats`; the
+  drive is priced at the vehicle's highway figure, or its city figure when
+  only that is stated (`tripFuelEconomy`). A better figure on the vehicle
+  reprices every open trip that drives it, in the same transaction. A trip
+  that had miles per gallon typed on it before D67 keeps it in
+  `car_typed_mpg` until a vehicle is picked; removing a vehicle copies the
+  figure it priced at onto its trips, so no fuel figure moves. A vehicle a
+  trip drives cannot become a home.
 - **A trip is planned here, not only priced** (PRD §16, D22–D24, rev 37).
   `trip_days`, `trip_reservations` and `trip_tasks` are the module's own
   planning facts (migration 0012); every edit is a `trip_changed` event with
@@ -924,7 +936,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1054 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1171 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
