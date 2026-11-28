@@ -19,7 +19,17 @@ import {
   saveHomeBuyingAction,
   updateAssetAction,
 } from '@/server/actions'
-import { dollarsForInput, homeBuyingFormValuesOf, percentForInput, parseAmountOrNull, valueFreshness, type HomeCost } from '@/domain'
+import {
+  dollarsForInput,
+  homeBuyingFormValuesOf,
+  mpgForInput,
+  percentForInput,
+  parseAmountOrNull,
+  valueFreshness,
+  vehicleMpgSentence,
+  type Asset,
+  type HomeCost,
+} from '@/domain'
 
 export const dynamic = 'force-dynamic'
 
@@ -207,6 +217,7 @@ export default async function EquityPage({
                 {freshness.stale ? `, ${freshness.ageDays} days ago` : ''}), less{' '}
                 <Money cents={row.sellingCostCents} /> to sell, less <Money cents={row.owedCents} /> owed
                 {row.debts.length > 0 ? ` on ${row.debts.map((d) => d.name).join(' and ')}` : ''}.
+                {row.asset.kind === 'vehicle' ? ` ${vehicleMpgSentence(row.asset)}` : ''}
               </p>
               <AssetEditor
                 asset={row.asset}
@@ -250,6 +261,7 @@ export default async function EquityPage({
                   Agent and closing costs. Leave blank for 7% on a home and 0% on a vehicle.
                 </span>
               </label>
+              <MpgFields city="" highway="" note="A vehicle only. A trip that drives it prices its fuel from these." />
               <button type="submit" className={primaryButton}>
                 Add it
               </button>
@@ -390,12 +402,31 @@ function CostParts({ cost }: { cost: HomeCost }) {
   )
 }
 
+/** A vehicle's two miles-per-gallon boxes (D67). Blank means not stated. */
+function MpgFields({ city, highway, note }: { city: string; highway: string; note: string }) {
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-4">
+        <label className="block text-sm font-medium">
+          City mpg
+          <input name="city_mpg" inputMode="numeric" defaultValue={city} placeholder="19" className={input} />
+        </label>
+        <label className="block text-sm font-medium">
+          Highway mpg
+          <input name="highway_mpg" inputMode="numeric" defaultValue={highway} placeholder="27" className={input} />
+        </label>
+      </div>
+      <span className="mt-1 block text-xs text-[var(--color-ink-soft)]">{note}</span>
+    </div>
+  )
+}
+
 function AssetEditor({
   asset,
   valueBox,
   sellingBox,
 }: {
-  asset: { id: string; name: string; state: string }
+  asset: Pick<Asset, 'id' | 'name' | 'state' | 'kind' | 'cityMpg' | 'highwayMpg'>
   valueBox: string
   sellingBox: string
 }) {
@@ -416,6 +447,13 @@ function AssetEditor({
           Cost of selling, %
           <input name="selling_cost" inputMode="decimal" defaultValue={sellingBox} className={input} />
         </label>
+        {asset.kind === 'vehicle' ? (
+          <MpgFields
+            city={mpgForInput(asset.cityMpg)}
+            highway={mpgForInput(asset.highwayMpg)}
+            note="From the window sticker or fueleconomy.gov. A trip that drives it prices the drive at the highway figure."
+          />
+        ) : null}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" name="sold" defaultChecked={asset.state === 'sold'} /> We&apos;ve sold it
         </label>

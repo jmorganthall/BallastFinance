@@ -96,8 +96,11 @@ import {
   type TripTask,
   type VariantChoices,
   weightsSentence,
+  tripCarFormValues,
+  tripCarSentence,
 } from '@/domain'
 import { TravelerFields } from '../traveler-fields'
+import { CarFields } from '../car-fields'
 import { ParkCalendar } from '../park-calendar'
 
 export const dynamic = 'force-dynamic'
@@ -369,7 +372,7 @@ export default async function TripPage({
             ) : null}
           </p>
           <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
-            {trip.car ? `Car: ${trip.car.mpg} mpg, ${trip.car.seats} seats.` : 'No car on this trip.'}{' '}
+            {tripCarSentence(trip.car, view.fuelEconomy)}{' '}
             {trip.home
               ? homeIsLocated(trip.home)
                 ? `Home: ${trip.home.label}.`
@@ -396,16 +399,7 @@ export default async function TripPage({
                   </label>
                 </div>
                 <TravelerFields initial={trip.travelers} />
-                <div className="grid grid-cols-2 gap-4">
-                  <label className="block text-sm font-medium">
-                    Car, miles per gallon
-                    <input name="car_mpg" inputMode="numeric" defaultValue={trip.car?.mpg ?? ''} className={input} />
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Seats
-                    <input name="car_seats" inputMode="numeric" defaultValue={trip.car?.seats ?? ''} className={input} />
-                  </label>
-                </div>
+                <CarFields options={view.carOptions} {...tripCarFormValues(trip.car)} />
                 <p className="text-xs text-[var(--color-ink-soft)]">
                   Changing who is going or the dates re-counts every part. Figures you typed stay as you typed them; days
                   that are still in the trip keep their plans.

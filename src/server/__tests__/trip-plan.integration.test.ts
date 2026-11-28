@@ -53,6 +53,7 @@ describeDb('planning a trip', () => {
   afterAll(async () => {
     for (const id of [householdId, otherHouseholdId].filter(Boolean)) {
       await db.delete(schema.trips).where(eq(schema.trips.householdId, id))
+      await db.delete(schema.assets).where(eq(schema.assets.householdId, id))
     }
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.destination, 'wdw'))
     await client?.end()
@@ -78,7 +79,8 @@ describeDb('planning a trip', () => {
   it('a failed lookup keeps the address with no point, and a trip made then cannot measure the drive until it resolves', async () => {
     await engine.setHomeAddress({ address: 'Nowhere Lane', geocode: null, geocodedOn: TODAY })
     expect(await engine.homeLocation()).toMatchObject({ address: 'Nowhere Lane', latitude: null, longitude: null, resolvedName: null, geocodedOn: null })
-    const trip = await engine.createTrip({ name: 'Disney 2027', startDate: '2027-06-12', endDate: '2027-06-18', travelers, car: { mpg: 25, seats: 7 } })
+    const minivan = await engine.createAsset({ name: 'Minivan', kind: 'vehicle', valueCents: 2_000_000, highwayMpg: 25 })
+    const trip = await engine.createTrip({ name: 'Disney 2027', startDate: '2027-06-12', endDate: '2027-06-18', travelers, car: { pick: 'vehicle', vehicleId: minivan.id, seats: 7 } })
     tripId = trip.id
     expect(trip.home).toMatchObject({ address: 'Nowhere Lane', latitude: null })
     await expect(engine.recordDriveEstimate(tripId, { miles: 1_000, minutes: 900, fetchedOn: TODAY })).rejects.toThrow('not been found on the map')
@@ -271,12 +273,12 @@ describeDb('planning a trip', () => {
     await expect(other.typeCrowdLevel(tripId, { date: '2027-06-14', park: 'epcot', level: 1 })).rejects.toThrow(EngineError)
     expect(await other.comingUpTripTasks()).toEqual([])
     // A day id from this trip under the other household's trip is refused too.
-    const theirs = await other.createTrip({ name: 'Theirs', startDate: '2027-06-06', endDate: '2027-06-08', travelers, car: null })
+    const theirs = await other.createTrip({ name: 'Theirs', startDate: '2027-06-06', endDate: '2027-06-08', travelers, car: { pick: 'none' } })
     await expect(other.updateTripDay(theirs.id, day.id, { park: 'epcot' })).rejects.toThrow('No such day')
   })
 
   it('the home screen gets the next three undone to-dos across open trips, soonest first, with the trip name', async () => {
-    const soon = await engine.createTrip({ name: 'Weekend', startDate: '2026-11-07', endDate: '2026-11-08', travelers, car: null })
+    const soon = await engine.createTrip({ name: 'Weekend', startDate: '2026-11-07', endDate: '2026-11-08', travelers, car: { pick: 'none' } })
     const coming = await engine.comingUpTripTasks(3)
     expect(coming).toHaveLength(3)
     expect(coming.map((t) => t.dueOn)).toEqual([...coming.map((t) => t.dueOn)].sort())

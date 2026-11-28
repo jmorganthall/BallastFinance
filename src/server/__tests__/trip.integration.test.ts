@@ -53,17 +53,20 @@ describeDb('the trip planner', () => {
       await db.delete(schema.trips).where(eq(schema.trips.householdId, id))
       await db.delete(schema.lineItems).where(eq(schema.lineItems.householdId, id))
       await db.delete(schema.packages).where(eq(schema.packages.householdId, id))
+      // After the trips: a trip's car points at the vehicle.
+      await db.delete(schema.assets).where(eq(schema.assets.householdId, id))
     }
     await client?.end()
   })
 
   it('starts a trip with home copied in, and prices two ways of doing it from the usual figures', async () => {
+    const minivan = await engine.createAsset({ name: 'Minivan', kind: 'vehicle', valueCents: 2_000_000, cityMpg: 19, highwayMpg: 25 })
     const trip = await engine.createTrip({
       name: 'Disney 2027',
       startDate: '2027-06-12',
       endDate: '2027-06-18',
       travelers,
-      car: { mpg: 25, seats: 7 },
+      car: { pick: 'vehicle', vehicleId: minivan.id, seats: 7 },
     })
     tripId = trip.id
     expect(trip.home).toEqual({ label: 'Home', latitude: 41.8781, longitude: -87.6298 })
@@ -239,7 +242,7 @@ describeDb('the trip planner', () => {
   })
 
   it('a send with nothing priced is refused by intake with problems, not a crash', async () => {
-    const empty = await engine.createTrip({ name: 'Someday', startDate: '2027-01-02', endDate: '2027-01-02', travelers: [{ name: 'Bo', band: 'infant' }], car: null })
+    const empty = await engine.createTrip({ name: 'Someday', startDate: '2027-01-02', endDate: '2027-01-02', travelers: [{ name: 'Bo', band: 'infant' }], car: { pick: 'none' } })
     const v = await engine.addVariant(empty.id, { name: 'Just looking', choices: { travel: 'fly', lodging: 'rental', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 0 } })
     // Airport rides and parking still price from the usual figures; clear them so nothing is left.
     for (const line of (await engine.tripView(empty.id))!.variants[0]!.lines) {
@@ -258,7 +261,7 @@ describeDb('the trip planner', () => {
     await engine.setReferencePrices(prices.map((p) => (p.key === adult.key ? { ...p, amountCents: 12_500, asOf: TODAY } : p)))
     expect((await engine.referencePrices()).find((p) => p.key === adult.key)?.amountCents).toBe(12_500)
 
-    const trip = await engine.createTrip({ name: 'Disney 2028', startDate: '2028-03-04', endDate: '2028-03-08', travelers, car: null })
+    const trip = await engine.createTrip({ name: 'Disney 2028', startDate: '2028-03-04', endDate: '2028-03-08', travelers, car: { pick: 'none' } })
     await engine.addVariant(trip.id, { name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 3 } })
     const lines = (await engine.tripView(trip.id))!.variants[0]!.lines
     expect(lines.find((l) => l.label === 'Park tickets, adults')).toMatchObject({ quantity: 6, unitAmountCents: 12_500 })
@@ -270,7 +273,7 @@ describeDb('the trip planner', () => {
   })
 
   it('refuses what the database would never hold', async () => {
-    await expect(engine.createTrip({ name: 'Backwards', startDate: '2027-06-12', endDate: '2027-06-11', travelers, car: null })).rejects.toThrow()
+    await expect(engine.createTrip({ name: 'Backwards', startDate: '2027-06-12', endDate: '2027-06-11', travelers, car: { pick: 'none' } })).rejects.toThrow()
     await expect(engine.recordGasPrice({ centsPerGallon: 5, observationDate: TODAY })).rejects.toThrow()
     await expect(engine.recordDriveEstimate(tripId, { miles: 0, minutes: 1, fetchedOn: TODAY })).rejects.toThrow()
   })

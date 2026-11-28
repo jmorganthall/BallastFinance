@@ -225,6 +225,9 @@ import {
   validateReferencePrices,
   validateTripInputs,
   variantPrice,
+  tripCarFromChoice,
+  tripCarOptions,
+  tripFuelEconomy,
   type DefaultLine,
   type DriveEstimate,
   type GasPrice,
@@ -233,7 +236,11 @@ import {
   type Traveler,
   type Trip,
   type TripCar,
+  type TripCarChoice,
+  type TripCarOption,
   type TripDestination,
+  type TripFuelEconomy,
+  type TripVehicle,
   type TripLine,
   type TripLineCategory,
   type TripVariant,
@@ -639,6 +646,12 @@ export interface TripView {
   drive: DriveEstimate | null
   gasPrice: GasPrice | null
   maxDriveMinutes: number
+  /** The vehicle the trip drives, when it drives one of the household's (D67). */
+  vehicle: TripVehicle | null
+  /** The miles per gallon the drive is priced at, and where it came from (D67). */
+  fuelEconomy: TripFuelEconomy
+  /** What the car picker offers on this trip. */
+  carOptions: TripCarOption[]
 }
 
 /**
@@ -3371,12 +3384,17 @@ export class Engine {
     /** Absent: the usual figure for the kind, which the form shows first. */
     sellingCostBasisPoints?: number
     valueAsOf?: CivilDate
+    /** A vehicle's stated miles per gallon (D67); absent or null is not stated. */
+    cityMpg?: number | null
+    highwayMpg?: number | null
   }): Promise<Asset> {
     const name = input.name.trim()
     if (!name) throw new EngineError('A home or vehicle needs a name')
     const sellingCostBasisPoints =
       input.sellingCostBasisPoints ?? DEFAULT_SELLING_COST_BASIS_POINTS[input.kind]
-    validateAssetInputs({ valueCents: input.valueCents, sellingCostBasisPoints })
+    const cityMpg = input.cityMpg ?? null
+    const highwayMpg = input.highwayMpg ?? null
+    validateAssetInputs({ valueCents: input.valueCents, sellingCostBasisPoints, kind: input.kind, cityMpg, highwayMpg })
 
     return this.db.transaction(async (tx) => {
       const [row] = await tx
@@ -3389,6 +3407,8 @@ export class Engine {
           valueAsOf: input.valueAsOf ?? this.today(),
           sellingCostBasisPoints,
           state: 'owned',
+          cityMpg,
+          highwayMpg,
         })
         .returning()
       if (!row) throw new EngineError('Could not add it')
@@ -3411,7 +3431,15 @@ export class Engine {
    */
   async updateAsset(
     assetId: Id,
-    patch: Partial<{ name: string; kind: AssetKind; valueCents: Cents; sellingCostBasisPoints: number; state: AssetState }>,
+    patch: Partial<{
+      name: string
+      kind: AssetKind
+      valueCents: Cents
+      sellingCostBasisPoints: number
+      state: AssetState
+      cityMpg: number | null
+      highwayMpg: number | null
+    }>,
   ): Promise<void> {
     const today = this.today()
     await this.db.transaction(async (tx) => {
@@ -3422,13 +3450,19 @@ export class Engine {
       if (!row) throw new EngineError('No such home or vehicle in this household')
       const before = toAsset(row)
       const revalued = patch.valueCents !== undefined && patch.valueCents !== before.valueCents
-      const after: Asset = {
+      const merged: Asset = {
         ...before,
         ...patch,
         name: (patch.name ?? before.name).trim(),
         valueAsOf: revalued ? today : before.valueAsOf,
       }
+      // Only a vehicle has miles per gallon: one changed to a home drops it (the event keeps it).
+      const after: Asset = merged.kind === 'vehicle' ? merged : { ...merged, cityMpg: null, highwayMpg: null }
       if (!after.name) throw new EngineError('A home or vehicle needs a name')
+      const driving = await this.tripsDriving(tx, assetId)
+      if (after.kind !== 'vehicle' && driving.length > 0) {
+        throw new EngineError(`${before.name} is the car on ${driving.map((t) => t.name).join(' and ')}, so it stays a vehicle.`)
+      }
       validateAssetInputs(after)
 
       await tx
@@ -3440,6 +3474,8 @@ export class Engine {
           valueAsOf: after.valueAsOf,
           sellingCostBasisPoints: after.sellingCostBasisPoints,
           state: after.state,
+          cityMpg: after.cityMpg,
+          highwayMpg: after.highwayMpg,
         })
         .where(eq(assetsTable.id, assetId))
 
@@ -3451,10 +3487,22 @@ export class Engine {
         source: 'manual',
         payload: { asset_id: assetId, before: assetEventShape(before), after: assetEventShape(after) },
       })
+
+      // A better figure on the vehicle reprices every open trip that drives it (D67).
+      if (after.cityMpg !== before.cityMpg || after.highwayMpg !== before.highwayMpg) {
+        for (const trip of driving) {
+          if (trip.packageId || trip.retiredAt) continue
+          await this.refreshFetchedLinesIn(tx, trip)
+        }
+      }
     })
   }
 
-  /** Remove one entered by mistake. Its debts stay, unlinked; the event keeps what it said. */
+  /**
+   * Remove one entered by mistake. Its debts stay, unlinked; the event keeps
+   * what it said. A trip that drove it keeps the miles per gallon it was
+   * priced at, as a figure on the trip (D67), so no fuel figure moves.
+   */
   async removeAsset(assetId: Id): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [row] = await tx
@@ -3462,6 +3510,16 @@ export class Engine {
         .from(assetsTable)
         .where(and(eq(assetsTable.id, assetId), eq(assetsTable.householdId, this.householdId)))
       if (!row) throw new EngineError('No such home or vehicle in this household')
+      const vehicle = toAsset(row)
+      for (const trip of await this.tripsDriving(tx, assetId)) {
+        const economy = tripFuelEconomy(trip.car, vehicle)
+        const car: TripCar | null =
+          trip.car && economy.state === 'known' ? { source: 'typed', mpg: economy.mpg, seats: trip.car.seats } : null
+        const after: Trip = { ...trip, car }
+        await tx.update(tripsTable).set(tripCarColumns(car)).where(eq(tripsTable.id, trip.id))
+        await this.recordTripChange(tx, { trip_id: trip.id, before: tripEventShape(trip), after: tripEventShape(after) })
+        if (!trip.packageId && !trip.retiredAt) await this.rebuildVariants(tx, after)
+      }
       await tx.insert(events).values({
         householdId: this.householdId,
         kind: 'asset_removed',
@@ -3642,14 +3700,17 @@ export class Engine {
   async tripView(tripId: Id): Promise<TripView | null> {
     const [trip] = (await this.listTrips()).filter((t) => t.id === tripId)
     if (!trip) return null
-    const [variants, referencePrices, buffer, drive, gas, maxDriveMinutes] = await Promise.all([
+    const [variants, referencePrices, buffer, drive, gas, maxDriveMinutes, vehicles] = await Promise.all([
       this.variantsWithLines(tripId),
       this.referencePrices(),
       this.bufferCents(),
       this.driveEstimate(trip),
       this.gasPrice(),
       this.maxDriveMinutes(),
+      this.listAssets(),
     ])
+    const car = trip.car
+    const vehicle = car?.source === 'vehicle' ? (vehicles.find((v) => v.id === car.vehicleId) ?? null) : null
     const percent = contingencyBasisPoints(referencePrices)
     return {
       trip,
@@ -3663,7 +3724,15 @@ export class Engine {
       drive,
       gasPrice: gas,
       maxDriveMinutes,
+      vehicle,
+      fuelEconomy: tripFuelEconomy(trip.car, vehicle),
+      carOptions: tripCarOptions(trip.car, vehicles),
     }
+  }
+
+  /** The car picker on a new trip (D67): no car, or one of the vehicles the household owns. */
+  async newTripCarOptions(): Promise<TripCarOption[]> {
+    return tripCarOptions(null, await this.listAssets())
   }
 
   async createTrip(input: {
@@ -3672,16 +3741,19 @@ export class Engine {
     startDate: CivilDate
     endDate: CivilDate
     travelers: Traveler[]
-    car: TripCar | null
+    /** Which car, picked on the form (D67). A new trip drives a vehicle or none. */
+    car: TripCarChoice
     /** Days laid out by Explore's "Plan this" (D55 (7)); absent, the usual cut. */
     layout?: readonly LaidOutDay[] | null
   }): Promise<Trip> {
     const name = input.name.trim()
     const travelers = input.travelers.map((t) => ({ name: t.name.trim(), band: t.band }))
-    validateTripInputs({ ...input, name, travelers })
+    const car = tripCarFromChoice(input.car, null)
+    validateTripInputs({ ...input, name, travelers, car })
     const today = this.today()
     const home = await this.homeLocation()
     return this.db.transaction(async (tx) => {
+      if (car?.source === 'vehicle') await this.vehicleFor(tx, car.vehicleId)
       const [row] = await tx
         .insert(tripsTable)
         .values({
@@ -3692,7 +3764,7 @@ export class Engine {
           endDate: input.endDate,
           travelers,
           home,
-          car: input.car,
+          ...tripCarColumns(car),
           createdAt: today,
         })
         .returning()
@@ -3722,17 +3794,20 @@ export class Engine {
    */
   async updateTrip(
     tripId: Id,
-    patch: Partial<{ name: string; startDate: CivilDate; endDate: CivilDate; travelers: Traveler[]; car: TripCar | null; home: HomeLocation | null }>,
+    patch: Partial<{ name: string; startDate: CivilDate; endDate: CivilDate; travelers: Traveler[]; car: TripCarChoice; home: HomeLocation | null }>,
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       const before = await this.tripForWrite(tx, tripId)
+      const { car: carChoice, ...rest } = patch
       const after: Trip = {
         ...before,
-        ...patch,
+        ...rest,
+        car: carChoice ? tripCarFromChoice(carChoice, before.car) : before.car,
         name: (patch.name ?? before.name).trim(),
         travelers: (patch.travelers ?? before.travelers).map((t) => ({ name: t.name.trim(), band: t.band })),
       }
       validateTripInputs(after)
+      if (after.car?.source === 'vehicle') await this.vehicleFor(tx, after.car.vehicleId)
       if (after.home) validateHomeLocation(after.home)
       await tx
         .update(tripsTable)
@@ -3741,7 +3816,7 @@ export class Engine {
           startDate: after.startDate,
           endDate: after.endDate,
           travelers: after.travelers,
-          car: after.car,
+          ...tripCarColumns(after.car),
           home: after.home,
         })
         .where(eq(tripsTable.id, tripId))
@@ -3815,7 +3890,7 @@ export class Engine {
         .returning()
       if (!row) throw new EngineError('Could not add it')
       const variant = toVariant(row)
-      const lines = await this.buildLines(trip, variant, [])
+      const lines = await this.buildLines(tx, trip, variant, [])
       await this.replaceLines(tx, variant.id, lines)
       await this.recordTripChange(tx, { trip_id: tripId, variant_id: variant.id, before: null, after: variantEventShape(variant) })
       await this.refreshTimeline(tx, trip)
@@ -3834,7 +3909,7 @@ export class Engine {
       await this.recordTripChange(tx, { trip_id: tripId, variant_id: variantId, before: variantEventShape(before), after: variantEventShape(after) })
       if (patch.choices) {
         const existing = await this.linesOf(tx, variantId)
-        await this.replaceLines(tx, variantId, await this.buildLines(trip, after, existing))
+        await this.replaceLines(tx, variantId, await this.buildLines(tx, trip, after, existing))
         await this.refreshTimeline(tx, trip)
       }
     })
@@ -6056,14 +6131,15 @@ export class Engine {
   }
 
   /** The default parts for a way of doing it, with the person's typed figures and added parts carried over. */
-  private async buildLines(trip: Trip, variant: TripVariant, existing: readonly TripLine[]): Promise<DefaultLine[]> {
-    const [referencePrices, drive, gas, maxDriveMinutes] = await Promise.all([
+  private async buildLines(tx: Conn, trip: Trip, variant: TripVariant, existing: readonly TripLine[]): Promise<DefaultLine[]> {
+    const [referencePrices, drive, gas, maxDriveMinutes, vehicle] = await Promise.all([
       this.referencePrices(),
       this.driveEstimate(trip),
       this.gasPrice(),
       this.maxDriveMinutes(),
+      this.vehicleOfTrip(tx, trip),
     ])
-    const fresh = defaultLines(trip, variant, { referencePrices, drive, gasPrice: gas, maxDriveMinutes, today: this.today() })
+    const fresh = defaultLines(trip, variant, { referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, today: this.today() })
     // Default parts carry their typed figures over by name; added parts come along as they are.
     const kept = keepTypedLines(
       existing.filter((l) => l.sort < ADDED_LINE_SORT),
@@ -6115,7 +6191,7 @@ export class Engine {
     const variants = (await tx.select().from(tripVariantsTable).where(eq(tripVariantsTable.tripId, trip.id))).map(toVariant)
     for (const variant of variants) {
       const existing = await this.linesOf(tx, variant.id)
-      await this.replaceLines(tx, variant.id, await this.buildLines(trip, variant, existing))
+      await this.replaceLines(tx, variant.id, await this.buildLines(tx, trip, variant, existing))
     }
   }
 
@@ -6129,24 +6205,55 @@ export class Engine {
     await this.db.transaction(async (tx) => {
       const trip = await this.tripInHousehold(tx, tripId)
       if (trip.packageId || trip.retiredAt) return
-      const variants = (await tx.select().from(tripVariantsTable).where(eq(tripVariantsTable.tripId, tripId))).map(toVariant)
-      for (const variant of variants) {
-        if (variant.choices.travel !== 'drive') continue
-        const existing = await this.linesOf(tx, variant.id)
-        await this.replaceLines(tx, variant.id, await this.buildLines(trip, variant, existing))
-        const before = existing.find((l) => l.source === 'fetched') ?? null
-        const after = (await this.linesOf(tx, variant.id)).find((l) => l.source === 'fetched') ?? null
-        if (after && after.unitAmountCents !== before?.unitAmountCents) {
-          await this.recordTripChange(tx, {
-            trip_id: tripId,
-            variant_id: variant.id,
-            line_id: after.id,
-            before: before ? lineEventShape(before) : null,
-            after: lineEventShape(after),
-          })
-        }
-      }
+      await this.refreshFetchedLinesIn(tx, trip)
     })
+  }
+
+  /** The body of refreshFetchedLines, inside a transaction the caller holds (a vehicle's new mpg, D67). */
+  private async refreshFetchedLinesIn(tx: Conn, trip: Trip): Promise<void> {
+    const tripId = trip.id
+    const variants = (await tx.select().from(tripVariantsTable).where(eq(tripVariantsTable.tripId, tripId))).map(toVariant)
+    for (const variant of variants) {
+      if (variant.choices.travel !== 'drive') continue
+      const existing = await this.linesOf(tx, variant.id)
+      await this.replaceLines(tx, variant.id, await this.buildLines(tx, trip, variant, existing))
+      const before = existing.find((l) => l.source === 'fetched') ?? null
+      const after = (await this.linesOf(tx, variant.id)).find((l) => l.source === 'fetched') ?? null
+      if (after ? after.unitAmountCents !== before?.unitAmountCents || after.note !== before?.note : before !== null) {
+        await this.recordTripChange(tx, {
+          trip_id: tripId,
+          variant_id: variant.id,
+          line_id: after ? after.id : before!.id,
+          before: before ? lineEventShape(before) : null,
+          after: after ? lineEventShape(after) : null,
+        })
+      }
+    }
+  }
+
+  /** The vehicle a trip drives, read where the caller reads (D67); null when it drives none of the household's. */
+  private async vehicleOfTrip(tx: Conn, trip: Trip): Promise<TripVehicle | null> {
+    if (trip.car?.source !== 'vehicle') return null
+    return this.vehicleFor(tx, trip.car.vehicleId)
+  }
+
+  /** A vehicle of this household's, or a refusal: the foreign key alone would accept another household's, or a home. */
+  private async vehicleFor(tx: Conn, vehicleId: Id): Promise<Asset> {
+    const [row] = await tx
+      .select()
+      .from(assetsTable)
+      .where(and(eq(assetsTable.id, vehicleId), eq(assetsTable.householdId, this.householdId)))
+    if (!row || row.kind !== 'vehicle') throw new EngineError('Pick one of your vehicles for the car.')
+    return toAsset(row)
+  }
+
+  /** Every trip of this household that drives this vehicle, plans and put-away trips included. */
+  private async tripsDriving(tx: Conn, vehicleId: Id): Promise<Trip[]> {
+    const rows = await tx
+      .select()
+      .from(tripsTable)
+      .where(and(eq(tripsTable.householdId, this.householdId), eq(tripsTable.vehicleId, vehicleId)))
+    return rows.map(toTrip)
   }
 
   private async recordTripChange(tx: Conn, payload: Record<string, unknown>): Promise<void> {
@@ -6865,6 +6972,8 @@ function toAsset(r: typeof assetsTable.$inferSelect): Asset {
     valueAsOf: r.valueAsOf as CivilDate,
     sellingCostBasisPoints: r.sellingCostBasisPoints,
     state: r.state,
+    cityMpg: r.cityMpg,
+    highwayMpg: r.highwayMpg,
   }
 }
 
@@ -6878,13 +6987,29 @@ function toTrip(r: typeof tripsTable.$inferSelect): Trip {
     endDate: r.endDate as CivilDate,
     travelers: (r.travelers as Traveler[]) ?? [],
     home: (r.home as HomeLocation | null) ?? null,
-    car: (r.car as TripCar | null) ?? null,
+    car: tripCarOf(r),
     chosenVariantId: r.chosenVariantId,
     packageId: r.packageId,
     sentOn: (r.sentOn as CivilDate | null) ?? null,
     createdAt: r.createdAt as CivilDate,
     retiredAt: (r.retiredAt as CivilDate | null) ?? null,
   }
+}
+
+/** The trip's car from its typed columns (D67). The table's checks make these the only shapes. */
+function tripCarOf(r: Pick<typeof tripsTable.$inferSelect, 'vehicleId' | 'carTypedMpg' | 'carSeats'>): TripCar | null {
+  if (r.carSeats === null) return null
+  if (r.vehicleId !== null) return { source: 'vehicle', vehicleId: r.vehicleId, seats: r.carSeats }
+  if (r.carTypedMpg !== null) return { source: 'typed', mpg: r.carTypedMpg, seats: r.carSeats }
+  throw new EngineError('A trip has seats but no car')
+}
+
+/** The columns a trip's car is written to (D67). */
+function tripCarColumns(car: TripCar | null): { vehicleId: Id | null; carTypedMpg: number | null; carSeats: number | null } {
+  if (!car) return { vehicleId: null, carTypedMpg: null, carSeats: null }
+  return car.source === 'vehicle'
+    ? { vehicleId: car.vehicleId, carTypedMpg: null, carSeats: car.seats }
+    : { vehicleId: null, carTypedMpg: car.mpg, carSeats: car.seats }
 }
 
 function toVariant(r: typeof tripVariantsTable.$inferSelect): TripVariant {
@@ -7079,7 +7204,9 @@ function tripEventShape(t: Trip) {
     end_date: t.endDate,
     travelers: t.travelers,
     home: t.home,
-    car: t.car,
+    car: t.car
+      ? { vehicle_id: t.car.source === 'vehicle' ? t.car.vehicleId : null, typed_mpg: t.car.source === 'typed' ? t.car.mpg : null, seats: t.car.seats }
+      : null,
   }
 }
 
@@ -7109,6 +7236,8 @@ function assetEventShape(a: Asset) {
     value_as_of: a.valueAsOf,
     selling_cost_basis_points: a.sellingCostBasisPoints,
     state: a.state,
+    city_mpg: a.cityMpg,
+    highway_mpg: a.highwayMpg,
   }
 }
 
