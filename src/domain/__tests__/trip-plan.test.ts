@@ -48,7 +48,6 @@ import {
   type TripTask,
   monthPageName,
   laidOutParkDays,
-  priceWindowLines,
 } from '../trip-plan'
 import { busynessStep } from '../park-data'
 import { wayLodging, type NightGrid } from '../night-cost'
