@@ -39,6 +39,7 @@ import {
   parseNominatim,
   parseOsrmRoute,
   PARK_LABELS,
+  RESORTINGS_URL,
   type CivilDate,
   type CrowdSource,
   type DayOffInput,
@@ -63,6 +64,27 @@ export function tripFetchEnabled(): boolean {
 /** "BallastFinance/0.3.0 (self-hosted family planner)": who is asking, so a public service can tell. */
 export function userAgent(version: string | undefined = process.env.BALLAST_VERSION): string {
   return `BallastFinance/${version?.trim() || 'dev'} (self-hosted family planner)`
+}
+
+/**
+ * The resortings.com prices-by-month page, fetched (D64 (7), proposed). Off
+ * unless RESORTINGS_FETCH=on: resortings.com's terms (Nov 10, 2026) bar
+ * extracting its price curve into a dataset without a written license from
+ * it, so this is switched on only once that license is in hand. Its
+ * robots.txt allows the page.
+ */
+export function resortingsFetchEnabled(): boolean {
+  return (process.env.RESORTINGS_FETCH ?? 'off').trim().toLowerCase() === 'on'
+}
+
+/** One GET of the page, as a browser would ask for it, with the app's own User-Agent and nothing else. */
+export async function fetchResortingsPage(fetchImpl: typeof fetch = fetch): Promise<{ body: string; url: string }> {
+  const response = await fetchImpl(RESORTINGS_URL, {
+    signal: AbortSignal.timeout(20_000),
+    headers: { accept: 'text/html', 'user-agent': userAgent() },
+  })
+  if (!response.ok) throw new Error(`resortings.com answered ${response.status}`)
+  return { body: await response.text(), url: response.url || RESORTINGS_URL }
 }
 
 /** OSRM takes lon,lat pairs; a swapped pair silently routes across the ocean. */

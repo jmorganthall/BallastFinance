@@ -27,10 +27,12 @@ import {
   discardLodgingPullAction,
   keepLodgingPullAction,
   readLodgingPasteAction,
+  pullLodgingPageAction,
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
 } from '@/server/actions'
 import { readerEnabled } from '@/server/reader'
+import { resortingsFetchEnabled } from '@/server/trip-fetch'
 import {
   addDays,
   crowdPullSummary,
@@ -747,8 +749,19 @@ export default async function TripsPage({
               <a href={RESORTINGS_CREDIT.url} className="underline">
                 resortings.com
               </a>
-              : open its prices-by-month page, copy the whole page and paste it here. It is shown before it is kept.
+              {resortingsFetchEnabled() ? (
+                <>: Ballast reads its prices-by-month page every Monday, and holds it here when the prices moved. It is shown before it is kept.</>
+              ) : (
+                <>: open its prices-by-month page, copy the whole page and paste it here. It is shown before it is kept.</>
+              )}
             </p>
+            {resortingsFetchEnabled() ? (
+              <form action={pullLodgingPageAction} className="mb-4">
+                <button type="submit" className={secondaryButton}>
+                  Read resortings.com now
+                </button>
+              </form>
+            ) : null}
             {lodgingPull ? (
               <div className="mb-4 rounded-xl bg-[var(--color-accent-soft)] p-3 text-sm">
                 <p className="font-semibold">Disney&apos;s rates, as {lodgingPull.label} lists them</p>

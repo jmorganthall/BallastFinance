@@ -1362,6 +1362,13 @@ export async function readLodgingPasteAction(formData: FormData): Promise<void> 
   backToTrips(done.message, 'saved=1', '#night-cost')
 }
 
+export async function pullLodgingPageAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  const done = await tripRefusalOf(() => engine.pullLodgingPage())
+  const message = done.message ?? (done.value?.unchanged ? 'resortings.com has the same prices as last time, so there is nothing new to keep.' : null)
+  backToTrips(message, 'saved=1', '#night-cost')
+}
+
 export async function keepLodgingPullAction(): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(() => engine.keepLodgingPull())
