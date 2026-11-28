@@ -372,6 +372,8 @@ export const DEFAULT_REFERENCE_PRICES: readonly ReferencePrice[] = [
   { key: 'dining_plan_adult_per_night', label: 'Dining plan, adult, per night', amountCents: 6_047, unit: 'per_night', asOf: AS_OF, sourceUrl: 'https://www.disneytouristblog.com/disney-dining-plan-costs-info-tips/' },
   { key: 'dining_plan_child_per_night', label: 'Dining plan, child, per night', amountCents: 2_616, unit: 'per_night', asOf: AS_OF, sourceUrl: 'https://www.disneytouristblog.com/disney-dining-plan-costs-info-tips/' },
   { key: 'dining_out_of_pocket_per_person_per_day', label: 'Food out of pocket, per person per day', amountCents: 7_500, unit: 'per_person_per_day', asOf: AS_OF, sourceUrl: null },
+  // A range of $65 to $105 on the page, by ticket length and start date, before tax: the top of it, so the plan never sets aside too little.
+  { key: 'park_hopper_per_ticket', label: 'Park Hopper, per ticket', amountCents: 10_500, unit: 'per_person', asOf: '2025-10-12', sourceUrl: 'https://touringplans.com/blog/every-regular-disney-world-ticket-price-in-2026/' },
   { key: 'memory_maker_flat', label: 'Memory Maker', amountCents: 18_500, unit: 'flat', asOf: AS_OF, sourceUrl: 'https://disneyworld.disney.go.com/memory-maker/' },
   { key: 'theme_park_parking_per_day', label: 'Theme-park parking, per day', amountCents: 3_500, unit: 'per_day', asOf: AS_OF, sourceUrl: 'https://disneyworld.disney.go.com/guest-services/parking/' },
   { key: 'mco_ride_each_way', label: 'Ride between the airport and the resort, each way', amountCents: 4_500, unit: 'flat', asOf: AS_OF, sourceUrl: 'https://www.uber.com/global/en/r/routes/mco-to-disneys-pop-century-resort/' },

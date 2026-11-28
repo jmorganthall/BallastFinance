@@ -1,0 +1,219 @@
+/**
+ * The trip explorer's options (D68, proposed): the search read from the
+ * address, each part of what a trip costs by car, and the ranking, which
+ * weighs sleeping between options with the same park days.
+ */
+
+import { describe, expect, it } from 'vitest'
+import type { NightCost, NightGrid } from '../night-cost'
+import type { PlacedResort, Resort } from '../resort'
+import { DEFAULT_REFERENCE_PRICES, TripDataError, type ReferencePrice, type TripVehicle } from '../trip'
+import { DEFAULT_TRIP_ADD_ONS, type TripAddOns, type UsualTraveler } from '../trip-party'
+import {
+  exploreOptions,
+  explorerEconomy,
+  explorerSearchFrom,
+  explorerVehicle,
+  lightningLaneParks,
+  partyCosts,
+  travelCost,
+  type ExplorerInput,
+} from '../trip-option'
+
+const TODAY = '2026-10-31'
+const DEFAULTS = { today: TODAY, horizonMonths: 12, parkDays: { min: 3, max: 4 } }
+
+const PARTY: UsualTraveler[] = [
+  { name: 'Josh', band: 'adult', parkHopper: false },
+  { name: 'Shelby', band: 'adult', parkHopper: false },
+  { name: 'Ian', band: 'child', parkHopper: true },
+  { name: 'Baby', band: 'infant', parkHopper: false },
+]
+
+const price = (key: string): number => DEFAULT_REFERENCE_PRICES.find((p) => p.key === key)!.amountCents
+
+describe('the search, from the address', () => {
+  it('is tomorrow to the horizon in the usual shape when the address says nothing', () => {
+    const s = explorerSearchFrom({}, DEFAULTS)
+    expect(s).toEqual({ from: '2026-11-01', to: '2027-10-31', parkDays: { min: 3, max: 4 }, narrowing: {}, underCents: null, definiteOnly: false })
+  })
+
+  it('reads dates, park days, the chips and a ceiling', () => {
+    const s = explorerSearchFrom(
+      { from: '2027-03-01', to: '2027-03-31', parks: '4', brand: 'disney', area: 'magic_kingdom,epcot', tier: 'deluxe', way: 'monorail', under: '$6,000', definite: '1' },
+      DEFAULTS,
+    )
+    expect(s.parkDays).toEqual({ min: 4, max: 4 })
+    expect(s.narrowing).toEqual({ brands: ['disney'], areas: ['magic_kingdom', 'epcot'], tiers: ['deluxe'], modes: ['monorail'] })
+    expect(s.underCents).toBe(600_000)
+    expect(s.definiteOnly).toBe(true)
+  })
+
+  it('refuses what is not a search, in words', () => {
+    expect(() => explorerSearchFrom({ from: '2026-10-01' }, DEFAULTS)).toThrow(TripDataError)
+    expect(() => explorerSearchFrom({ from: '2027-03-10', to: '2027-03-01' }, DEFAULTS)).toThrow(TripDataError)
+    expect(() => explorerSearchFrom({ to: '2028-12-01' }, DEFAULTS)).toThrow(/18 months/)
+    expect(() => explorerSearchFrom({ area: 'downtown' }, DEFAULTS)).toThrow(/"downtown" is not a resort area/)
+    expect(() => explorerSearchFrom({ under: '12.50' }, DEFAULTS)).toThrow(TripDataError)
+    expect(() => explorerSearchFrom({ from: 'March' }, DEFAULTS)).toThrow(TripDataError)
+  })
+})
+
+describe('what the party costs, the same at every resort', () => {
+  const costs = (addOns: Partial<TripAddOns> = {}, prices: readonly ReferencePrice[] = DEFAULT_REFERENCE_PRICES) =>
+    partyCosts({ party: PARTY, addOns: { ...DEFAULT_TRIP_ADD_ONS, ...addOns }, referencePrices: prices }, 4, 6)
+
+  it('prices tickets by band, none under 3', () => {
+    const tickets = costs().find((p) => p.key === 'tickets')!
+    expect(tickets.cents).toBe((2 * price('tickets_adult_per_day') + price('tickets_child_per_day')) * 4)
+    expect(tickets.certainty).toBe('predicted')
+    expect(tickets.detail).toBe('2 adults at $119.00 and 1 child at $114.00 a day, 4 days')
+  })
+
+  it('puts Park Hopper on the tickets the party choice says, never under 3', () => {
+    expect(costs({ parkHopper: 'nobody' }).some((p) => p.key === 'park_hopper')).toBe(false)
+    expect(costs({ parkHopper: 'everyone' }).find((p) => p.key === 'park_hopper')!.cents).toBe(3 * price('park_hopper_per_ticket'))
+    expect(costs({ parkHopper: 'per_person' }).find((p) => p.key === 'park_hopper')!.cents).toBe(price('park_hopper_per_ticket'))
+  })
+
+  it('leaves a part with no usual figure out, by name', () => {
+    const withoutHopper = DEFAULT_REFERENCE_PRICES.filter((p) => p.key !== 'park_hopper_per_ticket')
+    const hopper = costs({ parkHopper: 'everyone' }, withoutHopper).find((p) => p.key === 'park_hopper')!
+    expect(hopper.cents).toBeNull()
+    expect(hopper.certainty).toBe('unknown')
+  })
+
+  it('adds Memory Maker once when on, and food for every guest on every day', () => {
+    expect(costs({ memoryMaker: true }).find((p) => p.key === 'memory_maker')!.cents).toBe(price('memory_maker_flat'))
+    expect(costs({ memoryMaker: false }).some((p) => p.key === 'memory_maker')).toBe(false)
+    expect(costs().find((p) => p.key === 'food')!.cents).toBe(3 * 6 * price('dining_out_of_pocket_per_person_per_day'))
+  })
+})
+
+describe('Lightning Lane by park', () => {
+  const perDay = (c: string) => (c === 'premier' ? 250_00 : c === 'multi_pass' ? 30_00 : 0)
+  const mixed: TripAddOns = { ...DEFAULT_TRIP_ADD_ONS, lightningLane: { magic_kingdom: 'premier', epcot: 'multi_pass', hollywood_studios: 'multi_pass', animal_kingdom: 'none' } }
+
+  it('visits each park once before any repeats, the days left over at the dearest parks', () => {
+    expect(lightningLaneParks(4, mixed, perDay)).toEqual(['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom'])
+    expect(lightningLaneParks(2, mixed, perDay)).toEqual(['magic_kingdom', 'epcot'])
+    expect(lightningLaneParks(5, mixed, perDay)).toEqual(['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'magic_kingdom'])
+  })
+
+  it('prices each park day at its park choice for every guest, and says when the leftover days were assumed', () => {
+    const ll = partyCosts({ party: PARTY, addOns: mixed, referencePrices: DEFAULT_REFERENCE_PRICES }, 3, 5).find((p) => p.key === 'lightning_lane')!
+    expect(ll.cents).toBe((price('ll_premier_per_person_per_day') + 2 * price('ll_multi_pass_per_person_per_day')) * 3)
+    expect(ll.detail).toMatch(/priced at the dearer parks/)
+    const four = partyCosts({ party: PARTY, addOns: mixed, referencePrices: DEFAULT_REFERENCE_PRICES }, 4, 6).find((p) => p.key === 'lightning_lane')!
+    expect(four.detail).not.toMatch(/dearer/)
+    expect(partyCosts({ party: PARTY, addOns: DEFAULT_TRIP_ADD_ONS, referencePrices: DEFAULT_REFERENCE_PRICES }, 4, 6).some((p) => p.key === 'lightning_lane')).toBe(false)
+  })
+})
+
+describe('getting there by car', () => {
+  const car: TripVehicle = { id: 'v1', name: 'Telluride', kind: 'vehicle', state: 'owned', cityMpg: 20, highwayMpg: 26 }
+
+  it('prices fuel at the highway figure and never guesses tolls', () => {
+    const [fuel, tolls] = travelCost({
+      drive: { miles: 450, minutes: 420, fetchedOn: '2026-10-20' },
+      gasPrice: { centsPerGallon: 310, observationDate: '2026-10-27' },
+      economy: explorerEconomy(car),
+    })
+    // 900 miles at 26 mpg is 35 gallons (rounded up), $108.50 at $3.10, then up to the whole dollar.
+    expect(fuel!.cents).toBe(10_900)
+    expect(fuel!.asOf).toBe('2026-10-20')
+    expect(tolls!.cents).toBeNull()
+  })
+
+  it('says what is missing when there is no car or no drive', () => {
+    expect(travelCost({ drive: null, gasPrice: null, economy: explorerEconomy(null) })[0]!.cents).toBeNull()
+  })
+
+  it('drives the car of the newest trip while it is owned, else the only one', () => {
+    const other: TripVehicle = { ...car, id: 'v2', name: 'Civic' }
+    const trips = [
+      { startDate: '2026-03-01', car: { source: 'vehicle' as const, vehicleId: 'v1', seats: 5 } },
+      { startDate: '2026-07-01', car: { source: 'vehicle' as const, vehicleId: 'v2', seats: 5 } },
+    ]
+    expect(explorerVehicle(trips, [car, other])!.id).toBe('v2')
+    expect(explorerVehicle(trips, [car, { ...other, state: 'sold' }])!.id).toBe('v1')
+    expect(explorerVehicle([], [car, other])).toBeNull()
+    expect(explorerVehicle([], [car])!.id).toBe('v1')
+  })
+})
+
+describe('the options, ranked', () => {
+  const resort = (id: string, name: string): PlacedResort => {
+    const r: Resort = { id, destination: 'wdw', brand: 'disney', name, tier: 'deluxe', dvc: false }
+    return { resort: r, area: 'magic_kingdom', ways: [] }
+  }
+  /** A grid with one figure a night, every night. */
+  const grid = (stay: string, cents: number, certainty: 'typed' | 'rates_week' = 'rates_week'): NightGrid => ({
+    stay,
+    today: TODAY,
+    costOf: (date): NightCost => ({ date, winner: { level: certainty, cents, asOf: TODAY, source: 'test', basis: null }, stale: false, disagrees: null }),
+  })
+  const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
+    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false },
+    stays: [
+      { resort: resort('dear', 'Dear Resort'), grid: grid('Dear Resort', 600_00) },
+      { resort: resort('cheap', 'Cheap Resort'), grid: grid('Cheap Resort', 200_00) },
+    ],
+    roadNightCents: 150_00,
+    costs: { party: PARTY, addOns: DEFAULT_TRIP_ADD_ONS, referencePrices: DEFAULT_REFERENCE_PRICES, drive: null, gasPrice: null, economy: { state: 'no_car' } },
+    stretchMinutes: 240,
+    splitWhenFree: true,
+    driveMinutes: 450,
+    busyness: { crowdLevels: [] },
+    daysOff: [],
+    blackoutDates: [],
+    weights: { busy: 0, price: 2, school: 0 },
+    ...over,
+  })
+
+  it('prices every window at every resort, totals the known parts and names the rest', () => {
+    const r = exploreOptions(input())
+    expect(r.resorts).toBe(2)
+    expect(r.considered).toBe(r.windows * 2)
+    const best = r.top[0]!
+    expect(best.resort.resort.id).toBe('cheap')
+    expect(best.certainty).toBe('list')
+    expect(best.notIncluded).toEqual(['Fuel, there and back', 'Tolls, each way'])
+    const known = best.parts.filter((p) => p.cents !== null).reduce((s, p) => s + p.cents!, 0)
+    expect(best.totalCents).toBe(known)
+    expect(best.varyingCents).toBe(best.parts.find((p) => p.key === 'sleeping')!.cents)
+    expect(best.reasons.join(' · ')).toMatch(/in all, .* to sleep/)
+  })
+
+  it('keeps every option inside the dates, travel days included, one per stretch of dates', () => {
+    const r = exploreOptions(input())
+    for (const o of r.top) {
+      expect(o.window.startDate >= '2026-11-01').toBe(true)
+      expect(o.window.endDate <= '2026-11-30').toBe(true)
+    }
+    for (const [i, a] of r.top.entries()) for (const b of r.top.slice(i + 1)) expect(a.window.endDate < b.window.startDate || b.window.endDate < a.window.startDate).toBe(true)
+  })
+
+  it('gives the best resort for exact dates when the range is one trip long', () => {
+    const trip = exploreOptions(input()).top[0]!.window
+    const one = exploreOptions(input({ search: { ...input().search, from: trip.startDate, to: trip.endDate } }))
+    expect(one.top).toHaveLength(1)
+    expect(one.top[0]!.window.startDate).toBe(trip.startDate)
+    expect(one.top[0]!.resort.resort.id).toBe('cheap')
+  })
+
+  it('leaves out options over the ceiling, and nights not Definite when asked', () => {
+    const all = exploreOptions(input())
+    const ceiling = all.top[0]!.totalCents! + 1
+    const under = exploreOptions(input({ search: { ...input().search, underCents: ceiling } }))
+    expect(under.excludedByPrice).toBeGreaterThan(0)
+    expect(under.top.every((o) => o.totalCents! <= ceiling)).toBe(true)
+    const definite = exploreOptions(input({ search: { ...input().search, definiteOnly: true } }))
+    expect(definite.top).toEqual([])
+    expect(definite.excludedByCertainty).toBe(definite.considered)
+  })
+
+  it('keeps nothing when no resort is kept', () => {
+    expect(exploreOptions(input({ stays: [] })).top).toEqual([])
+  })
+})

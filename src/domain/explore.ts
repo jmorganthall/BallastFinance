@@ -100,10 +100,37 @@ export interface Explore {
  * family's shape, each measured and scored, the top ten, and the strip's
  * shading. The engine gathers the facts; this decides.
  */
-export function explore(input: ExploreInput): Explore {
-  const horizonMonths = input.horizonMonths ?? DEFAULT_HORIZON_MONTHS
-  const horizonFrom = addDays(input.today, 1)
-  const horizonTo = addMonths(input.today, horizonMonths)
+/** A window measured for the ranking: busy, school, the days off it uses, and its price when known. */
+export interface MeasuredWindow extends ShapedWindow {
+  crowdAverage: number | null
+  daysWithData: number
+  daysCounted: number
+  schoolDaysMissed: number
+  /** Holidays and days off school the window uses. */
+  uses: string[]
+  price: WindowPrice | null
+  priceCents: Cents | null
+  blackedOut: boolean
+}
+
+/** What measuring needs: Explore's input with the first and last start dates said outright. */
+export type MeasureInput = Omit<ExploreInput, 'today' | 'horizonMonths' | 'weights' | 'limit'> & {
+  /** The first day a window may start on. */
+  from: CivilDate
+  /** The last day a window may start on. */
+  lastStart: CivilDate
+}
+
+/**
+ * Every window in the family's shape that starts between two dates, each
+ * park-day count asked for, measured once: Explore ranks these, and the
+ * trip explorer prices each one at every resort it keeps (D68, proposed).
+ * A window that touches a day we cannot go is measured and marked, so the
+ * count of what was left out stays honest.
+ */
+export function measureWindows(input: MeasureInput): MeasuredWindow[] {
+  const horizonFrom = input.from
+  const horizonTo = input.lastStart
   const lastDay = addDays(horizonTo, input.parkDays.max + 3)
   const holidays = federalHolidaysBetween(addDays(horizonFrom, -7), addDays(lastDay, 7))
 
@@ -123,17 +150,7 @@ export function explore(input: ExploreInput): Explore {
   const blackoutsOn = (d: CivilDate) => input.blackoutDates.filter((b) => compareDates(b.from, d) <= 0 && compareDates(d, b.to) <= 0)
   const isCantGo = (d: CivilDate) => blackoutsOn(d).length > 0
 
-  interface Measured extends ShapedWindow {
-    crowdAverage: number | null
-    daysWithData: number
-    daysCounted: number
-    schoolDaysMissed: number
-    uses: string[]
-    price: WindowPrice | null
-    priceCents: Cents | null
-    blackedOut: boolean
-  }
-  const measured: Measured[] = []
+  const measured: MeasuredWindow[] = []
   for (let p1 = addDays(horizonFrom, 1); compareDates(p1, addDays(horizonTo, 2)) <= 0; p1 = addDays(p1, 1)) {
     for (let n = input.parkDays.min; n <= input.parkDays.max; n++) {
       const w = shapeWindow({
@@ -164,6 +181,34 @@ export function explore(input: ExploreInput): Explore {
       })
     }
   }
+  return measured
+}
+
+/**
+ * The reasons a window is good, in words: how busy, a holiday or day off
+ * it uses, its price, school missed, and how the drive is done.
+ */
+export function windowReasons(m: MeasuredWindow, priceReason: string): string[] {
+  const reasons = [crowdReason(m)]
+  if (m.uses.length > 0) reasons.push(`uses ${m.uses.slice(0, 2).join(' and ')}${m.uses.length > 2 ? ` and ${m.uses.length - 2} more` : ''}`)
+  reasons.push(priceReason)
+  reasons.push(schoolReason(m.schoolDaysMissed))
+  if (m.downReason === 'needed') reasons.push('the evening drive saves a school day')
+  if (!m.driveKnown) reasons.push('drive not looked up yet')
+  return reasons
+}
+
+/**
+ * The whole of Explore's ranking in one call: the candidates in the
+ * family's shape, each measured and scored, the top ten, and the strip's
+ * shading. The engine gathers the facts; this decides.
+ */
+export function explore(input: ExploreInput): Explore {
+  const horizonMonths = input.horizonMonths ?? DEFAULT_HORIZON_MONTHS
+  const horizonFrom = addDays(input.today, 1)
+  const horizonTo = addMonths(input.today, horizonMonths)
+  const measured = measureWindows({ ...input, from: horizonFrom, lastStart: horizonTo })
+  const yearDays = input.schoolYearDays ?? []
 
   const eligible = measured.filter((m) => !m.blackedOut)
   const scores = scoresOf(
@@ -172,13 +217,7 @@ export function explore(input: ExploreInput): Explore {
   )
   const scored: ExploreWindow[] = eligible.map((m, i) => {
     const { blackedOut: _, ...rest } = m
-    const reasons = [crowdReason(m)]
-    if (m.uses.length > 0) reasons.push(`uses ${m.uses.slice(0, 2).join(' and ')}${m.uses.length > 2 ? ` and ${m.uses.length - 2} more` : ''}`)
-    reasons.push(priceWords(m.price))
-    reasons.push(schoolReason(m.schoolDaysMissed))
-    if (m.downReason === 'needed') reasons.push('the evening drive saves a school day')
-    if (!m.driveKnown) reasons.push('drive not looked up yet')
-    return { ...rest, score: scores[i]!, reasons, words: shapeWords(m) }
+    return { ...rest, score: scores[i]!, reasons: windowReasons(m, priceWords(m.price)), words: shapeWords(m) }
   })
   scored.sort((a, b) => a.score - b.score || compareDates(a.startDate, b.startDate) || a.parkDays - b.parkDays)
 
@@ -205,8 +244,8 @@ function priced(price: WindowPrice | null): { price: WindowPrice | null; priceCe
  * overlaps one already picked is the same trip moved a day, and ten of
  * those would hide every other week of the year.
  */
-function pickTop(sorted: readonly ExploreWindow[], limit: number): ExploreWindow[] {
-  const picked: ExploreWindow[] = []
+export function pickTop<W extends Pick<ShapedWindow, 'startDate' | 'endDate'>>(sorted: readonly W[], limit: number): W[] {
+  const picked: W[] = []
   for (const w of sorted) {
     if (picked.length >= limit) break
     if (picked.some((p) => compareDates(w.startDate, p.endDate) <= 0 && compareDates(p.startDate, w.endDate) <= 0)) continue
