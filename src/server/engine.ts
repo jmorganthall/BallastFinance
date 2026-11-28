@@ -233,6 +233,8 @@ import {
   mergeReferencePrices,
   toIntake,
   validateChoices,
+  withLaidOutParkDays,
+  laidOutParkDays,
   validateDriveEstimate,
   validateGasPrice,
   validateHomeLocation,
@@ -3839,6 +3841,7 @@ export class Engine {
       await this.rebuildVariants(tx, after)
       if (after.startDate !== before.startDate || after.endDate !== before.endDate) {
         await this.applyDayCut(tx, after, true)
+        await this.followLaidOutParkDays(tx, after)
         await this.refreshTimeline(tx, after)
       }
     })
@@ -3898,10 +3901,11 @@ export class Engine {
     const today = this.today()
     return this.db.transaction(async (tx) => {
       const trip = await this.tripForWrite(tx, tripId)
-      validateChoices(input.choices, trip)
+      const choices = withLaidOutParkDays(input.choices, trip, laidOutParkDays(await this.daysOf(tx, tripId)))
+      validateChoices(choices, trip)
       const [row] = await tx
         .insert(tripVariantsTable)
-        .values({ tripId, name, choices: input.choices, createdAt: today })
+        .values({ tripId, name, choices, createdAt: today })
         .returning()
       if (!row) throw new EngineError('Could not add it')
       const variant = toVariant(row)
@@ -3917,7 +3921,8 @@ export class Engine {
     await this.db.transaction(async (tx) => {
       const trip = await this.tripForWrite(tx, tripId)
       const before = await this.variantInTrip(tx, tripId, variantId)
-      const after: TripVariant = { ...before, ...patch, name: (patch.name ?? before.name).trim() }
+      const asked: TripVariant = { ...before, ...patch, name: (patch.name ?? before.name).trim() }
+      const after: TripVariant = { ...asked, choices: withLaidOutParkDays(asked.choices, trip, laidOutParkDays(await this.daysOf(tx, tripId))) }
       if (!after.name) throw new EngineError('Give this way of doing it a name.')
       validateChoices(after.choices, trip)
       await tx.update(tripVariantsTable).set({ name: after.name, choices: after.choices }).where(eq(tripVariantsTable.id, variantId))
@@ -4221,6 +4226,7 @@ export class Engine {
       validateDayInputs(after)
       await tx.update(tripDaysTable).set({ park: after.park, plan: after.plan }).where(eq(tripDaysTable.id, dayId))
       await this.recordTripChange(tx, { trip_id: tripId, day_id: dayId, before: dayEventShape(before), after: dayEventShape(after) })
+      await this.followLaidOutParkDays(tx, await this.tripInHousehold(tx, tripId))
     })
   }
 
@@ -6247,6 +6253,27 @@ export class Engine {
       for (const l of leftover) await tx.delete(tripLinesTable).where(eq(tripLinesTable.id, l.id))
     }
     if (inserts.length > 0) await tx.insert(tripLinesTable).values(inserts)
+  }
+
+  /**
+   * The ways that follow the trip's days take the park days the days now lay
+   * out (D70, proposed), each change logged and its parts rebuilt, keeping
+   * what a person typed. A way that does not follow is left as it is.
+   */
+  private async followLaidOutParkDays(tx: Conn, trip: Trip): Promise<void> {
+    const laidOut = laidOutParkDays(await this.daysOf(tx, trip.id))
+    const variants = (await tx.select().from(tripVariantsTable).where(eq(tripVariantsTable.tripId, trip.id))).map(toVariant)
+    let changed = false
+    for (const before of variants) {
+      const choices = withLaidOutParkDays(before.choices, trip, laidOut)
+      if (choices === before.choices) continue
+      const after: TripVariant = { ...before, choices }
+      await tx.update(tripVariantsTable).set({ choices }).where(eq(tripVariantsTable.id, before.id))
+      await this.recordTripChange(tx, { trip_id: trip.id, variant_id: before.id, before: variantEventShape(before), after: variantEventShape(after) })
+      await this.replaceLines(tx, before.id, await this.buildLines(tx, trip, after, await this.linesOf(tx, before.id)))
+      changed = true
+    }
+    if (changed) await this.refreshTimeline(tx, trip)
   }
 
   private async rebuildVariants(tx: Conn, trip: Trip): Promise<void> {

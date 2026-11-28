@@ -80,6 +80,7 @@ import {
   TASK_KINDS,
   taskBucket,
   THEME_PARKS,
+  laidOutParkDays,
   TRIP_LINE_CATEGORIES,
   TRIP_PARKS,
   tripNights,
@@ -196,7 +197,8 @@ export default async function TripPage({
   }
   const currentWeek = plan.weeks.find((w) => w.current)
   const lineName = (lineId: string | null) => (lineId ? followed?.lines.find((l) => l.id === lineId)?.label ?? null : null)
-  const parkDays = plan.dayViews.filter((d) => THEME_PARKS.includes(d.park)).length
+  // The park days the trip's days lay out, a park picked or not yet (D70, proposed).
+  const parkDays = laidOutParkDays(plan.dayViews.flatMap((d) => (d.day ? [d.day] : [])))
   const withConfirmation = plan.reservations.filter((r) => r.confirmation).length
   const followedPrice = followed ? (view.variants.find((v) => v.id === followed.id)?.price.totalCents ?? null) : null
 
@@ -627,7 +629,7 @@ export default async function TripPage({
                         <form action={updateVariantAction} className="mt-2 space-y-2">
                           <input type="hidden" name="trip_id" value={trip.id} />
                           <input type="hidden" name="variant_id" value={variant.id} />
-                          <ChoiceFields choices={c} name={variant.name} maxParkDays={nights + 1} />
+                          <ChoiceFields choices={c} name={variant.name} maxParkDays={nights + 1} daysParkDays={parkDays} />
                           <p className="text-xs text-[var(--color-ink-soft)]">
                             The parts are re-listed for the new choices. Figures you typed stay; parts you added stay.
                           </p>
@@ -654,7 +656,7 @@ export default async function TripPage({
               <summary className="cursor-pointer text-sm font-medium">Another way to do it</summary>
               <form action={addVariantAction} className="mt-2 space-y-2">
                 <input type="hidden" name="trip_id" value={trip.id} />
-                <ChoiceFields maxParkDays={nights + 1} />
+                <ChoiceFields maxParkDays={nights + 1} daysParkDays={parkDays} />
                 <button type="submit" className={primaryButton}>
                   Price it
                 </button>
@@ -1648,8 +1650,22 @@ function LineRow({
 }
 
 /** The choices behind a way of doing it, for adding one or changing one. */
-function ChoiceFields({ choices, name, maxParkDays }: { choices?: VariantChoices; name?: string; maxParkDays: number }) {
+function ChoiceFields({
+  choices,
+  name,
+  maxParkDays,
+  daysParkDays,
+}: {
+  choices?: VariantChoices
+  name?: string
+  maxParkDays: number
+  /** The park days the trip's days lay out (D70, proposed). */
+  daysParkDays: number
+}) {
   const promo = choices?.promotion
+  const fromDays = Math.min(daysParkDays, maxParkDays)
+  // A new way follows the days when they lay out any park days; a way already made keeps what it had.
+  const follow = choices ? choices.parkDaysFollowDays === true : daysParkDays > 0
   return (
     <>
       <label className="block text-sm font-medium">
@@ -1687,10 +1703,16 @@ function ChoiceFields({ choices, name, maxParkDays }: { choices?: VariantChoices
             <option value="plan">Dining plan (Disney resort only)</option>
           </select>
         </label>
-        <label className="block text-xs text-[var(--color-ink-soft)]">
-          Park days
-          <input name="park_days" type="number" min={0} max={maxParkDays} defaultValue={choices?.parkDays ?? Math.min(4, maxParkDays)} className={input} />
-        </label>
+        <div className="block text-xs text-[var(--color-ink-soft)]">
+          <label className="flex items-center gap-2">
+            <input name="park_days_follow" type="checkbox" defaultChecked={follow} />
+            Park days from our days: {fromDays}
+          </label>
+          <label className="mt-1 block">
+            Or this many
+            <input name="park_days" type="number" min={0} max={maxParkDays} defaultValue={choices?.parkDays ?? (daysParkDays > 0 ? fromDays : Math.min(4, maxParkDays))} className={input} />
+          </label>
+        </div>
       </div>
       <details open={Boolean(promo)}>
         <summary className="cursor-pointer text-xs text-[var(--color-ink-soft)]">A deal (optional)</summary>

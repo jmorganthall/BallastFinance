@@ -276,6 +276,12 @@ export interface VariantChoices {
   lightningLane: LightningLaneChoice
   dining: DiningChoice
   parkDays: number
+  /**
+   * The way's park days follow the trip's days (D70, proposed): parkDays is
+   * kept equal to the park days the days lay out, so the count is not asked
+   * again. Absent on ways from before it, which keep the count they were given.
+   */
+  parkDaysFollowDays?: boolean
   promotion?: Promotion
 }
 
@@ -439,6 +445,17 @@ export function validateTripInputs(input: {
     if (input.car.source === 'typed' && !isValidMpg(input.car.mpg)) throw new TripDataError('The car needs miles per gallon, like 28.')
     if (!Number.isInteger(input.car.seats) || input.car.seats < 1 || input.car.seats > 15) throw new TripDataError('The car needs a number of seats.')
   }
+}
+
+/**
+ * The choices with the park days the trip's days lay out (D70, proposed),
+ * when the way follows them; no more than the dates allow. A way that does
+ * not follow keeps its own count.
+ */
+export function withLaidOutParkDays(choices: VariantChoices, trip: Pick<Trip, 'startDate' | 'endDate'>, laidOut: number): VariantChoices {
+  if (!choices.parkDaysFollowDays) return choices
+  const parkDays = Math.max(0, Math.min(laidOut, tripNights(trip) + 1))
+  return parkDays === choices.parkDays ? choices : { ...choices, parkDays }
 }
 
 export function validateChoices(choices: VariantChoices, trip: Pick<Trip, 'startDate' | 'endDate'>): void {

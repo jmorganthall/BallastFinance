@@ -47,9 +47,10 @@ import {
   type TripReservation,
   type TripTask,
   monthPageName,
+  laidOutParkDays,
 } from '../trip-plan'
 import { busynessStep } from '../park-data'
-import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
+import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, withLaidOutParkDays, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
 
 const TODAY = '2026-09-25'
 
@@ -661,5 +662,24 @@ describe('reading the geocoder', () => {
 
   it('asks for one result in jsonv2, with the address encoded', () => {
     expect(nominatimUrl(' 123 Main St, Springfield, IL ')).toBe('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=123%20Main%20St%2C%20Springfield%2C%20IL')
+  })
+})
+
+describe('park days from the trip\'s days (D70, proposed)', () => {
+  const day = (park: TripDay['park'], parkChosen = false) => ({ park, plan: { notes: '', ropeDrop: false, parkChosen } })
+
+  it('counts the parks and the days still open to the park plan, not a rest or travel day a person picked', () => {
+    expect(laidOutParkDays([day('travel'), day('rest'), day('magic_kingdom', true), day('epcot'), day('rest', true), day('water_park'), day('travel')])).toBe(3)
+    expect(laidOutParkDays([])).toBe(0)
+  })
+
+  it('a way that follows the days takes their count, no more than the dates allow; one that does not keeps its own', () => {
+    const trip = { startDate: '2027-06-12', endDate: '2027-06-15' }
+    const choices: VariantChoices = { travel: 'drive', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 4, parkDaysFollowDays: true }
+    expect(withLaidOutParkDays(choices, trip, 2).parkDays).toBe(2)
+    expect(withLaidOutParkDays(choices, trip, 9).parkDays).toBe(4)
+    expect(withLaidOutParkDays(choices, trip, 4)).toBe(choices)
+    expect(withLaidOutParkDays({ ...choices, parkDaysFollowDays: false }, trip, 2).parkDays).toBe(4)
+    expect(withLaidOutParkDays({ ...choices, parkDaysFollowDays: undefined }, trip, 2).parkDays).toBe(4)
   })
 })
