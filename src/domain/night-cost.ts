@@ -618,6 +618,61 @@ export function windowLodging(costs: readonly NightCost[]): WindowLodging {
   }
 }
 
+// ---------------------------------------------------------------- a way's resort nights (D71, proposed)
+
+/**
+ * Ballast's own figures for one way's resort nights on one set of dates:
+ * the nights by the ladder, and for a DVC stay the points Disney's charts
+ * ask for (the cheapest standard room, column 0). A trip's "Disney resort
+ * room" and "DVC rental" parts start from these instead of a blank to type.
+ */
+export interface WayLodging {
+  /** What was priced, in words: "a value resort", "Disney's Pop Century Resort". */
+  stayWords: string
+  room: WindowLodging
+  /** The stay's points, every night charted; null when the stay is not one DVC resort or a night has no chart. */
+  dvcPoints: number | null
+  /** The room part's note, as wayRoomNote words it. */
+  roomNote: string
+}
+
+/** The nights from the first to the night before the last day. */
+export function resortNights(window: { startDate: CivilDate; endDate: CivilDate }): CivilDate[] {
+  const out: CivilDate[] = []
+  for (let d = window.startDate; compareDates(d, window.endDate) < 0; d = addDays(d, 1)) out.push(d)
+  return out
+}
+
+export function wayLodging(input: {
+  window: { startDate: CivilDate; endDate: CivilDate }
+  grid: NightGrid
+  stayWords: string
+  /** The stay's DVC resort, when the stay is one; its charts give the points. */
+  dvcResortId: string | null
+  points: PointsIndex | null
+}): WayLodging {
+  const nights = resortNights(input.window)
+  const room = windowLodging(nights.map((d) => input.grid.costOf(d)))
+  let dvcPoints: number | null = null
+  const charted = input.dvcResortId && input.points ? input.points.byResort.get(input.dvcResortId) : undefined
+  if (charted && nights.length > 0) {
+    const each = nights.map((d) => charted.get(d)?.points[0] ?? null)
+    dvcPoints = each.every((p): p is number => p !== null) ? each.reduce((a, b) => a + b, 0) : null
+  }
+  return { stayWords: input.stayWords, room, dvcPoints, roomNote: wayRoomNote(input.stayWords, room) }
+}
+
+/** The room part's note: what was priced, how sure, and from when. "A value resort: Disney list price, Sep 2026." */
+export function wayRoomNote(stayWords: string, l: WindowLodging): string {
+  const stay = stayWords.charAt(0).toUpperCase() + stayWords.slice(1)
+  if (l.perNightCents === null) {
+    return l.nightsKnown === 0
+      ? `No price for ${stayWords} on these nights yet: type the room rate`
+      : `Prices for ${l.nightsKnown} of ${l.nights} nights at ${stayWords}: type the room rate`
+  }
+  return `${stay}: ${CERTAINTY_WORDS[l.certainty]}${l.oldestAsOf ? `, ${monthYear(l.oldestAsOf)}` : ''}`
+}
+
 // ---------------------------------------------------------------- a window's price
 
 export interface WindowPrice {

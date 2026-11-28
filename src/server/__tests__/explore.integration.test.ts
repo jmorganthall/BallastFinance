@@ -174,4 +174,25 @@ describeDb('what a night costs', () => {
     // No rates for a month: no prices, and no line about them.
     expect((await engine.calendarMonth('2027-06')).prices).toBeNull()
   })
+
+  it("prices a resort way's room from the same figures, and every candidate week at its own nights (D71, proposed)", async () => {
+    // The moderate tier and January's $294 from the tests above: three nights.
+    const trip = await engine.createTrip({
+      name: 'Room check',
+      startDate: '2027-01-12',
+      endDate: '2027-01-15',
+      travelers: [{ name: 'Josh', band: 'adult' }],
+      car: { pick: 'none' },
+    })
+    await engine.addVariant(trip.id, { name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 2 } })
+    const view = (await engine.tripView(trip.id))!
+    const room = view.variants[0]!.lines.find((l) => l.label === 'Disney resort room, per night')!
+    expect(room).toMatchObject({ quantity: 3, unitAmountCents: 294_00, source: 'fetched' })
+    expect(room.note).toMatch(/^A moderate resort: Disney list price/)
+
+    // The week as it stands costs what the way costs.
+    const plan = (await engine.tripPlanView(trip.id))!
+    expect(plan.weeks.find((w) => w.current)!.price.totalCents).toBe(view.variants[0]!.price.totalCents)
+    await engine.retireTrip(trip.id)
+  })
 })

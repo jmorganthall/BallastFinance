@@ -48,8 +48,10 @@ import {
   type TripTask,
   monthPageName,
   laidOutParkDays,
+  priceWindowLines,
 } from '../trip-plan'
 import { busynessStep } from '../park-data'
+import { wayLodging, type NightGrid } from '../night-cost'
 import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, withLaidOutParkDays, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
 
 const TODAY = '2026-09-25'
@@ -681,5 +683,44 @@ describe('park days from the trip\'s days (D70, proposed)', () => {
     expect(withLaidOutParkDays(choices, trip, 4)).toBe(choices)
     expect(withLaidOutParkDays({ ...choices, parkDaysFollowDays: false }, trip, 2).parkDays).toBe(4)
     expect(withLaidOutParkDays({ ...choices, parkDaysFollowDays: undefined }, trip, 2).parkDays).toBe(4)
+  })
+})
+
+describe("other weeks price the way's resort nights at their own dates (D71, proposed)", () => {
+  const trip: Trip = {
+    id: 't',
+    householdId: 'h',
+    name: 'Disney',
+    destination: 'wdw',
+    startDate: '2027-06-12',
+    endDate: '2027-06-15',
+    travelers: [{ name: 'Josh', band: 'adult' }],
+    home: null,
+    car: null,
+    chosenVariantId: null,
+    packageId: null,
+    sentOn: null,
+    createdAt: '2026-09-25',
+    retiredAt: null,
+  }
+  const variant: TripVariant = { id: 'v', tripId: 't', name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 2 }, createdAt: '2026-09-25' }
+  // June nights are $200; any other month has no figure.
+  const grid: NightGrid = {
+    stay: 'all',
+    today: '2026-09-25',
+    costOf: (date) =>
+      date.startsWith('2027-06')
+        ? { date, winner: { level: 'rates_month', cents: 20_000, asOf: '2026-09-01', source: 'resortings', basis: null }, stale: false, disagrees: null }
+        : { date, winner: null, stale: false, disagrees: null },
+  }
+  const lodgingFor = (window: Pick<Trip, 'startDate' | 'endDate'>) => wayLodging({ window, grid, stayWords: 'any Disney resort', dvcResortId: null, points: null })
+  const base = { trip, variant, referencePrices: DEFAULT_REFERENCE_PRICES, lodgingFor, today: '2026-09-25' }
+  const room = (lines: readonly { label: string; unitAmountCents: number }[]) => lines.find((l) => l.label === 'Disney resort room, per night')!
+
+  it('a week the figures cover is priced at its nights; a week they do not keeps the way\'s own room figure, never $0', () => {
+    const own = priceWindowLines(base, trip).map((l, i) => ({ ...l, id: `l${i}`, variantId: 'v' }))
+    expect(room(own)).toMatchObject({ unitAmountCents: 20_000, source: 'fetched' })
+    expect(room(priceWindowLines({ ...base, lines: own }, { startDate: '2027-06-19', endDate: '2027-06-22' })).unitAmountCents).toBe(20_000)
+    expect(room(priceWindowLines({ ...base, lines: own }, { startDate: '2027-08-07', endDate: '2027-08-10' }))).toMatchObject({ unitAmountCents: 20_000, source: 'fetched' })
   })
 })
