@@ -753,11 +753,11 @@ export default async function TripsPage({
           </h2>
           <Card>
             <p className="mb-4 text-xs leading-snug text-[var(--color-ink-soft)]">
-              A new trip starts with these people, and the trip explorer prices every option for them: each ticket, with Park Hopper where it is
-              ticked, and the extras below. A trip can still change any of it.
+              A new trip starts with these people, and the trip explorer prices every option for them: each ticket, with Park Hopper for everyone
+              or nobody (or person by person), and the extras below. A trip can still change any of it.
             </p>
             <form action={saveUsualPartyAction} className="space-y-4">
-              <PartyFields initial={usualParty} />
+              <PartyFields initial={usualParty} initialHopper={addOns.parkHopper} />
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium">What we usually add</legend>
                 <label className="flex items-center gap-2 text-sm">
