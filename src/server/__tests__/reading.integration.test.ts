@@ -77,7 +77,7 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
       startDate: '2027-03-06',
       endDate: '2027-03-12',
       travelers: [{ name: 'Bo', band: 'adult' }],
-      car: null,
+      car: { pick: 'none' },
     })
     const out = await engine.exportAll()
     expect(Object.keys(out).sort()).toEqual(

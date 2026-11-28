@@ -396,9 +396,21 @@ export const assets = pgTable(
     /** What selling takes off the top, basis points: 700 = 7%. */
     sellingCostBasisPoints: integer('selling_cost_basis_points').notNull(),
     state: assetStateEnum('state').notNull().default('owned'),
+    /** Miles per gallon around town, as stated (D67). null means: not stated; always null on a home. */
+    cityMpg: integer('city_mpg'),
+    /** Miles per gallon on the highway, as stated (D67). null means: not stated; always null on a home. */
+    highwayMpg: integer('highway_mpg'),
   },
   (t) => [
     index('assets_household_idx').on(t.householdId, t.state),
+    check(
+      'assets_mpg_only_on_a_vehicle',
+      sql`${t.kind} = 'vehicle' or (${t.cityMpg} is null and ${t.highwayMpg} is null)`,
+    ),
+    check(
+      'assets_mpg_in_range',
+      sql`(${t.cityMpg} is null or ${t.cityMpg} between 1 and 200) and (${t.highwayMpg} is null or ${t.highwayMpg} between 1 and 200)`,
+    ),
     check('assets_value_not_negative', sql`${t.valueCents} >= 0`),
     check(
       'assets_selling_cost_in_range',
@@ -497,8 +509,16 @@ export const trips = pgTable(
     travelers: jsonb('travelers').notNull().default(sql`'[]'::jsonb`),
     /** {label, latitude, longitude}: copied from the household setting when the trip is made. */
     home: jsonb('home'),
-    /** {mpg, seats} */
-    car: jsonb('car'),
+    /**
+     * The household vehicle this trip drives (D67); its stated miles per gallon
+     * prices the fuel. null means: the trip drives no vehicle of the
+     * household's: it has no car, or keeps the mpg typed on it before D67.
+     */
+    vehicleId: uuid('vehicle_id').references(() => assets.id),
+    /** null means: no mpg typed on this trip; only a trip made before D67 holds one, kept until a vehicle is picked. */
+    carTypedMpg: integer('car_typed_mpg'),
+    /** Seats in the car. null means: no car on this trip (it would fly). */
+    carSeats: integer('car_seats'),
     /** The way of doing it that became the plan. No foreign key: the variant table points here. */
     chosenVariantId: uuid('chosen_variant_id'),
     packageId: uuid('package_id').references(() => packages.id, { onDelete: 'set null' }),
@@ -509,6 +529,13 @@ export const trips = pgTable(
   (t) => [
     index('trips_household_idx').on(t.householdId),
     check('trips_dates_in_order', sql`${t.endDate} >= ${t.startDate}`),
+    // A car is a vehicle or a typed figure, never both; seats say there is a car.
+    check(
+      'trips_car_is_one_thing',
+      sql`(${t.vehicleId} is null or ${t.carTypedMpg} is null) and ((${t.carSeats} is null) = (${t.vehicleId} is null and ${t.carTypedMpg} is null))`,
+    ),
+    check('trips_car_typed_mpg_in_range', sql`${t.carTypedMpg} is null or ${t.carTypedMpg} between 1 and 200`),
+    check('trips_car_seats_in_range', sql`${t.carSeats} is null or ${t.carSeats} between 1 and 15`),
   ],
 )
 
@@ -804,6 +831,60 @@ export const resortPerks = pgTable(
   (t) => [
     primaryKey({ columns: [t.resortId, t.perk, t.source] }),
     check('resort_perks_perk', sql`${t.perk} in ('express_unlimited')`),
+  ],
+)
+
+/**
+ * The area Disney groups a resort in (D68, proposed), as a source said it
+ * on a date. One area per resort; Universal groups its hotels by price
+ * only, so a Universal hotel has no row (the domain refuses one).
+ */
+export const resortAreas = pgTable(
+  'resort_areas',
+  {
+    resortId: text('resort_id')
+      .primaryKey()
+      .references(() => resorts.id),
+    area: text('area').notNull(),
+    source: text('source').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    observedOn: date('observed_on').notNull(),
+  },
+  (t) => [
+    check(
+      'resort_areas_area',
+      sql`${t.area} in ('magic_kingdom', 'epcot', 'animal_kingdom', 'disney_springs', 'espn')`,
+    ),
+  ],
+)
+
+/**
+ * One way from a resort to one park without the bus (D68, proposed), as a
+ * source said it on a date. Buses and shuttles are never stored: every
+ * resort has them.
+ */
+export const resortTransport = pgTable(
+  'resort_transport',
+  {
+    resortId: text('resort_id')
+      .notNull()
+      .references(() => resorts.id),
+    mode: text('mode').notNull(),
+    place: text('place').notNull(),
+    /** Changes on the way: 0 is direct, 1 is e.g. the monorail to Epcot through the Ticket and Transportation Center. */
+    transfers: integer('transfers').notNull().default(0),
+    source: text('source').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    observedOn: date('observed_on').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.resortId, t.mode, t.place, t.source] }),
+    check('resort_transport_transfers', sql`${t.transfers} between 0 and 2`),
+    check('resort_transport_mode', sql`${t.mode} in ('monorail', 'skyliner', 'boat', 'walk')`),
+    check(
+      'resort_transport_place',
+      sql`${t.place} in ('magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'disney_springs', 'universal_studios', 'islands_of_adventure', 'epic_universe', 'volcano_bay', 'citywalk')`,
+    ),
   ],
 )
 

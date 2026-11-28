@@ -31,6 +31,22 @@ export interface Asset {
   /** What selling takes off the top: agent, closing, fees. 700 = 7%. */
   sellingCostBasisPoints: number
   state: AssetState
+  /**
+   * Miles per gallon around town and on the highway, as the household states
+   * them (the window sticker, fueleconomy.gov or the car's own trip meter).
+   * A vehicle's only; null on a home, and null on a vehicle until someone
+   * says. A trip that drives this vehicle reads them (D67).
+   */
+  cityMpg: number | null
+  highwayMpg: number | null
+}
+
+/** The most a stated miles per gallon may be: past any car that burns fuel. */
+export const MAX_MPG = 200
+
+/** One stated miles-per-gallon figure: a whole number from 1 to MAX_MPG. */
+export function isValidMpg(mpg: number): boolean {
+  return Number.isInteger(mpg) && mpg >= 1 && mpg <= MAX_MPG
 }
 
 export class AssetDataError extends Error {}
@@ -51,7 +67,21 @@ export const DEFAULT_SELLING_COST_BASIS_POINTS: Record<AssetKind, number> = {
  */
 export const VALUE_STALE_AFTER_DAYS = 90
 
-export function validateAssetInputs(input: { valueCents: Cents; sellingCostBasisPoints: number }): void {
+export function validateAssetInputs(input: {
+  valueCents: Cents
+  sellingCostBasisPoints: number
+  kind?: AssetKind
+  cityMpg?: number | null
+  highwayMpg?: number | null
+}): void {
+  for (const [label, mpg] of [
+    ['around town', input.cityMpg ?? null],
+    ['on the highway', input.highwayMpg ?? null],
+  ] as const) {
+    if (mpg === null) continue
+    if (input.kind === 'home') throw new AssetDataError('Only a vehicle has miles per gallon.')
+    if (!isValidMpg(mpg)) throw new AssetDataError(`Miles per gallon ${label} must be a whole number from 1 to ${MAX_MPG}, like 27.`)
+  }
   if (!Number.isInteger(input.valueCents) || input.valueCents < 0) {
     throw new AssetDataError('What it is worth must be zero or more.')
   }
@@ -345,6 +375,35 @@ export const percentForInput = (basisPoints: number): string =>
   (basisPoints / 100).toFixed(2).replace(/\.?0+$/, '')
 const dollars = dollarsForInput
 const percent = percentForInput
+
+/** A stated miles per gallon as a box shows it: empty when nobody has said. */
+export const mpgForInput = (mpg: number | null): string => (mpg === null ? '' : String(mpg))
+
+/**
+ * A typed miles-per-gallon box: blank is "not stated" (null); anything else
+ * must read as a whole number, or the form says what to type.
+ */
+export function parseMpgBox(raw: string): { ok: true; mpg: number | null } | { ok: false } {
+  const text = raw.trim()
+  if (text === '') return { ok: true, mpg: null }
+  if (!/^\d+$/.test(text)) return { ok: false }
+  const mpg = Number(text)
+  return isValidMpg(mpg) ? { ok: true, mpg } : { ok: false }
+}
+
+/** What a vehicle's card says about its miles per gallon (D67). */
+export function vehicleMpgSentence(a: Pick<Asset, 'cityMpg' | 'highwayMpg'>): string {
+  const words = mpgWords(a)
+  return words === null ? 'No miles per gallon yet, so a trip in it cannot price its fuel.' : `${words}.`
+}
+
+/** "19 city, 27 highway mpg", or one of them, or null when neither is stated. */
+export function mpgWords(a: Pick<Asset, 'cityMpg' | 'highwayMpg'>): string | null {
+  const parts = [a.cityMpg === null ? null : `${a.cityMpg} city`, a.highwayMpg === null ? null : `${a.highwayMpg} highway`].filter(
+    (p): p is string => p !== null,
+  )
+  return parts.length === 0 ? null : `${parts.join(', ')} mpg`
+}
 
 export function homeBuyingFormValuesOf(a: HomeBuyingAssumptions): HomeBuyingFormValues {
   return {

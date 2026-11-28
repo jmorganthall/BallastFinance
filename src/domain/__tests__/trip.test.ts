@@ -55,7 +55,7 @@ const trip: Trip = {
     { name: 'Bo', band: 'infant' },
   ],
   home: { label: 'Home', latitude: 41.8781, longitude: -87.6298 },
-  car: { mpg: 25, seats: 7 },
+  car: { source: 'typed', mpg: 25, seats: 7 },
   chosenVariantId: null,
   packageId: null,
   sentOn: null,
@@ -463,7 +463,7 @@ describe('validation', () => {
     expect(() => validateTripInputs({ name: 'x', startDate: '2027-06-12', endDate: '2027-06-11', travelers: trip.travelers, car: null })).toThrow(TripDataError)
     expect(() => validateTripInputs({ name: 'x', startDate: '2027-06-12', endDate: '2027-06-12', travelers: [], car: null })).toThrow(TripDataError)
     expect(() => validateTripInputs({ name: ' ', startDate: '2027-06-12', endDate: '2027-06-12', travelers: trip.travelers, car: null })).toThrow(TripDataError)
-    expect(() => validateTripInputs({ name: 'x', startDate: '2027-06-12', endDate: '2027-06-12', travelers: trip.travelers, car: { mpg: 0, seats: 5 } })).toThrow(TripDataError)
+    expect(() => validateTripInputs({ name: 'x', startDate: '2027-06-12', endDate: '2027-06-12', travelers: trip.travelers, car: { source: 'typed', mpg: 0, seats: 5 } })).toThrow(TripDataError)
     expect(() => validateTripInputs(trip)).not.toThrow()
   })
 

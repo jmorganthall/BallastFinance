@@ -1038,6 +1038,15 @@ async function refusalOf(run: () => Promise<void>): Promise<string | null> {
   }
 }
 
+/** A vehicle's two mpg boxes (D67): blank is not stated; anything else must be a whole number. */
+async function mpgOf(formData: FormData): Promise<{ cityMpg: number | null; highwayMpg: number | null }> {
+  const { parseMpgBox, MAX_MPG } = await import('@/domain')
+  const city = parseMpgBox(String(formData.get('city_mpg') ?? ''))
+  const highway = parseMpgBox(String(formData.get('highway_mpg') ?? ''))
+  if (!city.ok || !highway.ok) backToEquity(`Enter miles per gallon as a whole number from 1 to ${MAX_MPG}, like 27, or leave it blank.`)
+  return { cityMpg: city.ok ? city.mpg : null, highwayMpg: highway.ok ? highway.mpg : null }
+}
+
 export async function createAssetAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parseAmountOrNull, parsePercentOrNull } = await import('@/domain')
@@ -1047,6 +1056,7 @@ export async function createAssetAction(formData: FormData): Promise<void> {
   const sellingRaw = String(formData.get('selling_cost') ?? '').trim()
   const sellingCostBasisPoints = sellingRaw === '' ? undefined : parsePercentOrNull(sellingRaw)
   if (sellingCostBasisPoints === null) backToEquity('Enter the cost of selling as a percent, like 7.')
+  const mpg = await mpgOf(formData)
 
   backToEquity(
     await refusalOf(async () => {
@@ -1055,6 +1065,7 @@ export async function createAssetAction(formData: FormData): Promise<void> {
         kind,
         valueCents: valueCents!,
         sellingCostBasisPoints: sellingCostBasisPoints ?? undefined,
+        ...mpg,
       })
     }),
   )
@@ -1067,10 +1078,13 @@ export async function updateAssetAction(formData: FormData): Promise<void> {
   const sellingCostBasisPoints = parsePercentOrNull(formData.get('selling_cost') as string)
   if (valueCents === null) backToEquity('Enter what it would sell for, like 425,000.')
   if (sellingCostBasisPoints === null) backToEquity('Enter the cost of selling as a percent, like 7.')
+  // A home's form has no mpg boxes, so it posts none and keeps none.
+  const mpg = formData.has('city_mpg') || formData.has('highway_mpg') ? await mpgOf(formData) : {}
 
   backToEquity(
     await refusalOf(() =>
       engine.updateAsset(String(formData.get('asset_id')), {
+        ...mpg,
         name: String(formData.get('name') ?? ''),
         valueCents: valueCents!,
         sellingCostBasisPoints: sellingCostBasisPoints!,
@@ -1150,10 +1164,13 @@ function tripFacts(formData: FormData) {
   const travelers = names
     .map((name, i) => ({ name: name.trim(), band: (bands[i] ?? 'adult') as 'adult' | 'child' | 'infant' }))
     .filter((t) => t.name !== '')
-  const mpg = field('car_mpg')
-  const seats = field('car_seats')
-  const car = mpg === '' && seats === '' ? null : { mpg: Number(mpg), seats: Number(seats || '5') }
-  return { name: field('name'), startDate: field('start_date'), endDate: field('end_date'), travelers, car }
+  return { name: field('name'), startDate: field('start_date'), endDate: field('end_date'), travelers }
+}
+
+/** The car picker and the seats box (D67). A bad seats figure is a refusal on the page. */
+async function tripCarChoiceOf(formData: FormData) {
+  const { parseTripCarChoice } = await import('@/domain')
+  return parseTripCarChoice(String(formData.get('car') ?? ''), String(formData.get('car_seats') ?? ''))
 }
 
 export async function createTripAction(formData: FormData): Promise<void> {
@@ -1163,8 +1180,9 @@ export async function createTripAction(formData: FormData): Promise<void> {
   const made = await tripRefusalOf(async () => {
     assertCivilDate(facts.startDate)
     assertCivilDate(facts.endDate)
+    const car = await tripCarChoiceOf(formData)
     // Explore's "Plan this" (D55 (7)) carries the days laid out; a code that no longer fits the dates is dropped.
-    return engine.createTrip({ ...facts, layout: layoutFromCode(facts.startDate, facts.endDate, String(formData.get('layout') ?? '')) })
+    return engine.createTrip({ ...facts, car, layout: layoutFromCode(facts.startDate, facts.endDate, String(formData.get('layout') ?? '')) })
   })
   if (made.message !== null) {
     afterWrite()
@@ -1181,7 +1199,7 @@ export async function updateTripAction(formData: FormData): Promise<void> {
   const done = await tripRefusalOf(async () => {
     assertCivilDate(facts.startDate)
     assertCivilDate(facts.endDate)
-    await engine.updateTrip(tripId, facts)
+    await engine.updateTrip(tripId, { ...facts, car: await tripCarChoiceOf(formData) })
   })
   backToTrip(tripId, done.message)
 }

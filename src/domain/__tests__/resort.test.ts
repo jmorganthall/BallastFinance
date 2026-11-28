@@ -8,16 +8,25 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
+  byTransport,
   canonicalStay,
+  inArea,
+  narrowResorts,
   normaliseResortName,
+  parseResortArea,
+  parseResortTransport,
+  placeResorts,
   parseResort,
   resolveResort,
   ResortError,
   tierWords,
   unmatchedNames,
   validateResort,
+  waysInWords,
   type Resort,
   type ResortAlias,
+  type ResortAreaFact,
+  type ResortTransportFact,
 } from '../resort'
 
 const RESORTINGS_NAMES = [
@@ -158,5 +167,109 @@ describe('a resort\'s own rules', () => {
   it('refuses a stored row that is not a resort', () => {
     expect(() => parseResort({ ...base, tier: 'luxury' })).toThrow()
     expect(() => parseResort({ ...base, destination: 'dlr' })).toThrow()
+  })
+})
+
+describe('where a resort is and how it reaches the parks (D68, proposed)', () => {
+  const on = { source: 'test', sourceUrl: 'https://example.com/', observedOn: '2026-11-28' }
+  const pop: Resort = { id: 'wdw-pop-century', destination: 'wdw', brand: 'disney', name: "Disney's Pop Century Resort", tier: 'value', dvc: false }
+  const poly: Resort = { id: 'wdw-polynesian-village', destination: 'wdw', brand: 'disney', name: "Disney's Polynesian Village Resort", tier: 'deluxe', dvc: false }
+  const cabana: Resort = { id: 'uor-cabana-bay', destination: 'uor', brand: 'universal', name: 'Universal Cabana Bay Beach Resort', tier: 'value', dvc: false }
+  const areas: ResortAreaFact[] = [
+    { resortId: pop.id, area: 'epcot', ...on },
+    { resortId: poly.id, area: 'magic_kingdom', ...on },
+  ]
+  const transport: ResortTransportFact[] = [
+    { resortId: poly.id, mode: 'boat', place: 'magic_kingdom', transfers: 0, ...on },
+    { resortId: poly.id, mode: 'monorail', place: 'magic_kingdom', transfers: 0, ...on },
+    { resortId: poly.id, mode: 'monorail', place: 'magic_kingdom', transfers: 0, ...on, source: 'other' },
+    { resortId: poly.id, mode: 'monorail', place: 'epcot', transfers: 1, ...on },
+    { resortId: pop.id, mode: 'skyliner', place: 'epcot', transfers: 0, ...on },
+    { resortId: pop.id, mode: 'skyliner', place: 'hollywood_studios', transfers: 0, ...on },
+  ]
+  const placed = placeResorts([pop, poly, cabana], { areas, transport })
+
+  it('places each resort once, a way two sources name listed once, monorail before boat', () => {
+    expect(placed.map((p) => p.area)).toEqual(['epcot', 'magic_kingdom', null])
+    expect(placed[1]!.ways).toEqual([
+      { mode: 'monorail', place: 'epcot', transfers: 1 },
+      { mode: 'monorail', place: 'magic_kingdom', transfers: 0 },
+      { mode: 'boat', place: 'magic_kingdom', transfers: 0 },
+    ])
+    expect(placed[2]!.ways).toEqual([])
+    expect(waysInWords(placed[1]!.ways)).toBe('Monorail to Epcot (1 change), Monorail to Magic Kingdom, Boat to Magic Kingdom')
+  })
+
+  it('narrows by area, transport to a park, brand and tier; a resort no source placed is in no area', () => {
+    expect(inArea(placed[2]!, ['epcot', 'magic_kingdom'])).toBe(false)
+    expect(byTransport(placed[0]!, ['skyliner'])).toBe(true)
+    expect(byTransport(placed[0]!, ['skyliner'], 'magic_kingdom')).toBe(false)
+    expect(byTransport(placed[1]!, ['monorail'], 'epcot')).toBe(true)
+    expect(byTransport(placed[1]!, ['monorail'], 'epcot', 0)).toBe(false)
+    expect(narrowResorts(placed, { areas: ['magic_kingdom'] }).map((p) => p.resort.id)).toEqual([poly.id])
+    expect(narrowResorts(placed, { modes: ['monorail', 'skyliner'] }).map((p) => p.resort.id)).toEqual([pop.id, poly.id])
+    expect(narrowResorts(placed, { modes: ['monorail', 'skyliner'], place: 'epcot', maxTransfers: 0 }).map((p) => p.resort.id)).toEqual([pop.id])
+    expect(narrowResorts(placed, { modes: ['skyliner'], place: 'hollywood_studios' }).map((p) => p.resort.id)).toEqual([pop.id])
+    expect(narrowResorts(placed, { brands: ['universal'] }).map((p) => p.resort.id)).toEqual([cabana.id])
+    expect(narrowResorts(placed, { tiers: ['value'] }).map((p) => p.resort.id)).toEqual([pop.id, cabana.id])
+    expect(narrowResorts(placed, {})).toHaveLength(3)
+  })
+
+  it('refuses an area on a Universal hotel, a park off the resort\'s own brand, and two areas for one resort', () => {
+    expect(() => placeResorts([cabana], { areas: [{ resortId: cabana.id, area: 'epcot', ...on }], transport: [] })).toThrow(ResortError)
+    expect(() => placeResorts([pop], { areas: [], transport: [{ resortId: pop.id, mode: 'walk', place: 'citywalk', transfers: 0, ...on }] })).toThrow(ResortError)
+    expect(() => placeResorts([pop], { areas: [...areas, { resortId: pop.id, area: 'espn', ...on }], transport: [] })).toThrow(ResortError)
+  })
+
+  it('refuses a stored row with a mode or place it does not know', () => {
+    expect(() => parseResortTransport({ resortId: pop.id, mode: 'bus', place: 'epcot', transfers: 0, ...on })).toThrow()
+    expect(() => parseResortTransport({ resortId: pop.id, mode: 'boat', place: 'epcot', transfers: 3, ...on })).toThrow()
+    expect(() => parseResortArea({ resortId: pop.id, area: 'downtown', ...on })).toThrow()
+  })
+})
+
+describe('the areas and ways in migration 0035 (D68, proposed)', () => {
+  const catalogue = seeded()
+  const sql = readFileSync(new URL('../../../drizzle/0035_resort_areas_and_transport.sql', import.meta.url), 'utf8')
+  const areas = [...sql.matchAll(/\('([a-z0-9-]+)', '([a-z_]+)', '([a-z]+)', '([^']+)', '(\d{4}-\d{2}-\d{2})'\)/g)].map((m) =>
+    parseResortArea({ resortId: m[1], area: m[2], source: m[3], sourceUrl: m[4], observedOn: m[5] }),
+  )
+  const transport = [...sql.matchAll(/\('([a-z0-9-]+)', '([a-z]+)', '([a-z_]+)', (\d), '([a-z]+)', '([^']+)', '(\d{4}-\d{2}-\d{2})'\)/g)].map((m) =>
+    parseResortTransport({ resortId: m[1], mode: m[2], place: m[3], transfers: Number(m[4]), source: m[5], sourceUrl: m[6], observedOn: m[7] }),
+  )
+  const placed = placeResorts(catalogue.resorts, { areas, transport })
+  const ids = (n: Parameters<typeof narrowResorts>[1]) => narrowResorts(placed, n).map((p) => p.resort.id).sort()
+
+  it('places every Disney resort in exactly one area and no Universal hotel in any', () => {
+    expect(areas).toHaveLength(32)
+    expect(placed.filter((p) => p.resort.brand === 'disney').every((p) => p.area !== null)).toBe(true)
+    expect(placed.filter((p) => p.resort.brand === 'universal').every((p) => p.area === null)).toBe(true)
+  })
+
+  it('names only resorts the list knows, each fact with an https page and the day it was read', () => {
+    const known = new Set(catalogue.resorts.map((r) => r.id))
+    expect(transport.length).toBeGreaterThan(50)
+    expect([...areas, ...transport].every((f) => known.has(f.resortId) && f.sourceUrl.startsWith('https://') && f.observedOn === '2026-11-28')).toBe(true)
+  })
+
+  it('answers "on the monorail to Magic Kingdom" with the six resorts on the loop', () => {
+    expect(ids({ modes: ['monorail'], place: 'magic_kingdom' })).toEqual([
+      'wdw-bay-lake-tower',
+      'wdw-contemporary',
+      'wdw-grand-floridian',
+      'wdw-grand-floridian-villas',
+      'wdw-polynesian-village',
+      'wdw-polynesian-villas',
+    ])
+  })
+
+  it('answers "on the Skyliner" with its four resorts, and "walk to Epcot" with the Epcot area\'s five', () => {
+    expect(ids({ modes: ['skyliner'] })).toEqual(['wdw-art-of-animation', 'wdw-caribbean-beach', 'wdw-pop-century', 'wdw-riviera'])
+    expect(ids({ modes: ['walk'], place: 'epcot' })).toEqual(['wdw-beach-club', 'wdw-beach-club-villas', 'wdw-boardwalk-inn', 'wdw-boardwalk-villas', 'wdw-yacht-club'])
+  })
+
+  it('keeps buses-only resorts with no ways, and Epic Universe\'s walking hotels', () => {
+    expect(placed.find((p) => p.resort.id === 'wdw-all-star-movies')!.ways).toEqual([])
+    expect(ids({ modes: ['walk'], place: 'epic_universe' })).toEqual(['uor-helios-grand', 'uor-stella-nova', 'uor-terra-luna'])
   })
 })
