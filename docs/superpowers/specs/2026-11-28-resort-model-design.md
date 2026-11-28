@@ -49,6 +49,19 @@ label saying how sure it is.
    Signature hotels a source said include it, with what it covers and the
    day it was read. It is checked again like any dated fact.
 
+7. **Disney's rates may be fetched, not only pasted** (added Nov 28, on
+   the household's ask: "we need an automated way to pull resortings.com
+   data"). The prices-by-month page is read once a week and on demand, but
+   only with `RESORTINGS_FETCH=on`, which is off by default. A fetched page is
+   landed raw, read by the same parser, and held for a person to keep
+   exactly like a paste (D55 (5) stands: nothing becomes a rate on its own).
+   A page whose every rate is already kept at the same figure and date is
+   kept raw and not held again, so the household is asked only when a price
+   moved. resortings.com's terms (Nov 10, 2026) bar extracting its price
+   data into a dataset without a written license; the household said on
+   Nov 28 that it has contacted resortings and owns compliance, and it
+   decides when the switch goes on.
+
 ## What changes in the app now
 
 - Explore prices a stay against every rate and quote for the same resort,

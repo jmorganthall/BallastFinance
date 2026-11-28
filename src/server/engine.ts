@@ -369,7 +369,7 @@ import {
   type SimplifiRow,
   type SimplifiTarget,
 } from '@/domain'
-import { fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings } from '@/server/trip-fetch'
+import { fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, resortingsFetchEnabled } from '@/server/trip-fetch'
 import {
   fetchArchive,
   fetchForecast,
@@ -4854,11 +4854,49 @@ export class Engine {
    * nothing readable is a refusal with the parser's reason.
    */
   async readLodgingPaste(text: string): Promise<LodgingPull> {
+    return this.holdLodgingPage(text, 'pasted', RESORTINGS_URL)
+  }
+
+  /**
+   * The same page fetched (D64 (7), proposed): off unless RESORTINGS_FETCH=on,
+   * read like a paste and held the same way. A page whose every rate is
+   * already kept, at the same figure and dated the same, is not held again,
+   * so a weekly pull asks a person only when Disney's prices moved.
+   */
+  async pullLodgingPage(options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<{ pull: LodgingPull | null; unchanged: boolean }> {
+    if (!(options.enabled ?? resortingsFetchEnabled())) throw new EngineError('Pulling resortings.com is switched off. Paste its prices-by-month page instead.')
+    let page: { body: string; url: string }
+    try {
+      page = await fetchResortingsPage(options.fetchImpl ?? fetch)
+    } catch (error) {
+      throw new EngineError(`resortings.com could not be read: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const parsed = parseResortingsPrices(page.body)
+    if (parsed.reason) {
+      // Kept raw even when unreadable, so a fixed parser can read it again (D64 (1)).
+      await this.landPull({ source: RESORTINGS_SOURCE, url: page.url, how: 'fetched', mediaType: mediaTypeOf(page.body), body: page.body, pulledOn: this.today() })
+      throw new EngineError(`resortings.com was read, but ${parsed.reason.charAt(0).toLowerCase()}${parsed.reason.slice(1)}`)
+    }
+    const kept = await this.db.select().from(lodgingRatesTable).where(eq(lodgingRatesTable.source, RESORTINGS_SOURCE))
+    const keyOf = (r: { stay: string; period: string; periodStart: string }) => `${r.stay}|${r.period}|${r.periodStart}`
+    const known = new Map(kept.map((r) => [keyOf(r), r]))
+    const unchanged = parsed.rates.every((r) => {
+      const k = known.get(keyOf(r))
+      return k !== undefined && k.nightlyCents === r.nightlyCents && k.observedOn === r.observedOn
+    })
+    if (unchanged) {
+      await this.landPull({ source: RESORTINGS_SOURCE, url: page.url, how: 'fetched', mediaType: mediaTypeOf(page.body), body: page.body, pulledOn: this.today() })
+      return { pull: null, unchanged: true }
+    }
+    return { pull: await this.holdLodgingPage(page.body, 'fetched', page.url), unchanged: false }
+  }
+
+  private async holdLodgingPage(text: string, how: 'pasted' | 'fetched', url: string): Promise<LodgingPull> {
     const parsed = parseResortingsPrices(text)
     if (parsed.reason) throw new EngineError(parsed.reason)
     const fetchedOn = this.today()
-    // The paste is kept as it arrived before anything read from it is (D64 (1)).
-    const pullId = await this.landPull({ source: RESORTINGS_SOURCE, url: RESORTINGS_URL, how: 'pasted', mediaType: mediaTypeOf(text), body: text, pulledOn: fetchedOn })
+    // The page is kept as it arrived before anything read from it is (D64 (1)).
+    const pullId = await this.landPull({ source: RESORTINGS_SOURCE, url, how, mediaType: mediaTypeOf(text), body: text, pulledOn: fetchedOn })
     const pull: LodgingPull = {
       pullId,
       source: RESORTINGS_SOURCE,

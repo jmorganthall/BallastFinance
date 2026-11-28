@@ -23,6 +23,7 @@ import { sendNotification } from '@/server/notifications'
 import { Engine } from '@/server/engine'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
+import { resortingsFetchEnabled } from '@/server/trip-fetch'
 
 const TIMEZONE = process.env.HOUSEHOLD_TIMEZONE ?? 'America/Chicago'
 
@@ -52,6 +53,12 @@ const MARKET_RATE_CRON = process.env.MARKET_RATE_CRON ?? '0 9 * * *'
 const PARK_WEATHER_CRON = process.env.PARK_WEATHER_CRON ?? '15 3 * * *'
 const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
 const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/5 * * * *'
+/**
+ * Disney's published rates from resortings.com (D64 (7), proposed): once a
+ * week, Monday early morning, and only with RESORTINGS_FETCH=on. A page that
+ * changed is held for a person to keep; nothing becomes a rate on its own.
+ */
+const LODGING_PRICES_CRON = process.env.LODGING_PRICES_CRON ?? '30 4 * * 1'
 
 const tasks: ScheduledTask[] = []
 
@@ -146,6 +153,13 @@ async function pollWaits(): Promise<void> {
   if (done.inserted > 0) console.log(`[cron:wait-poll] ${done.inserted} new postings`)
 }
 
+async function pullLodgingPrices(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await engine.pullLodgingPage()
+  console.log(done.unchanged ? '[cron:lodging-prices] resortings.com unchanged; nothing held' : `[cron:lodging-prices] held ${done.pull?.rates.length ?? 0} rates to keep`)
+}
+
 export function startScheduler(): void {
   if (tasks.length > 0) return // already started
 
@@ -154,6 +168,8 @@ export function startScheduler(): void {
     schedule(PARK_HOURS_CRON, 'park-hours', refreshParkHours)
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
   }
+
+  if (resortingsFetchEnabled()) schedule(LODGING_PRICES_CRON, 'lodging-prices', pullLodgingPrices)
 
   if (marketRateFetchEnabled()) {
     schedule(MARKET_RATE_CRON, 'market-rate', refreshMarketRate)

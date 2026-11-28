@@ -136,5 +136,57 @@ describeDb('resorts and raw pulls', () => {
     expect(added).toHaveLength(1)
     expect(added[0]).toMatchObject({ url: 'https://feed.test/weather', how: 'fetched', mediaType: 'application/json', body: json, pulledOn: TODAY })
   })
+
+  it('pulls the resortings.com page only when switched on, holds it like a paste, and asks again only when a price moved (D64 (7))', async () => {
+    const page = (popJan: string) => [
+      `<html><body><h1>Prices by month ${crypto.randomUUID()}</h1><table>`,
+      '<tr><th>MONTH</th><th>ALL RESORTS</th><th>VS YEAR</th><th>VALUE</th><th>MODERATE</th><th>DELUXE</th></tr>',
+      '<tr><td>March 2027</td><td>$600</td><td>+2%</td><td>$220</td><td>$350</td><td>$720</td></tr>',
+      '</table><table><tr><th>RESORT</th><th>MAR</th><th>YEAR</th><th>ROOM ALERT</th></tr>',
+      `<tr><td>Art of Animation Resort</td><td>${popJan}</td><td>$250</td><td>Watch</td></tr></table>`,
+      '<p>Every figure is Disney&rsquo;s own average price per night for a four-night midweek stay, as published on Disney&#8217;s own site in October 2026.</p></body></html>',
+    ].join('')
+    const asked: { url: string; headers: Record<string, string> }[] = []
+    let body = page('$240')
+    let status = 200
+    const fake = (async (url: string, init?: RequestInit) => {
+      asked.push({ url, headers: Object.fromEntries(Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v])) })
+      return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    }) as unknown as typeof fetch
+
+    await expect(engine.pullLodgingPage({ fetchImpl: fake, enabled: false })).rejects.toThrow(/switched off/)
+    expect(asked).toHaveLength(0)
+
+    const first = await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })
+    expect(first.unchanged).toBe(false)
+    expect(asked[0]!.url).toBe('https://resortings.com/disney-world-resort-prices-by-month')
+    expect(asked[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
+    expect(asked[0]!.headers).not.toHaveProperty('origin')
+    expect(asked[0]!.headers).not.toHaveProperty('referer')
+    expect(first.pull!.rates.some((r) => r.stay === 'Art of Animation Resort' && r.nightlyCents === 240_00)).toBe(true)
+    expect(await engine.sourcePull(first.pull!.pullId!)).toMatchObject({ source: 'resortings', how: 'fetched', mediaType: 'text/html' })
+    expect((await engine.pendingLodgingPull())!.pullId).toBe(first.pull!.pullId)
+    expect(await engine.keepLodgingPull()).toBeGreaterThan(0)
+
+    // The same prices on a fresh copy of the page: kept raw, nothing held.
+    body = page('$240')
+    expect(await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).toEqual({ pull: null, unchanged: true })
+    expect(await engine.pendingLodgingPull()).toBeNull()
+
+    // A price moved: held again for a person to keep.
+    body = page('$255')
+    const moved = await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })
+    expect(moved.unchanged).toBe(false)
+    expect(moved.pull!.rates.find((r) => r.stay === 'Art of Animation Resort')!.nightlyCents).toBe(255_00)
+    await engine.stashLodgingPull(null)
+
+    // The site down, or a page the parser cannot date: a refusal, nothing held.
+    status = 503
+    await expect(engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).rejects.toThrow(/answered 503/)
+    status = 200
+    body = `<html><body>Under maintenance ${crypto.randomUUID()}</body></html>`
+    await expect(engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).rejects.toThrow(/was read, but the page does not say when/)
+    expect(await engine.pendingLodgingPull()).toBeNull()
+  })
 })
 
