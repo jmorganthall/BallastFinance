@@ -238,7 +238,7 @@ describe('the options, ranked', () => {
       const r = exploreOptions(input({ search: search({ areas: ['magic_kingdom'] }), stays: three }))
       expect(r.resorts).toBe(1)
       expect(r.top.every((o) => o.resort.resort.id === 'poly')).toBe(true)
-      expect(Object.keys(r.bestByResort).sort()).toEqual(['pop', 'poly', 'yacht'])
+      expect(Object.keys(r.bestByResort).sort()).toEqual(['poly', 'pop', 'yacht'])
       expect(r.bestCents).toBe(r.top[0]!.totalCents)
       // The same party, drive and park days at each resort: only the nightly rate differs ($500, $200, $300 apart).
       const { pop, poly, yacht } = r.bestByResort
