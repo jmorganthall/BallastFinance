@@ -288,6 +288,28 @@ describeDb('the trip planner', () => {
     await engine.retireTrip(trip.id)
   })
 
+  it("a way's park days follow the trip's days, and change when a day does (D70, proposed)", async () => {
+    // Five days: travel, three days open to the park plan, travel.
+    const trip = await engine.createTrip({ name: 'Days check', startDate: '2028-05-06', endDate: '2028-05-10', travelers, car: { pick: 'none' } })
+    const follows = await engine.addVariant(trip.id, {
+      name: 'Follows',
+      choices: { travel: 'fly', lodging: 'rental', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 0, parkDaysFollowDays: true },
+    })
+    const ownCount = await engine.addVariant(trip.id, { name: 'Own count', choices: { travel: 'fly', lodging: 'rental', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 2 } })
+    expect(follows.choices.parkDays).toBe(3)
+
+    // A person makes the middle day a rest day: the way that follows drops to two, the other keeps its own.
+    const middle = (await engine.listTripDays(trip.id))[2]!
+    await engine.updateTripDay(trip.id, middle.id, { park: 'rest', plan: { parkChosen: true } })
+    const view = (await engine.tripView(trip.id))!
+    const byName = (n: string) => view.variants.find((v) => v.name === n)!
+    expect(byName('Follows').choices.parkDays).toBe(2)
+    expect(byName('Follows').lines.find((l) => l.label === 'Park tickets, adults')?.quantity).toBe(4)
+    expect(byName('Own count').choices.parkDays).toBe(2)
+    expect(ownCount.choices.parkDaysFollowDays).toBeUndefined()
+    await engine.retireTrip(trip.id)
+  })
+
   it('refuses what the database would never hold', async () => {
     await expect(engine.createTrip({ name: 'Backwards', startDate: '2027-06-12', endDate: '2027-06-11', travelers, car: { pick: 'none' } })).rejects.toThrow()
     await expect(engine.recordGasPrice({ centsPerGallon: 5, observationDate: TODAY })).rejects.toThrow()

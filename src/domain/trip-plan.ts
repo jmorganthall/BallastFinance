@@ -244,6 +244,17 @@ export function cutDays(trip: Pick<Trip, 'startDate' | 'endDate'>, existing: rea
   return { add, remove, keep }
 }
 
+/**
+ * How many park days the trip's days lay out (D70, proposed): a day with one
+ * of the four parks, and a day still open to the park plan (a "rest" day
+ * nobody picked by hand, which is what a park day from the day cut or from
+ * "Plan this" starts as). A rest day or travel day a person picked, a water
+ * park and "somewhere else" are not park-ticket days.
+ */
+export function laidOutParkDays(days: readonly Pick<TripDay, 'park' | 'plan'>[]): number {
+  return days.filter((d) => THEME_PARKS.includes(d.park) || (d.park === 'rest' && !d.plan.parkChosen)).length
+}
+
 // ---------------------------------------------------------------- what to book, and when
 
 export interface GeneratedTask {
