@@ -188,5 +188,22 @@ describeDb('resorts and raw pulls', () => {
     await expect(engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).rejects.toThrow(/was read, but the page does not say when/)
     expect(await engine.pendingLodgingPull()).toBeNull()
   })
+
+  it('reads resortings.com only once the household switches the weekly read on, on the trip screen', async () => {
+    expect(await engine.lodgingPullOn()).toBe(false)
+    let asked = 0
+    const fake = (async () => {
+      asked += 1
+      return new Response('<html>nothing dated</html>', { headers: { 'content-type': 'text/html' } })
+    }) as unknown as typeof fetch
+    await expect(engine.pullLodgingPage({ fetchImpl: fake })).rejects.toThrow(/switched off/)
+    expect(asked).toBe(0)
+    await engine.setLodgingPullOn(true)
+    expect(await engine.lodgingPullOn()).toBe(true)
+    await expect(engine.pullLodgingPage({ fetchImpl: fake })).rejects.toThrow(/was read, but/)
+    expect(asked).toBe(1)
+    await engine.setLodgingPullOn(false)
+    expect(await engine.lodgingPullOn()).toBe(false)
+  })
 })
 

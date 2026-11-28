@@ -369,7 +369,7 @@ import {
   type SimplifiRow,
   type SimplifiTarget,
 } from '@/domain'
-import { fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, resortingsFetchEnabled } from '@/server/trip-fetch'
+import { fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
 import {
   fetchArchive,
   fetchForecast,
@@ -4858,13 +4858,15 @@ export class Engine {
   }
 
   /**
-   * The same page fetched (D64 (7), proposed): off unless RESORTINGS_FETCH=on,
-   * read like a paste and held the same way. A page whose every rate is
+   * The same page fetched (D64 (7), proposed): only while the household's
+   * weekly pull is switched on (and TRIP_FETCH is not off), read like a paste
+   * and held the same way. A page whose every rate is
    * already kept, at the same figure and dated the same, is not held again,
    * so a weekly pull asks a person only when Disney's prices moved.
    */
   async pullLodgingPage(options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<{ pull: LodgingPull | null; unchanged: boolean }> {
-    if (!(options.enabled ?? resortingsFetchEnabled())) throw new EngineError('Pulling resortings.com is switched off. Paste its prices-by-month page instead.')
+    const enabled = options.enabled ?? (tripFetchEnabled() && (await this.lodgingPullOn()))
+    if (!enabled) throw new EngineError('Reading resortings.com is switched off. Switch it on, or paste its prices-by-month page instead.')
     let page: { body: string; url: string }
     try {
       page = await fetchResortingsPage(options.fetchImpl ?? fetch)
@@ -4889,6 +4891,15 @@ export class Engine {
       return { pull: null, unchanged: true }
     }
     return { pull: await this.holdLodgingPage(page.body, 'fetched', page.url), unchanged: false }
+  }
+
+  /** Whether Ballast reads resortings.com itself, weekly and on demand (D64 (7)). Off until the household switches it on. */
+  async lodgingPullOn(): Promise<boolean> {
+    return (await this.getSetting<boolean>('resortings_weekly_pull', false)) === true
+  }
+
+  async setLodgingPullOn(on: boolean): Promise<void> {
+    await this.putSetting('resortings_weekly_pull', on)
   }
 
   private async holdLodgingPage(text: string, how: 'pasted' | 'fetched', url: string): Promise<LodgingPull> {
