@@ -65,7 +65,10 @@ import {
   validateLodgingRate,
   windowPrice,
   priceFactsFor,
+  isKeptAsText,
   mediaTypeOf,
+  SourcePullError,
+  sourceOfUrl,
   parseResort,
   parseResortPerk,
   validateSourcePull,
@@ -4331,7 +4334,7 @@ export class Engine {
     input: { destination: TripDestination; months: readonly string[] },
     options: { fallbackToReader: boolean; sources?: readonly CrowdSource[] } & ReadDeps,
   ): Promise<ReadOutcome> {
-    const fetchImpl = options.fetchImpl ?? fetch
+    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
     const read = options.read ?? readStructured
     const sources = options.sources ?? CROWD_SOURCES
     const months = [...input.months]
@@ -4731,6 +4734,32 @@ export class Engine {
     return existing.id
   }
 
+  /**
+   * A fetch that keeps every page it reads raw before handing it on (D64
+   * (1), the medallion rule): each successful text response lands in
+   * source_pulls under its host, the same day, before the caller parses
+   * it. A page the raw layer refuses (empty, or over MAX_PULL_BYTES) is
+   * said in the log and still handed on: the raw layer never stops a feed.
+   * Anything else that goes wrong while landing it is thrown, since the
+   * facts read from it would not be kept either.
+   */
+  keepingRaw(inner: typeof fetch): typeof fetch {
+    const kept: typeof fetch = async (input, init) => {
+      const response = await inner(input, init)
+      if (!response.ok || !isKeptAsText(response.headers.get('content-type'))) return response
+      const url = response.url || (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+      const body = await response.clone().text()
+      try {
+        await this.landPull({ source: sourceOfUrl(url), url, how: 'fetched', mediaType: mediaTypeOf(body), body, pulledOn: this.today() })
+      } catch (error) {
+        if (!(error instanceof SourcePullError)) throw error
+        console.error(`[raw] ${sourceOfUrl(url)}: not kept raw: ${error.message}`)
+      }
+      return response
+    }
+    return kept
+  }
+
   /** A kept pull's body, so a parser can read it again (D64 (1)). Null when there is no such pull. */
   async sourcePull(id: string): Promise<{ id: string; source: string; url: string; how: string; mediaType: string; body: string; sha256: string; pulledOn: CivilDate } | null> {
     const [row] = await this.db.select().from(sourcePullsTable).where(eq(sourcePullsTable.id, id))
@@ -4927,7 +4956,7 @@ export class Engine {
     const source = sources[index]
     if (!source) throw new EngineError('No such calendar source.')
     const notes: string[] = []
-    const fetchImpl = options.fetchImpl ?? fetch
+    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
     const read = options.read ?? readStructured
     if (source.kind === 'ical') {
       try {
@@ -5335,7 +5364,7 @@ export class Engine {
    */
   async refreshParkData(options: ParkFetchDeps & { destination?: TripDestination; parts?: ('weather' | 'hours' | 'outlook')[] } = {}): Promise<ParkDataRefresh> {
     const destination = options.destination ?? 'wdw'
-    const fetchImpl = options.fetchImpl ?? fetch
+    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
     const parts = options.parts ?? ['weather', 'hours', 'outlook']
     const today = this.today()
     const done: ParkDataRefresh = {

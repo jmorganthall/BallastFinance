@@ -87,7 +87,10 @@ label saying how sure it is.
   basis it rests on. A Definite figure that differs from the prediction
   feeds the prediction; it never becomes one.
 - Rooms, under resorts.
-- Crowds, weather and school calendars land raw too.
+- Crowds, weather and school calendars land raw too. (Done in the third
+  change: `Engine.keepingRaw` wraps the fetch for crowd calendars, the
+  park data refresh and the school calendar source. The 5-minute live wait
+  poll is left out on purpose; their facts do not yet name their pull.)
 
 ## Guard rails
 

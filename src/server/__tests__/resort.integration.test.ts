@@ -110,4 +110,31 @@ describeDb('resorts and raw pulls', () => {
     await engine.setBlackoutDates([])
     await engine.setTripShape(DEFAULT_TRIP_SHAPE)
   })
+
+  it('keeps each text page a feed fetches raw under its host, once, and passes the answer on untouched', async () => {
+    const tag = crypto.randomUUID()
+    const json = JSON.stringify({ daily: { time: ['2026-11-28'], tag } })
+    const answers: Record<string, () => Response> = {
+      'https://feed.test/weather': () => new Response(json, { headers: { 'content-type': 'application/json' } }),
+      'https://feed.test/calendar.pdf': () => new Response(`%PDF ${tag}`, { headers: { 'content-type': 'application/pdf' } }),
+      'https://feed.test/missing': () => new Response(`gone ${tag}`, { status: 404, headers: { 'content-type': 'text/plain' } }),
+      'https://feed.test/empty': () => new Response('', { headers: { 'content-type': 'text/plain' } }),
+    }
+    const fake = (async (input: string) => answers[input]!()) as unknown as typeof fetch
+    const kept = engine.keepingRaw(fake)
+
+    const before = await db.select().from(schema.sourcePulls).where(eq(schema.sourcePulls.source, 'feed.test'))
+    const first = await kept('https://feed.test/weather')
+    expect(await first.json()).toEqual(JSON.parse(json))
+    await kept('https://feed.test/weather')
+    expect((await kept('https://feed.test/calendar.pdf')).headers.get('content-type')).toBe('application/pdf')
+    expect((await kept('https://feed.test/missing')).status).toBe(404)
+    expect(await (await kept('https://feed.test/empty')).text()).toBe('')
+
+    const after = await db.select().from(schema.sourcePulls).where(eq(schema.sourcePulls.source, 'feed.test'))
+    const added = after.filter((row) => !before.some((b) => b.id === row.id))
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({ url: 'https://feed.test/weather', how: 'fetched', mediaType: 'application/json', body: json, pulledOn: TODAY })
+  })
 })
+

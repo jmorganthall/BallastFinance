@@ -151,6 +151,10 @@ describeDb('park data', () => {
     const normals = (await engine.parkWeather({ from: '2026-10-25', to: '2027-11-30' })).filter((r) => r.horizon === 'normal')
     expect(normals.map((r) => `${r.date} ${r.highF}/${r.lowF}`)).toEqual(['2026-10-25 82/64', '2026-11-30 76/55', '2027-10-25 82/64', '2027-11-30 76/55'])
     expect(await engine.crowdLevels('wdw', '2026-10-20', '2026-10-20')).toHaveLength(2)
+    // Each page the refresh read is kept raw under its host first (D64 (1)); a 503 is not.
+    const raw = await db.select().from(schema.sourcePulls).where(or(eq(schema.sourcePulls.source, 'ropedropplanner.com'), eq(schema.sourcePulls.source, 'api.open-meteo.com')))
+    expect(raw.some((r) => r.url === 'https://ropedropplanner.com/api/crowd-calendar/walt-disney-world.json' && r.how === 'fetched' && r.mediaType === 'application/json')).toBe(true)
+    expect(raw.some((r) => r.source === 'api.open-meteo.com')).toBe(true)
 
     // A second refresh reads the park ids from the setting, and typical figures fetched today are not fetched again.
     asked.length = 0
