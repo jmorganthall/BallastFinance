@@ -1362,6 +1362,12 @@ export async function readLodgingPasteAction(formData: FormData): Promise<void> 
   backToTrips(done.message, 'saved=1', '#night-cost')
 }
 
+export async function setLodgingPullAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  await engine.setLodgingPullOn(formData.get('on') === 'on')
+  backToTrips(null, 'saved=1', '#night-cost')
+}
+
 export async function pullLodgingPageAction(): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(() => engine.pullLodgingPage())

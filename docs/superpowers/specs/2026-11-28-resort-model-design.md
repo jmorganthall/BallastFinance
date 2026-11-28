@@ -52,7 +52,9 @@ label saying how sure it is.
 7. **Disney's rates may be fetched, not only pasted** (added Nov 28, on
    the household's ask: "we need an automated way to pull resortings.com
    data"). The prices-by-month page is read once a week and on demand, but
-   only with `RESORTINGS_FETCH=on`, which is off by default. A fetched page is
+   only while the household has switched the weekly read on, on the trip
+   screen (off by default; the household asked for a screen switch, not an
+   environment setting, Nov 28). A fetched page is
    landed raw, read by the same parser, and held for a person to keep
    exactly like a paste (D55 (5) stands: nothing becomes a rate on its own).
    A page whose every rate is already kept at the same figure and date is

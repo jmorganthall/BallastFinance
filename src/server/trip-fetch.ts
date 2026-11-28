@@ -67,16 +67,13 @@ export function userAgent(version: string | undefined = process.env.BALLAST_VERS
 }
 
 /**
- * The resortings.com prices-by-month page, fetched (D64 (7), proposed). Off
- * unless RESORTINGS_FETCH=on: resortings.com's terms (Nov 10, 2026) bar
- * extracting its price curve into a dataset without a written license from
- * it, so this is switched on only once that license is in hand. Its
+ * The resortings.com prices-by-month page, fetched (D64 (7), proposed). Asked
+ * for only when the household has switched the weekly pull on, on the trip
+ * screen (`Engine.lodgingPullOn`), and TRIP_FETCH is not off. resortings.com's
+ * terms (Nov 10, 2026) bar extracting its price curve into a dataset without
+ * a written license; the household owns that license and the switch. Its
  * robots.txt allows the page.
  */
-export function resortingsFetchEnabled(): boolean {
-  return (process.env.RESORTINGS_FETCH ?? 'off').trim().toLowerCase() === 'on'
-}
-
 /** One GET of the page, as a browser would ask for it, with the app's own User-Agent and nothing else. */
 export async function fetchResortingsPage(fetchImpl: typeof fetch = fetch): Promise<{ body: string; url: string }> {
   const response = await fetchImpl(RESORTINGS_URL, {

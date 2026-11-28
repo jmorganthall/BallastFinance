@@ -28,11 +28,11 @@ import {
   keepLodgingPullAction,
   readLodgingPasteAction,
   pullLodgingPageAction,
+  setLodgingPullAction,
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
 } from '@/server/actions'
 import { readerEnabled } from '@/server/reader'
-import { resortingsFetchEnabled } from '@/server/trip-fetch'
 import {
   addDays,
   crowdPullSummary,
@@ -178,12 +178,13 @@ export default async function TripsPage({
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
   // Explore (D55): the park days asked for in the address, else the family's usual; its ranking shades the strip and numbers the month.
   const parkDays = parseParkDays(parksParam)
-  const [explored, homeDrive, lodgingPull, quotes, stays] = await Promise.all([
+  const [explored, homeDrive, lodgingPull, quotes, stays, lodgingPullOn] = await Promise.all([
     engine.explore({ parkDays, stay: stayParam ?? null }),
     engine.homeDrive(),
     engine.pendingLodgingPull(),
     engine.lodgingQuotes(),
     engine.lodgingStays(),
+    engine.lodgingPullOn(),
   ])
   const stayChoices = stays.includes(stayKey(explored.shape.stay)) ? stays : [...stays, stayKey(explored.shape.stay)]
   const ranks: Record<string, number> = {}
@@ -749,19 +750,27 @@ export default async function TripsPage({
               <a href={RESORTINGS_CREDIT.url} className="underline">
                 resortings.com
               </a>
-              {resortingsFetchEnabled() ? (
+              {lodgingPullOn ? (
                 <>: Ballast reads its prices-by-month page every Monday, and holds it here when the prices moved. It is shown before it is kept.</>
               ) : (
-                <>: open its prices-by-month page, copy the whole page and paste it here. It is shown before it is kept.</>
+                <>: open its prices-by-month page, copy the whole page and paste it here, or switch on the weekly read below. It is shown before it is kept.</>
               )}
             </p>
-            {resortingsFetchEnabled() ? (
-              <form action={pullLodgingPageAction} className="mb-4">
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <form action={setLodgingPullAction} className="flex items-center gap-2">
+                <input type="hidden" name="on" value={lodgingPullOn ? 'off' : 'on'} />
                 <button type="submit" className={secondaryButton}>
-                  Read resortings.com now
+                  {lodgingPullOn ? 'Stop reading resortings.com weekly' : 'Read resortings.com every Monday'}
                 </button>
               </form>
-            ) : null}
+              {lodgingPullOn ? (
+                <form action={pullLodgingPageAction}>
+                  <button type="submit" className={secondaryButton}>
+                    Read it now
+                  </button>
+                </form>
+              ) : null}
+            </div>
             {lodgingPull ? (
               <div className="mb-4 rounded-xl bg-[var(--color-accent-soft)] p-3 text-sm">
                 <p className="font-semibold">Disney&apos;s rates, as {lodgingPull.label} lists them</p>
