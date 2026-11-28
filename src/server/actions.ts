@@ -2013,6 +2013,31 @@ export async function saveWeekSettingsAction(formData: FormData): Promise<void> 
   backToTrips(done.message, 'saved=1', '#best-weeks')
 }
 
+/**
+ * Who usually goes and what they usually add (D68, proposed): each
+ * person's name, ticket band and Park Hopper, Memory Maker, and Lightning
+ * Lane park by park. The domain reads the form and refuses what is not a
+ * party.
+ */
+export async function saveUsualPartyAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { usualPartyFromFields, tripAddOnsFromFields } = await import('@/domain')
+  const done = await tripRefusalOf(async () => {
+    const party = usualPartyFromFields({
+      names: formData.getAll('party_name').map(String),
+      bands: formData.getAll('party_band').map(String),
+      hopperRows: formData.getAll('party_hopper').map(String),
+    })
+    const addOns = tripAddOnsFromFields({
+      memoryMaker: formData.get('memory_maker') === 'on',
+      lightningLane: (park) => String(formData.get(`lightning_lane_${park}`) ?? ''),
+    })
+    await engine.setUsualParty(party)
+    await engine.setTripAddOns(addOns)
+  })
+  backToTrips(done.message, 'saved=1', '#usual-party')
+}
+
 /** "Use these dates" on a best week (D25): the same length moves the trip whole; a long weekend sets both ends. */
 export async function useDatesAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
