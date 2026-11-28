@@ -64,6 +64,9 @@ import {
   RESORTINGS_SOURCE,
   RESORTINGS_URL,
   stayKey,
+  stayWords,
+  wayLodging,
+  type WayLodging,
   validateLodgingQuote,
   validateLodgingRate,
   nightGrid,
@@ -241,6 +244,8 @@ import {
   mergeReferencePrices,
   toIntake,
   validateChoices,
+  withLaidOutParkDays,
+  laidOutParkDays,
   validateDriveEstimate,
   validateGasPrice,
   validateHomeLocation,
@@ -3847,6 +3852,7 @@ export class Engine {
       await this.rebuildVariants(tx, after)
       if (after.startDate !== before.startDate || after.endDate !== before.endDate) {
         await this.applyDayCut(tx, after, true)
+        await this.followLaidOutParkDays(tx, after)
         await this.refreshTimeline(tx, after)
       }
     })
@@ -3906,10 +3912,11 @@ export class Engine {
     const today = this.today()
     return this.db.transaction(async (tx) => {
       const trip = await this.tripForWrite(tx, tripId)
-      validateChoices(input.choices, trip)
+      const choices = withLaidOutParkDays(input.choices, trip, laidOutParkDays(await this.daysOf(tx, tripId)))
+      validateChoices(choices, trip)
       const [row] = await tx
         .insert(tripVariantsTable)
-        .values({ tripId, name, choices: input.choices, createdAt: today })
+        .values({ tripId, name, choices, createdAt: today })
         .returning()
       if (!row) throw new EngineError('Could not add it')
       const variant = toVariant(row)
@@ -3925,7 +3932,8 @@ export class Engine {
     await this.db.transaction(async (tx) => {
       const trip = await this.tripForWrite(tx, tripId)
       const before = await this.variantInTrip(tx, tripId, variantId)
-      const after: TripVariant = { ...before, ...patch, name: (patch.name ?? before.name).trim() }
+      const asked: TripVariant = { ...before, ...patch, name: (patch.name ?? before.name).trim() }
+      const after: TripVariant = { ...asked, choices: withLaidOutParkDays(asked.choices, trip, laidOutParkDays(await this.daysOf(tx, tripId))) }
       if (!after.name) throw new EngineError('Give this way of doing it a name.')
       validateChoices(after.choices, trip)
       await tx.update(tripVariantsTable).set({ name: after.name, choices: after.choices }).where(eq(tripVariantsTable.id, variantId))
@@ -3970,6 +3978,8 @@ export class Engine {
         note: keepNote ? before.note : patch.note?.trim() || null,
         source: figureChanged ? 'typed' : before.source,
         asOf: figureChanged ? today : before.asOf,
+        // A count the person changed is theirs from now on (D69, proposed).
+        quantityTyped: before.quantityTyped || (patch.quantity !== undefined && patch.quantity !== before.quantity),
       }
       validateLineInputs(after)
       if (after.reserveAccountId) await this.accountInHousehold(after.reserveAccountId)
@@ -3984,6 +3994,7 @@ export class Engine {
           source: after.source,
           asOf: after.asOf,
           note: after.note,
+          quantityTyped: after.quantityTyped,
         })
         .where(eq(tripLinesTable.id, lineId))
       await this.recordTripChange(tx, {
@@ -4025,6 +4036,7 @@ export class Engine {
           asOf: today,
           note: line.note,
           sort,
+          quantityTyped: true,
         })
         .returning()
       if (!row) throw new EngineError('Could not add the part')
@@ -4152,7 +4164,11 @@ export class Engine {
     const crowdLevels = [...(busyness.crowdLevels ?? [])]
     const listingDates = listingWindow(trip)
     const dvcListings = listingsForTrip(await this.dvcListings(listingDates.from, listingDates.to), trip)
-    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, today }
+    const lodgingFor =
+      variant && variant.choices.lodging !== 'rental'
+        ? await this.wayLodgingFor(trip, { from: compareDates(today, from) < 0 ? today : from, to: compareDates(horizonEnd, to) > 0 ? horizonEnd : to })
+        : null
+    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, lodgingFor, today }
     const parkDayPlan = await this.parkDayPlanFor(trip, days, busyness)
     return {
       trip,
@@ -4225,6 +4241,7 @@ export class Engine {
       validateDayInputs(after)
       await tx.update(tripDaysTable).set({ park: after.park, plan: after.plan }).where(eq(tripDaysTable.id, dayId))
       await this.recordTripChange(tx, { trip_id: tripId, day_id: dayId, before: dayEventShape(before), after: dayEventShape(after) })
+      await this.followLaidOutParkDays(tx, await this.tripInHousehold(tx, tripId))
     })
   }
 
@@ -6262,14 +6279,16 @@ export class Engine {
 
   /** The default parts for a way of doing it, with the person's typed figures and added parts carried over. */
   private async buildLines(tx: Conn, trip: Trip, variant: TripVariant, existing: readonly TripLine[]): Promise<DefaultLine[]> {
-    const [referencePrices, drive, gas, maxDriveMinutes, vehicle] = await Promise.all([
+    const [referencePrices, drive, gas, maxDriveMinutes, vehicle, lodgingFor] = await Promise.all([
       this.referencePrices(),
       this.driveEstimate(trip),
       this.gasPrice(),
       this.maxDriveMinutes(),
       this.vehicleOfTrip(tx, trip),
+      variant.choices.lodging === 'rental' ? null : this.wayLodgingFor(trip, { from: trip.startDate, to: trip.endDate }),
     ])
-    const fresh = defaultLines(trip, variant, { referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, today: this.today() })
+    const lodging = lodgingFor ? lodgingFor(trip) : null
+    const fresh = defaultLines(trip, variant, { referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, lodging, today: this.today() })
     // Default parts carry their typed figures over by name; added parts come along as they are.
     const kept = keepTypedLines(
       existing.filter((l) => l.sort < ADDED_LINE_SORT),
@@ -6277,6 +6296,38 @@ export class Engine {
     )
     const added = existing.filter((l) => l.sort >= ADDED_LINE_SORT)
     return [...kept, ...added]
+  }
+
+  /**
+   * A way's resort nights by Ballast's own figures (D71, proposed), for any
+   * dates inside the range: Disney's rates, quotes and points charts read
+   * once, at the household's usual stay, and the ladder (night-cost.ts)
+   * prices each night. Disney's rates are for Walt Disney World only, so a
+   * trip elsewhere gets none and its room stays a figure to type.
+   */
+  private async wayLodgingFor(
+    trip: Trip,
+    range: { from: CivilDate; to: CivilDate },
+  ): Promise<((window: { startDate: CivilDate; endDate: CivilDate }) => WayLodging | null) | null> {
+    if (trip.destination !== 'wdw') return null
+    const today = this.today()
+    const from = compareDates(range.from, today) < 0 ? range.from : today
+    const to = compareDates(range.to, today) > 0 ? range.to : today
+    // Two years back, as the calendar reads them: a prediction needs the year before, and its change the year before that.
+    const [shape, rates, quotes, catalogue] = await Promise.all([
+      this.tripShape(),
+      this.lodgingRates({ from: addMonths(from, -24), to }),
+      this.lodgingQuotes(),
+      this.resortCatalogue(),
+    ])
+    const stay = stayKey(shape.stay)
+    const facts = priceFactsFor(stay, { rates, quotes }, catalogue)
+    const points = pointsIndex(await this.resortNightPoints({ from: addDays(from, -400), to }), catalogue.resorts)
+    const grid = nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points })
+    const resortId = facts.stay.startsWith('resort:') ? facts.stay.slice('resort:'.length) : null
+    const dvcResortId = resortId && catalogue.resorts.some((r) => r.id === resortId && r.dvc) ? resortId : null
+    const words = stayWords(stay)
+    return (window) => wayLodging({ window, grid, stayWords: words, dvcResortId, points })
   }
 
   /**
@@ -6304,6 +6355,7 @@ export class Engine {
       asOf: l.asOf,
       note: l.note,
       sort: l.sort,
+      quantityTyped: l.quantityTyped,
     })
     const inserts: (ReturnType<typeof values> & { variantId: Id })[] = []
     for (const l of lines) {
@@ -6315,6 +6367,27 @@ export class Engine {
       for (const l of leftover) await tx.delete(tripLinesTable).where(eq(tripLinesTable.id, l.id))
     }
     if (inserts.length > 0) await tx.insert(tripLinesTable).values(inserts)
+  }
+
+  /**
+   * The ways that follow the trip's days take the park days the days now lay
+   * out (D70, proposed), each change logged and its parts rebuilt, keeping
+   * what a person typed. A way that does not follow is left as it is.
+   */
+  private async followLaidOutParkDays(tx: Conn, trip: Trip): Promise<void> {
+    const laidOut = laidOutParkDays(await this.daysOf(tx, trip.id))
+    const variants = (await tx.select().from(tripVariantsTable).where(eq(tripVariantsTable.tripId, trip.id))).map(toVariant)
+    let changed = false
+    for (const before of variants) {
+      const choices = withLaidOutParkDays(before.choices, trip, laidOut)
+      if (choices === before.choices) continue
+      const after: TripVariant = { ...before, choices }
+      await tx.update(tripVariantsTable).set({ choices }).where(eq(tripVariantsTable.id, before.id))
+      await this.recordTripChange(tx, { trip_id: trip.id, variant_id: before.id, before: variantEventShape(before), after: variantEventShape(after) })
+      await this.replaceLines(tx, before.id, await this.buildLines(tx, trip, after, await this.linesOf(tx, before.id)))
+      changed = true
+    }
+    if (changed) await this.refreshTimeline(tx, trip)
   }
 
   private async rebuildVariants(tx: Conn, trip: Trip): Promise<void> {
@@ -7166,6 +7239,7 @@ function toTripLine(r: typeof tripLinesTable.$inferSelect): TripLine {
     asOf: r.asOf as CivilDate,
     note: r.note,
     sort: r.sort,
+    quantityTyped: r.quantityTyped,
   }
 }
 

@@ -253,6 +253,13 @@
       "when": 1795897293127,
       "tag": "0035_resort_areas_and_transport",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795897294127,
+      "tag": "0036_trip_line_quantity_typed",
+      "breakpoints": true
     }
   ]
 }

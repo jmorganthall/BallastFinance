@@ -40,15 +40,18 @@ import {
   validateTaskInputs,
   validateBlackoutDates,
   weekComparison,
+  priceWindowLines,
   type CrowdLevel,
   type GeneratedTask,
   type TripDay,
   type TripReservation,
   type TripTask,
   monthPageName,
+  laidOutParkDays,
 } from '../trip-plan'
 import { busynessStep } from '../park-data'
-import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
+import { wayLodging, type NightGrid } from '../night-cost'
+import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, withLaidOutParkDays, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
 
 const TODAY = '2026-09-25'
 
@@ -384,6 +387,28 @@ describe('which week', () => {
     expect(weekComparison({ ...base, variant: null }).every((r) => r.price.totalCents === 0)).toBe(true)
   })
 
+  it('a count the person set stays theirs on every week: a ticket total typed as one is not multiplied (D69, proposed)', () => {
+    const fresh = defaultLines(trip, variant({ lodging: 'dvc_rental' }), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const lines: TripLine[] = fresh.map((l, i) => ({ ...l, id: `line-${i}`, variantId: 'var-1' }))
+    // The whole party's tickets typed as one figure, and a confirmed stay typed as one total.
+    const tickets = lines.find((l) => l.label === 'Park tickets, adults')!
+    Object.assign(tickets, { unitAmountCents: 154_558, quantity: 1, source: 'typed', quantityTyped: true })
+    const dvc = lines.find((l) => l.label === 'DVC rental, per point')!
+    Object.assign(dvc, { unitAmountCents: 182_500, quantity: 1, source: 'typed', quantityTyped: true })
+    // A per-night room figure the defaults counted still follows the nights.
+    const food = lines.find((l) => l.label === 'Food out of pocket')!
+    const rows = weekComparison({ ...base, variant: variant({ lodging: 'dvc_rental' }), lines })
+    const own = variantPrice(lines, 1000).totalCents
+    for (const row of rows) {
+      expect(row.price.totalCents).toBe(own)
+    }
+    // Two nights longer: the typed totals stay put, the counted parts grow.
+    const longer = priceWindowLines({ ...base, variant: variant({ lodging: 'dvc_rental' }), lines }, { startDate: trip.startDate, endDate: '2027-06-20' })
+    expect(longer.find((l) => l.label === 'Park tickets, adults')).toMatchObject({ quantity: 1, unitAmountCents: 154_558, quantityTyped: true })
+    expect(longer.find((l) => l.label === 'DVC rental, per point')).toMatchObject({ quantity: 1, unitAmountCents: 182_500 })
+    expect(longer.find((l) => l.label === 'Food out of pocket')!.quantity).toBeGreaterThan(food.quantity)
+  })
+
   it('a week already gone is marked', () => {
     const rows = weekComparison({ ...base, trip: { ...trip, startDate: '2026-10-03', endDate: '2026-10-09' }, days: [] })
     // Sep 12 and Sep 19 have gone; Sep 26 starts tomorrow.
@@ -638,5 +663,63 @@ describe('reading the geocoder', () => {
 
   it('asks for one result in jsonv2, with the address encoded', () => {
     expect(nominatimUrl(' 123 Main St, Springfield, IL ')).toBe('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=123%20Main%20St%2C%20Springfield%2C%20IL')
+  })
+})
+
+describe('park days from the trip\'s days (D70, proposed)', () => {
+  const day = (park: TripDay['park'], parkChosen = false) => ({ park, plan: { notes: '', ropeDrop: false, parkChosen } })
+
+  it('counts the parks and the days still open to the park plan, not a rest or travel day a person picked', () => {
+    expect(laidOutParkDays([day('travel'), day('rest'), day('magic_kingdom', true), day('epcot'), day('rest', true), day('water_park'), day('travel')])).toBe(3)
+    expect(laidOutParkDays([])).toBe(0)
+  })
+
+  it('a way that follows the days takes their count, no more than the dates allow; one that does not keeps its own', () => {
+    const trip = { startDate: '2027-06-12', endDate: '2027-06-15' }
+    const choices: VariantChoices = { travel: 'drive', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 4, parkDaysFollowDays: true }
+    expect(withLaidOutParkDays(choices, trip, 2).parkDays).toBe(2)
+    expect(withLaidOutParkDays(choices, trip, 9).parkDays).toBe(4)
+    expect(withLaidOutParkDays(choices, trip, 4)).toBe(choices)
+    expect(withLaidOutParkDays({ ...choices, parkDaysFollowDays: false }, trip, 2).parkDays).toBe(4)
+    expect(withLaidOutParkDays({ ...choices, parkDaysFollowDays: undefined }, trip, 2).parkDays).toBe(4)
+  })
+})
+
+describe("other weeks price the way's resort nights at their own dates (D71, proposed)", () => {
+  const trip: Trip = {
+    id: 't',
+    householdId: 'h',
+    name: 'Disney',
+    destination: 'wdw',
+    startDate: '2027-06-12',
+    endDate: '2027-06-15',
+    travelers: [{ name: 'Josh', band: 'adult' }],
+    home: null,
+    car: null,
+    chosenVariantId: null,
+    packageId: null,
+    sentOn: null,
+    createdAt: '2026-09-25',
+    retiredAt: null,
+  }
+  const variant: TripVariant = { id: 'v', tripId: 't', name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 2 }, createdAt: '2026-09-25' }
+  // June nights are $200; any other month has no figure.
+  const grid: NightGrid = {
+    stay: 'all',
+    today: '2026-09-25',
+    costOf: (date) =>
+      date.startsWith('2027-06')
+        ? { date, winner: { level: 'rates_month', cents: 20_000, asOf: '2026-09-01', source: 'resortings', basis: null }, stale: false, disagrees: null }
+        : { date, winner: null, stale: false, disagrees: null },
+  }
+  const lodgingFor = (window: Pick<Trip, 'startDate' | 'endDate'>) => wayLodging({ window, grid, stayWords: 'any Disney resort', dvcResortId: null, points: null })
+  const base = { trip, variant, referencePrices: DEFAULT_REFERENCE_PRICES, lodgingFor, today: '2026-09-25' }
+  const room = (lines: readonly { label: string; unitAmountCents: number }[]) => lines.find((l) => l.label === 'Disney resort room, per night')!
+
+  it('a week the figures cover is priced at its nights; a week they do not keeps the way\'s own room figure, never $0', () => {
+    const own = priceWindowLines(base, trip).map((l, i) => ({ ...l, id: `l${i}`, variantId: 'v' }))
+    expect(room(own)).toMatchObject({ unitAmountCents: 20_000, source: 'fetched' })
+    expect(room(priceWindowLines({ ...base, lines: own }, { startDate: '2027-06-19', endDate: '2027-06-22' })).unitAmountCents).toBe(20_000)
+    expect(room(priceWindowLines({ ...base, lines: own }, { startDate: '2027-08-07', endDate: '2027-08-10' }))).toMatchObject({ unitAmountCents: 20_000, source: 'fetched' })
   })
 })

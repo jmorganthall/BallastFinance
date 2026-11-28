@@ -1230,6 +1230,8 @@ function variantChoices(formData: FormData) {
         | 'premier',
       dining: field('dining') === 'plan' ? ('plan' as const) : ('out_of_pocket' as const),
       parkDays: Number(field('park_days') || '0'),
+      // Ticked, the way's park days follow the trip's days and the number above is not used (D70, proposed).
+      parkDaysFollowDays: field('park_days_follow') === 'on',
       promo:
         promoName === ''
           ? null
