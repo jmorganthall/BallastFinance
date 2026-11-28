@@ -576,6 +576,8 @@ export const tripLines = pgTable(
     asOf: date('as_of').notNull(),
     note: text('note'),
     sort: integer('sort').notNull().default(0),
+    /** The person set how many (D69, proposed): a rebuild keeps the count with the figure. */
+    quantityTyped: boolean('quantity_typed').notNull().default(false),
   },
   (t) => [
     index('trip_lines_variant_idx').on(t.variantId),

@@ -133,8 +133,8 @@ describe('fuel', () => {
 
 describe('the price tag', () => {
   const lines: DefaultLine[] = [
-    { category: 'lodging', label: 'Room', quantity: 6, unitAmountCents: 30_000, dueDate: '2027-05-13', reserveAccountId: null, source: 'typed', asOf: TODAY, note: null, sort: 0 },
-    { category: 'tickets', label: 'Tickets', quantity: 8, unitAmountCents: 11_900, dueDate: '2027-04-13', reserveAccountId: null, source: 'quote', asOf: TODAY, note: null, sort: 1 },
+    { category: 'lodging', label: 'Room', quantity: 6, unitAmountCents: 30_000, dueDate: '2027-05-13', reserveAccountId: null, source: 'typed', asOf: TODAY, note: null, sort: 0, quantityTyped: false },
+    { category: 'tickets', label: 'Tickets', quantity: 8, unitAmountCents: 11_900, dueDate: '2027-04-13', reserveAccountId: null, source: 'quote', asOf: TODAY, note: null, sort: 1, quantityTyped: false },
   ]
 
   it('adds the parts, the cushion rounded up to the dollar, and rounds the whole to the dollar', () => {
@@ -146,7 +146,7 @@ describe('the price tag', () => {
   })
 
   it('caps a deal at what it applies to, and applies it before the cushion', () => {
-    const deal: DefaultLine = { category: 'promotion', label: '30% off rooms', quantity: 1, unitAmountCents: -54_000, dueDate: '2026-12-01', reserveAccountId: null, source: 'typed', asOf: TODAY, note: 'applies:lodging', sort: 2 }
+    const deal: DefaultLine = { category: 'promotion', label: '30% off rooms', quantity: 1, unitAmountCents: -54_000, dueDate: '2026-12-01', reserveAccountId: null, source: 'typed', asOf: TODAY, note: 'applies:lodging', sort: 2, quantityTyped: false }
     expect(promotionCents([...lines, deal])).toBe(-54_000)
     const price = variantPrice([...lines, deal], 1000)
     expect(price.promotionCents).toBe(-54_000)
@@ -160,7 +160,7 @@ describe('the price tag', () => {
   })
 
   it('a typed cushion replaces the percent', () => {
-    const cushion: DefaultLine = { category: 'contingency', label: 'Cushion', quantity: 1, unitAmountCents: 50_050, dueDate: '2027-06-12', reserveAccountId: null, source: 'typed', asOf: TODAY, note: null, sort: 3 }
+    const cushion: DefaultLine = { category: 'contingency', label: 'Cushion', quantity: 1, unitAmountCents: 50_050, dueDate: '2027-06-12', reserveAccountId: null, source: 'typed', asOf: TODAY, note: null, sort: 3, quantityTyped: false }
     const price = variantPrice([...lines, cushion], 1000)
     expect(price.cushionCents).toBe(50_050)
     expect(price.totalCents).toBe(275_200 + 50_100) // whole rounded up to the dollar
@@ -332,6 +332,30 @@ describe('rebuilding after a change', () => {
   })
 })
 
+describe('a count the person set (D69, proposed)', () => {
+  it('a rebuild keeps both the figure and the count the person typed; a counted part follows the trip', () => {
+    const fresh = build()
+    const existing = withIds(fresh).map((l) =>
+      l.label === 'Park tickets, adults'
+        ? { ...l, unitAmountCents: 154_558, quantity: 1, source: 'typed' as const, quantityTyped: true, note: 'All three, 3-day base tickets' }
+        : l.label === 'Disney resort room, per night'
+          ? { ...l, unitAmountCents: 28_000, source: 'typed' as const }
+          : l,
+    )
+    const longer = defaultLines({ ...trip, endDate: '2027-06-20' }, variant(), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const kept = keepTypedLines(existing, longer)
+    expect(byLabel(kept, 'Park tickets, adults')).toMatchObject({ unitAmountCents: 154_558, quantity: 1, quantityTyped: true })
+    const room = byLabel(kept, 'Disney resort room, per night')
+    expect(room).toMatchObject({ unitAmountCents: 28_000, quantityTyped: false })
+    expect(room.quantity).toBe(byLabel(longer, 'Disney resort room, per night').quantity)
+    expect(room.quantity).toBeGreaterThan(byLabel(fresh, 'Disney resort room, per night').quantity)
+  })
+
+  it('every default part starts with a count the defaults set', () => {
+    expect(build().every((l) => l.quantityTyped === false)).toBe(true)
+  })
+})
+
 describe('the handoff to Plans', () => {
   const accounts: ReserveAccount[] = [
     { id: 'acct-trip', householdId: 'hh', name: 'Vacation', institutionLabel: 'Cap One', scope: 'household', ownerUserId: null, active: true },
@@ -362,7 +386,7 @@ describe('the handoff to Plans', () => {
   it('nets a deal off the biggest part it applies to, so no line item is negative', () => {
     const lines = [
       ...priced(),
-      { id: 'deal', variantId: 'var-1', category: 'promotion' as const, label: '$1,000 off rooms', quantity: 1, unitAmountCents: -100_000, dueDate: '2027-01-01', reserveAccountId: null, source: 'typed' as const, asOf: TODAY, note: 'applies:lodging', sort: 99 },
+      { id: 'deal', variantId: 'var-1', category: 'promotion' as const, label: '$1,000 off rooms', quantity: 1, unitAmountCents: -100_000, dueDate: '2027-01-01', reserveAccountId: null, source: 'typed' as const, asOf: TODAY, note: 'applies:lodging', sort: 99, quantityTyped: false },
     ]
     const intake = toIntake({ trip, variant: variant(), lines, referencePrices: DEFAULT_REFERENCE_PRICES, defaultAccountId: 'acct-trip', today: TODAY })
     const room = intake.line_items.find((i) => i.label === 'Disney resort room, per night')!
