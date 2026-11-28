@@ -27,6 +27,8 @@ import {
   dvcListings as dvcListingsTable,
   resortAliases as resortAliasesTable,
   resortPerks as resortPerksTable,
+  resortAreas as resortAreasTable,
+  resortTransport as resortTransportTable,
   resorts as resortsTable,
   sourcePulls as sourcePullsTable,
   resortNightPoints as resortNightPointsTable,
@@ -75,11 +77,17 @@ import {
   sourceOfUrl,
   parseResort,
   parseResortPerk,
+  parseResortArea,
+  parseResortTransport,
+  placeResorts,
   validateSourcePull,
   type NewSourcePull,
   type Resort,
   type ResortAlias,
   type ResortPerk,
+  type ResortAreaFact,
+  type ResortTransportFact,
+  type PlacedResort,
   staysIn,
   type LodgingQuote,
   type LodgingRate,
@@ -4799,18 +4807,38 @@ export class Engine {
     return row ? { id: row.id, source: row.source, url: row.url, how: row.how, mediaType: row.mediaType, body: row.body, sha256: row.sha256, pulledOn: row.pulledOn } : null
   }
 
-  /** Every resort, the spellings kept for them, and their perks: the list a name is matched against (D64 (2)). */
-  async resortCatalogue(): Promise<{ resorts: Resort[]; aliases: ResortAlias[]; perks: ResortPerk[] }> {
-    const [resortRows, aliasRows, perkRows] = await Promise.all([
+  /**
+   * Every resort, the spellings kept for them, their perks, and where each
+   * is and how it reaches the parks: the list a name is matched against
+   * (D64 (2)) and a narrowing filters (D68, proposed).
+   */
+  async resortCatalogue(): Promise<{
+    resorts: Resort[]
+    aliases: ResortAlias[]
+    perks: ResortPerk[]
+    areas: ResortAreaFact[]
+    transport: ResortTransportFact[]
+  }> {
+    const [resortRows, aliasRows, perkRows, areaRows, transportRows] = await Promise.all([
       this.db.select().from(resortsTable).orderBy(resortsTable.destination, resortsTable.name),
       this.db.select().from(resortAliasesTable).orderBy(resortAliasesTable.source, resortAliasesTable.alias),
       this.db.select().from(resortPerksTable).orderBy(resortPerksTable.resortId, resortPerksTable.perk, resortPerksTable.source),
+      this.db.select().from(resortAreasTable).orderBy(resortAreasTable.resortId),
+      this.db.select().from(resortTransportTable).orderBy(resortTransportTable.resortId, resortTransportTable.mode, resortTransportTable.place),
     ])
     return {
       resorts: resortRows.map(parseResort),
       aliases: aliasRows.map((a) => ({ source: a.source, alias: a.alias, resortId: a.resortId })),
       perks: perkRows.map(parseResortPerk),
+      areas: areaRows.map(parseResortArea),
+      transport: transportRows.map(parseResortTransport),
     }
+  }
+
+  /** Each resort with its area and its ways to the parks (D68, proposed): what the explorer's chips narrow. */
+  async placedResorts(): Promise<PlacedResort[]> {
+    const { resorts, areas, transport } = await this.resortCatalogue()
+    return placeResorts(resorts, { areas, transport })
   }
 
   // -- what a night costs (D55 (5))

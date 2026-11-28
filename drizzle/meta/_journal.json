@@ -239,6 +239,13 @@
       "when": 1795895489367,
       "tag": "0033_points_charts",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795899089367,
+      "tag": "0034_resort_areas_and_transport",
+      "breakpoints": true
     }
   ]
 }

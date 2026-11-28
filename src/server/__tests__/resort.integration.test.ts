@@ -54,6 +54,18 @@ describeDb('resorts and raw pulls', () => {
     expect(perks.map((p) => p.resortId).sort()).toEqual(['uor-hard-rock', 'uor-portofino-bay', 'uor-royal-pacific'])
   })
 
+  it('reads every resort\'s area and ways back, placed on its own brand (D68, proposed)', async () => {
+    const { areas, transport } = await engine.resortCatalogue()
+    expect(areas).toHaveLength(32)
+    expect(transport.length).toBeGreaterThan(50)
+    const placed = await engine.placedResorts()
+    expect(placed).toHaveLength(43)
+    expect(placed.find((p) => p.resort.id === 'wdw-polynesian-village')).toMatchObject({ area: 'magic_kingdom' })
+    expect(placed.find((p) => p.resort.id === 'wdw-polynesian-village')!.ways).toContainEqual({ mode: 'monorail', place: 'epcot', transfers: 1 })
+    await expect(db.insert(schema.resortTransport).values({ resortId: 'wdw-pop-century', mode: 'bus', place: 'epcot', source: 'test', sourceUrl: 'https://example.com/', observedOn: TODAY })).rejects.toThrow()
+    await expect(db.insert(schema.resortAreas).values({ resortId: 'uor-test-none', area: 'epcot', source: 'test', sourceUrl: 'https://example.com/', observedOn: TODAY })).rejects.toThrow()
+  })
+
   it('refuses a resort off its brand\'s ladder at the database too', async () => {
     await expect(db.insert(schema.resorts).values({ id: 'uor-test', destination: 'uor', brand: 'universal', name: `Test ${crypto.randomUUID()}`, tier: 'moderate', dvc: false })).rejects.toThrow()
     await expect(db.insert(schema.resorts).values({ id: 'uor-test', destination: 'uor', brand: 'universal', name: `Test ${crypto.randomUUID()}`, tier: 'value', dvc: true })).rejects.toThrow()
