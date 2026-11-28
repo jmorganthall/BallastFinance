@@ -60,6 +60,13 @@ const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/5 * * * *'
  * person to keep; nothing becomes a rate on its own.
  */
 const LODGING_PRICES_CRON = process.env.LODGING_PRICES_CRON ?? '30 4 * * 1'
+/**
+ * Disney's points charts (D66, proposed): once a month, the first at 4:15
+ * AM, and only while the household has the monthly read switched on on the
+ * trip screen. Disney publishes a year's charts once, so a month is often
+ * enough; a chart that changed is held for a person to keep.
+ */
+const POINTS_CHARTS_CRON = process.env.POINTS_CHARTS_CRON ?? '15 4 1 * *'
 
 const tasks: ScheduledTask[] = []
 
@@ -161,6 +168,14 @@ async function pullLodgingPrices(): Promise<void> {
   console.log(done.unchanged ? '[cron:lodging-prices] resortings.com unchanged; nothing held' : `[cron:lodging-prices] held ${done.pull?.rates.length ?? 0} rates to keep`)
 }
 
+async function pullPointsCharts(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine || !(await engine.pointsPullOn())) return
+  const done = await engine.pullPointCharts()
+  for (const line of done.failed) console.error(`[cron:points-charts] ${line}`)
+  console.log(done.read > 0 ? `[cron:points-charts] held ${done.read} charts to keep` : `[cron:points-charts] ${done.unchanged} charts unchanged; nothing held`)
+}
+
 export function startScheduler(): void {
   if (tasks.length > 0) return // already started
 
@@ -171,6 +186,7 @@ export function startScheduler(): void {
   }
 
   if (tripFetchEnabled()) schedule(LODGING_PRICES_CRON, 'lodging-prices', pullLodgingPrices)
+  if (tripFetchEnabled()) schedule(POINTS_CHARTS_CRON, 'points-charts', pullPointsCharts)
 
   if (marketRateFetchEnabled()) {
     schedule(MARKET_RATE_CRON, 'market-rate', refreshMarketRate)

@@ -29,6 +29,7 @@ import {
   resortPerks as resortPerksTable,
   resorts as resortsTable,
   sourcePulls as sourcePullsTable,
+  resortNightPoints as resortNightPointsTable,
   parkHours as parkHoursTable,
   parkWeather as parkWeatherTable,
   waitObservations as waitObservationsTable,
@@ -348,6 +349,22 @@ import {
   type WeatherHorizon,
 } from '@/domain'
 import {
+  chartKeepable,
+  heldChartSummary,
+  matchChartResort,
+  parsePointChart,
+  parsePointsChartPull,
+  pointsIndex,
+  POINT_CHART_ADDRESSES,
+  POINTS_SOURCE,
+  type HeldPointChart,
+  type NightPoints,
+  type PointChartAddress,
+  type PointsChartPull,
+  type PointsIndex,
+} from '@/domain'
+import { pdfBytesOfPull, pullBodyOfPdf, readPdfItems } from '@/server/pdf-items'
+import {
   cleanSimplifiNames,
   diffSimplifiPaste,
   householdIncome,
@@ -372,7 +389,7 @@ import {
   type SimplifiRow,
   type SimplifiTarget,
 } from '@/domain'
-import { fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
+import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
 import {
   fetchArchive,
   fetchForecast,
@@ -409,6 +426,11 @@ export interface LodgingPull {
 }
 
 export class EngineError extends Error {}
+
+/** "2027_POLYV.pdf": a chart's file name, for a line on the screen. */
+function chartFileName(url: string): string {
+  return url.slice(url.lastIndexOf('/') + 1)
+}
 
 /** How an "Update now" call went, filled in after the request. */
 export interface AttemptFinish {
@@ -4693,7 +4715,10 @@ export class Engine {
       this.lodgingRates({ from: addMonths(today, -24), to: until }),
       this.lodgingQuotes(),
     ])
-    const facts = priceFactsFor(stay, { rates, quotes }, await this.resortCatalogue())
+    const catalogue = await this.resortCatalogue()
+    const facts = priceFactsFor(stay, { rates, quotes }, catalogue)
+    // Disney's points charts shape each night (D66); a night 52 weeks back is read when no chart covers it.
+    const points = pointsIndex(await this.resortNightPoints({ from: addDays(today, -400), to: until }), catalogue.resorts)
     const roadNightCents = prices.find((p) => p.key === 'midway_hotel_per_night')?.amountCents ?? 0
     const result = explore({
       today,
@@ -4707,7 +4732,7 @@ export class Engine {
       schoolYearDays,
       blackoutDates,
       weights,
-      priceOf: (w) => windowPrice(w, { stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, roadNightCents }),
+      priceOf: (w) => windowPrice(w, { stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, roadNightCents, points }),
     })
     return { ...result, shape, stay }
   }
@@ -4721,6 +4746,11 @@ export class Engine {
    * records no household event; the facts read from it do.
    */
   async landPull(pull: NewSourcePull): Promise<string> {
+    return (await this.landPullNoting(pull)).id
+  }
+
+  /** landPull, also saying whether the body was new: the same body already kept is not new. */
+  async landPullNoting(pull: NewSourcePull): Promise<{ id: string; isNew: boolean }> {
     validateSourcePull(pull)
     const sha256 = createHash('sha256').update(pull.body, 'utf8').digest('hex')
     const [inserted] = await this.db
@@ -4728,13 +4758,13 @@ export class Engine {
       .values({ ...pull, sha256 })
       .onConflictDoNothing({ target: [sourcePullsTable.source, sourcePullsTable.sha256] })
       .returning({ id: sourcePullsTable.id })
-    if (inserted) return inserted.id
+    if (inserted) return { id: inserted.id, isNew: true }
     const [existing] = await this.db
       .select({ id: sourcePullsTable.id })
       .from(sourcePullsTable)
       .where(and(eq(sourcePullsTable.source, pull.source), eq(sourcePullsTable.sha256, sha256)))
     if (!existing) throw new EngineError('The page could not be kept.')
-    return existing.id
+    return { id: existing.id, isNew: false }
   }
 
   /**
@@ -4931,6 +4961,158 @@ export class Engine {
     const kept = await this.recordLodgingRates(pull.rates, pull.pullId ?? null)
     await this.stashLodgingPull(null)
     return kept
+  }
+
+  // -- Disney's points charts (D66, proposed)
+
+  /** Whether Ballast reads Disney's points charts itself, monthly and on demand (D66). Off until the household switches it on. */
+  async pointsPullOn(): Promise<boolean> {
+    return (await this.getSetting<boolean>('dvc_points_pull', false)) === true
+  }
+
+  async setPointsPullOn(on: boolean): Promise<void> {
+    await this.putSetting('dvc_points_pull', on)
+  }
+
+  async pendingPointsPull(): Promise<PointsChartPull | null> {
+    return parsePointsChartPull(await this.getSetting<unknown>('points_chart_pull', null))
+  }
+
+  /** Hold a read for a person to look at; nothing is a fact until they keep it. A cleared hold is false: a setting is never null. */
+  async stashPointsPull(pull: PointsChartPull | null): Promise<void> {
+    await this.putSetting('points_chart_pull', pull ?? false)
+  }
+
+  /**
+   * Read Disney's points charts (D66, proposed): every address in the seed
+   * list, only while the household's monthly read is switched on (and
+   * TRIP_FETCH is not off). Each PDF is kept raw first; a file whose bytes
+   * were already pulled is not read or held again, so the household is
+   * asked only when Disney published something new. Each new chart is read
+   * and held with its checks and its resort matches, for a person to keep.
+   * One chart failing to download never stops the others.
+   */
+  async pullPointCharts(
+    options: { fetchImpl?: typeof fetch; enabled?: boolean; addresses?: readonly PointChartAddress[] } = {},
+  ): Promise<{ pull: PointsChartPull | null; read: number; unchanged: number; failed: string[] }> {
+    const enabled = options.enabled ?? (tripFetchEnabled() && (await this.pointsPullOn()))
+    if (!enabled) throw new EngineError("Reading Disney's points charts is switched off. Switch it on first.")
+    const catalogue = await this.resortCatalogue()
+    const held: HeldPointChart[] = []
+    const failed: string[] = []
+    let unchanged = 0
+    for (const address of options.addresses ?? POINT_CHART_ADDRESSES) {
+      let file: { bytes: Uint8Array; url: string }
+      try {
+        file = await fetchPointChart(address.url, options.fetchImpl ?? fetch)
+      } catch (error) {
+        failed.push(`${chartFileName(address.url)} ${error instanceof Error ? error.message : String(error)}`)
+        continue
+      }
+      // The PDF is kept as it arrived before anything read from it is (D64 (1)).
+      const landed = await this.landPullNoting({ source: POINTS_SOURCE, url: address.url, how: 'fetched', mediaType: 'application/pdf', body: pullBodyOfPdf(file.bytes), pulledOn: this.today() })
+      if (!landed.isNew) {
+        unchanged += 1
+        continue
+      }
+      const parsed = parsePointChart(address.kind, await readPdfItems(file.bytes).catch(() => []))
+      held.push(heldChartSummary({ pullId: landed.id, url: address.url, kind: address.kind, resorts: [], failures: [] }, catalogue, parsed))
+    }
+    if (held.length === 0) return { pull: null, read: 0, unchanged, failed }
+    // A hold already waiting keeps its other charts; a chart read again replaces its earlier read.
+    const waiting = await this.pendingPointsPull()
+    const charts = [...(waiting?.charts ?? []).filter((c) => !held.some((h) => h.url === c.url)), ...held]
+    const pull: PointsChartPull = { heldOn: this.today(), charts }
+    await this.stashPointsPull(pull)
+    return { pull, read: held.length, unchanged, failed }
+  }
+
+  /**
+   * Keep the held charts that passed every check (D66): each is read again
+   * from its raw pull, its resorts matched again, and each matched resort's
+   * nights written. The newest pull wins a night. A chart with a failed
+   * check, or a resort no Ballast resort matches, is left out and counted.
+   */
+  async keepPointsPull(): Promise<{ nights: number; resorts: number; leftOut: number }> {
+    const pull = await this.pendingPointsPull()
+    if (!pull) throw new EngineError('There is nothing waiting to be kept.')
+    const catalogue = await this.resortCatalogue()
+    let nights = 0
+    let resorts = 0
+    let leftOut = 0
+    const rows: (typeof resortNightPointsTable.$inferInsert)[] = []
+    for (const chart of pull.charts) {
+      if (!chartKeepable(chart)) {
+        leftOut += Math.max(1, chart.resorts.length)
+        continue
+      }
+      const raw = await this.sourcePull(chart.pullId)
+      if (!raw || raw.mediaType !== 'application/pdf') {
+        leftOut += chart.resorts.length
+        continue
+      }
+      const parsed = parsePointChart(chart.kind, await readPdfItems(pdfBytesOfPull(raw.body)))
+      if (parsed.failures.length > 0) {
+        leftOut += Math.max(1, parsed.resorts.length)
+        continue
+      }
+      for (const r of parsed.resorts) {
+        const resort = matchChartResort(r.sourceName, catalogue)
+        if (!resort) {
+          leftOut += 1
+          continue
+        }
+        resorts += 1
+        for (const n of r.nights) {
+          rows.push({ resortId: resort.id, night: n.date, source: POINTS_SOURCE, chartKind: chart.kind, sourceName: r.sourceName, chartYear: r.year, points: n.points, pullId: raw.id, pulledOn: raw.pulledOn })
+          nights += 1
+        }
+      }
+    }
+    if (rows.length > 0) {
+      await this.db.transaction(async (tx) => {
+        for (let i = 0; i < rows.length; i += 1000) {
+          await tx
+            .insert(resortNightPointsTable)
+            .values(rows.slice(i, i + 1000))
+            .onConflictDoUpdate({
+              target: [resortNightPointsTable.resortId, resortNightPointsTable.night],
+              set: {
+                source: sql`excluded.source`,
+                chartKind: sql`excluded.chart_kind`,
+                sourceName: sql`excluded.source_name`,
+                chartYear: sql`excluded.chart_year`,
+                points: sql`excluded.points`,
+                pullId: sql`excluded.pull_id`,
+                pulledOn: sql`excluded.pulled_on`,
+              },
+              // The newest pull wins a night: an older chart kept later never replaces a newer one.
+              setWhere: sql`${resortNightPointsTable.pulledOn} <= excluded.pulled_on`,
+            })
+        }
+        const dates = rows.map((r) => r.night).sort()
+        await this.recordTripChange(tx, {
+          resort_night_points: { source: POINTS_SOURCE, nights, resorts, from: dates[0], to: dates[dates.length - 1], pull_ids: [...new Set(rows.map((r) => r.pullId))] },
+        })
+      })
+    }
+    await this.stashPointsPull(null)
+    return { nights, resorts, leftOut }
+  }
+
+  /** The kept points for every resort over a stretch of nights (D66). */
+  async resortNightPoints(range: { from: CivilDate; to: CivilDate }): Promise<NightPoints[]> {
+    const rows = await this.db
+      .select()
+      .from(resortNightPointsTable)
+      .where(and(gte(resortNightPointsTable.night, range.from), lte(resortNightPointsTable.night, range.to)))
+      .orderBy(resortNightPointsTable.resortId, resortNightPointsTable.night)
+    return rows.map((r) => ({ resortId: r.resortId, night: r.night, points: r.points, chartYear: r.chartYear, kind: r.chartKind === 'collection' ? 'collection' : 'dvc' }))
+  }
+
+  /** The kept points, indexed for nightCosts (D66). */
+  async pointsShaping(range: { from: CivilDate; to: CivilDate }): Promise<PointsIndex> {
+    return pointsIndex(await this.resortNightPoints(range), (await this.resortCatalogue()).resorts)
   }
 
   /** The nightly prices this household was quoted, newest first. */
@@ -5624,7 +5806,11 @@ export class Engine {
     const facts = priceFactsFor(stay, { rates, quotes }, catalogue)
     const days: CivilDate[] = []
     for (let d = range.from; compareDates(d, range.to) <= 0; d = addDays(d, 1)) days.push(d)
-    const { prices, scaleNights } = dayPrices({ days, stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today })
+    // Disney's points charts shape each night (D66), the yardstick's nights too; a night 52 weeks back is read when no chart covers it.
+    const pointsFrom = addDays(compareDates(range.from, today) < 0 ? range.from : today, -400)
+    const pointsTo = compareDates(range.to, yearEnd) > 0 ? range.to : yearEnd
+    const points = pointsIndex(await this.resortNightPoints({ from: pointsFrom, to: pointsTo }), catalogue.resorts)
+    const { prices, scaleNights } = dayPrices({ days, stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points })
     return { stay, days: prices, scaleNights }
   }
 

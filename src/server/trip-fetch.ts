@@ -84,6 +84,26 @@ export async function fetchResortingsPage(fetchImpl: typeof fetch = fetch): Prom
   return { body: await response.text(), url: response.url || RESORTINGS_URL }
 }
 
+/**
+ * One of Disney's points charts, fetched (D66, proposed): a free, public
+ * PDF on Disney Vacation Club's own document host, from the seed list in
+ * POINT_CHART_ADDRESSES and nowhere else. Asked for only when the
+ * household has switched the monthly read on, on the trip screen
+ * (`Engine.pointsPullOn`), and TRIP_FETCH is not off. The app's own
+ * User-Agent, and never an origin or referer header. Anything that is not
+ * a PDF is refused here.
+ */
+export async function fetchPointChart(url: string, fetchImpl: typeof fetch = fetch): Promise<{ bytes: Uint8Array; url: string }> {
+  const response = await fetchImpl(url, {
+    signal: AbortSignal.timeout(60_000),
+    headers: { accept: 'application/pdf', 'user-agent': userAgent() },
+  })
+  if (!response.ok) throw new Error(`answered ${response.status}`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (!(bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) throw new Error('did not answer with a PDF')
+  return { bytes, url: response.url || url }
+}
+
 /** OSRM takes lon,lat pairs; a swapped pair silently routes across the ocean. */
 export function osrmRouteUrl(home: LocatedHome, destination: TripDestination): string {
   const to = DESTINATIONS[destination]

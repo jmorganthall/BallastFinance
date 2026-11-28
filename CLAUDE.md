@@ -44,7 +44,7 @@ principles, and they are non-negotiable.
 | --- | --- |
 | `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip. `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, and `priceFactsFor`, which meets a stay and its facts by resort. `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key. `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, the diff "Use this plan" would write. `reader-shapes.ts` holds the zod shapes the reader may answer with. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
 | `src/db/` | Drizzle schema and the connection. Facts only |
-| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (FRED CSVs, the OSRM router, Nominatim for the home address, two public crowd calendars, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, the RopeDrop outlook, Queue-Times; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap. `reader.ts` is the one place a language model is called, and it is off unless the environment says otherwise |
+| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (FRED CSVs, the OSRM router, Nominatim for the home address, two public crowd calendars, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, the RopeDrop outlook, Queue-Times; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap. `reader.ts` is the one place a language model is called, and it is off unless the environment says otherwise |
 | `src/app/` | Screens. They render; they do not calculate |
 | `drizzle/` | Migrations. `0001` is the append-only enforcement — read it before touching events |
 | `scripts/` | Bootstrap, seed, backup, quickstart, and the Disney demo for checking against the spreadsheet |
@@ -715,8 +715,26 @@ principles, and they are non-negotiable.
   figure and date is not held again. resortings.com's terms (Nov 10, 2026)
   bar extracting its price data into a dataset without its written license;
   the household owns that license and turning the switch on. Its robots.txt
-  allows the page. Its by-week page and DVC point charts (levels 5-6) are
-  later steps; dvcrequest.com's terms are read first.
+  allows the page. Its by-week page is a later step; dvcrequest.com's
+  terms are read first. Disney's free, public points charts now shape
+  each night (D66, proposed, the owner's decision; D20 is about prices
+  Disney sells, not these charts): the 2026 and 2027 Walt Disney World DVC
+  and Disney Collection charts in `POINT_CHART_ADDRESSES`, fetched only
+  while the trip screen's monthly switch is on (setting `dvc_points_pull`,
+  `Engine.pointsPullOn`), by the `points-charts` cron
+  (`POINTS_CHARTS_CRON`, the 1st at 4:15 AM) and "Read it now"
+  (`Engine.pullPointCharts`); `TRIP_FETCH=off` still stops it. Each PDF
+  lands raw as base64 (`application/pdf`, migration 0033), is read with
+  positions (`src/server/pdf-items.ts`, unpdf) by `parseDvcChart` /
+  `parseCollectionChart` (`src/domain/point-charts.ts`, with their weekly
+  and coverage checks; a failed check cannot be kept), held in setting
+  `points_chart_pull` and shown before kept; kept charts become
+  `resort_night_points` (per resort and night, points per column, the
+  chart's name and pull). A night at levels 3-5 is shaped: figure ×
+  points ÷ the Sun–Thu mean of its month (or its week), column 0; a tier
+  or "all" averages its resorts' shapes; no chart means the night 52
+  weeks back, once. A shaped night is Predicted, its basis names the
+  chart; a quote is never shaped. Levels 6-7 ($ a point) are still later.
 - **A resort is a fact, and every page Ballast reads is kept raw first**
   (D64, proposed in `docs/superpowers/specs/2026-11-28-resort-model-design.md`;
   migration 0032). Three layers, so a better parser or match never changes
