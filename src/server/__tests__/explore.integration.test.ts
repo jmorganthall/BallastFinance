@@ -164,4 +164,14 @@ describeDb('what a night costs', () => {
     const log = await db.select().from(schema.events).where(and(eq(schema.events.householdId, householdId), eq(schema.events.kind, 'lodging_quote_changed')))
     expect(log).toHaveLength(2)
   })
+
+  it("prices the calendar's days at the usual stay, with no $ step while the coming year is too thin to rank against (D65)", async () => {
+    // The moderate tier from the test above, and two months kept: 59 nights, under the 60 a step needs.
+    const month = await engine.calendarMonth('2027-01')
+    const cell = (date: string) => month.weeks.flat().find((c) => c?.date === date)!
+    expect(cell('2027-01-15').price).toMatchObject({ cents: 294_00, certainty: 'list', level: 'rates_month', step: null })
+    expect(month.prices).toEqual({ stay: 'a moderate resort', scaleNights: 59 })
+    // No rates for a month: no prices, and no line about them.
+    expect((await engine.calendarMonth('2027-06')).prices).toBeNull()
+  })
 })

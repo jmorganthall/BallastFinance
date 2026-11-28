@@ -11,6 +11,11 @@
  * from is in the day's tooltip and in the detail a tap opens, with each
  * park's own figure (D54).
  *
+ * A night's price at the usual stay (D65, proposed) shows as $ to $$$$$,
+ * its place among the coming year's priced nights, so the signs carry it
+ * and colour never does; a predicted night's signs are faint, as a
+ * long-range forecast's are. The figure and where it came from are on a tap.
+ *
  * Trips (D54) lie as a band across the top of their days, edge to edge
  * along the week: solid once a trip is a plan, striped while it is being
  * worked out, so the stage never rests on colour.
@@ -22,6 +27,9 @@ import { humanDate } from '@/components/ui'
 import {
   BUSYNESS_SOURCE_WORDS,
   busynessStep,
+  dayPriceSource,
+  dayPriceWords,
+  RESORTINGS_CREDIT,
   crowdWord,
   dataAge,
   monthLabel,
@@ -32,6 +40,7 @@ import {
   type CalendarCell,
   type CalendarMonth,
   type CalendarTripDay,
+  type DayPrice,
   type YearStripMonth,
 } from '@/domain'
 
@@ -86,12 +95,24 @@ function BusyBar({ level }: { level: number }) {
   )
 }
 
+/** A night's step, $ to $$$$$: the step's signs solid, the rest of the five faint, so the count reads at a glance. Faint as a whole when predicted. */
+function PriceSigns({ price }: { price: DayPrice }) {
+  if (price.step === null) return null
+  return (
+    <span className={`block whitespace-nowrap text-[11px] font-semibold leading-tight tracking-tight sm:text-xs ${price.certainty === 'predicted' ? 'opacity-50' : ''}`} aria-hidden="true">
+      {'$'.repeat(price.step)}
+      <span className="text-[var(--color-line)]">{'$'.repeat(5 - price.step)}</span>
+    </span>
+  )
+}
+
 /** Everything about a day in a sentence, for the tooltip and a screen reader. */
 function dayWords(cell: CalendarCell): string {
   const parts = [`${weekdayName(cell.date)}, ${humanDate(cell.date)}`]
   if (cell.weather) parts.push(`${cell.weather.highF}° / ${cell.weather.lowF}° (${WEATHER_HORIZON_WORDS[cell.weather.horizon]})`)
   if (cell.busyness) parts.push(`how busy ${Math.round(cell.busyness.level)}, ${crowdWord(cell.busyness.level)} (${BUSYNESS_SOURCE_WORDS[cell.busyness.source]})`)
   else parts.push('how busy not known yet')
+  if (cell.price) parts.push(dayPriceWords(cell.price))
   if (cell.earliestClose) parts.push(`${PARK_LABELS[cell.earliestClose.park]} closes first, ${clockWords(cell.earliestClose.closes)}`)
   for (const h of cell.holidays) parts.push(h)
   if (cell.daysOff.length > 0) parts.push(`no school: ${cell.daysOff.join(', ')}`)
@@ -217,6 +238,20 @@ export function ParkCalendar({
                   <span className="text-[var(--color-ink-soft)]">How busy: not known yet.</span>
                 )}
               </li>
+              {calendar.prices ? (
+                <li>
+                  {cell.price ? (
+                    <>
+                      <strong>{dayPriceWords(cell.price)}</strong>{' '}
+                      <span className="text-[var(--color-ink-soft)]">
+                        — {calendar.prices.stay}, {dayPriceSource(cell.price)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-[var(--color-ink-soft)]">No price for {calendar.prices.stay} on this night yet.</span>
+                  )}
+                </li>
+              ) : null}
               <li>
                 <ul className="space-y-1.5">
                   {cell.parks.map(({ park, busyness }) => {
@@ -271,6 +306,16 @@ export function ParkCalendar({
             {QUEUE_TIMES_ATTRIBUTION.text}
           </a>
           . Weather by Open-Meteo. Park hours from ThemeParks.wiki.
+          {calendar.prices ? (
+            <>
+              {' '}
+              $ to $$$$$ is a night at {calendar.prices.stay} against the coming year&apos;s {calendar.prices.scaleNights} priced nights; faint where predicted.{' '}
+              <a href={RESORTINGS_CREDIT.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+                {RESORTINGS_CREDIT.text}
+              </a>
+              .
+            </>
+          ) : null}
         </p>
       </div>
     </div>
@@ -347,6 +392,7 @@ function DayCell({ cell, href, selected }: { cell: CalendarCell; href: string; s
           {cell.weather.highF}°<span className="text-[var(--color-ink-soft)]">/{cell.weather.lowF}°</span>
         </span>
       ) : null}
+      {cell.price ? <PriceSigns price={cell.price} /> : null}
       {cell.busyness ? (
         <span className="absolute inset-x-1 bottom-1 sm:inset-x-1.5 sm:bottom-1.5">
           <BusyBar level={cell.busyness.level} />

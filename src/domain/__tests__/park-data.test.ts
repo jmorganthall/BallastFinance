@@ -434,7 +434,9 @@ describe('the calendar', () => {
       blackouts: [],
       noSchool: false,
       trips: [],
+      price: null,
     })
+    expect(month.prices).toBeNull()
     // No school on a weekend or a day off school (D48); the day off makes Columbus Day count, not the holiday itself.
     expect(oct3.noSchool).toBe(true)
     expect(oct12.noSchool).toBe(true)
@@ -546,5 +548,28 @@ describe('the calendar', () => {
     expect(dataAge(TODAY, TODAY)).toBe('fetched today')
     expect(dataAge('2026-09-25', TODAY)).toBe('fetched yesterday')
     expect(dataAge('2026-09-01', TODAY)).toBe('fetched 25 days ago')
+  })
+})
+
+describe("the calendar's prices (D65, proposed)", () => {
+  it("puts each day's price on its cell, none on a past day, and names the stay", () => {
+    const price = (date: string, cents: number, step: 1 | 2 | 3 | 4 | 5 | null) =>
+      ({ date, cents, step, level: 'rates_month', certainty: 'list', asOf: '2026-09-01', stale: false, basis: null }) as const
+    const month = calendarMonth({
+      month: '2026-10',
+      weather: [],
+      hours: [],
+      busyness: { crowdLevels: [] },
+      daysOff: [],
+      holidays: [],
+      blackouts: [],
+      today: '2026-10-03',
+      prices: { stay: 'tier:moderate', days: [price('2026-10-02', 335_00, 3), price('2026-10-20', 335_00, 3)], scaleNights: 300 },
+    })
+    const cell = (date: string) => month.weeks.flat().find((c) => c?.date === date)!
+    expect(cell('2026-10-02').price).toBeNull()
+    expect(cell('2026-10-20').price).toMatchObject({ cents: 335_00, step: 3 })
+    expect(cell('2026-10-21').price).toBeNull()
+    expect(month.prices).toEqual({ stay: 'a moderate resort', scaleNights: 300 })
   })
 })
