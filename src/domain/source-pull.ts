@@ -62,6 +62,24 @@ export function validateSourcePull(p: NewSourcePull): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.pulledOn)) throw new SourcePullError('A pull needs the day it came in.')
 }
 
+/**
+ * Whether a response is a page Ballast keeps raw: text, HTML, JSON, XML or
+ * a calendar. A PDF or a picture is not text, so it is left out rather
+ * than kept as garbled characters. A response that names no type is kept,
+ * since every feed Ballast reads answers in text.
+ */
+export function isKeptAsText(contentType: string | null): boolean {
+  if (contentType === null || contentType.trim() === '') return true
+  const type = contentType.split(';')[0]!.trim().toLowerCase()
+  return type.startsWith('text/') || type === 'application/json' || type.endsWith('+json') || type === 'application/xml' || type.endsWith('+xml')
+}
+
+/** A raw pull's source key for a fetched page: the host it came from, so every feed lands under a name that says where. */
+export function sourceOfUrl(url: string): string {
+  const m = url.match(/^https?:\/\/([^/:?#]+)/i)
+  return m ? m[1]!.toLowerCase() : 'unknown'
+}
+
 /** UTF-8 length without Buffer, so the domain stays free of Node. */
 export function byteLength(text: string): number {
   return new TextEncoder().encode(text).length

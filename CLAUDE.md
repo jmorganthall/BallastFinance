@@ -728,8 +728,16 @@ principles, and they are non-negotiable.
     fuzzy, and two resorts sharing a name throws), the stay's canonical
     key (`canonicalStay`), and every price label built on them. Never a
     column.
-  Crowds, weather and school calendars do not land raw yet; that is the
-  next step of D64.
+  Crowds, weather, park hours and school calendars land raw too: the
+  fetch their readers use is wrapped in `Engine.keepingRaw`, which keeps
+  every text answer (`isKeptAsText`: text, JSON, XML) under its host
+  (`sourceOfUrl`) before it is read, and passes the answer on untouched.
+  Error statuses, PDFs and pictures are not kept; a body the raw layer
+  refuses (empty, too large) is logged and the read goes on. The live
+  wait poll (every 5 minutes) is deliberately not wrapped: its answers
+  change every poll, so nearly every one would be a new row. Crowd,
+  weather and school facts do not yet carry the `pull_id` they came from;
+  the raw page is found by host, address and day.
 - **Data law: the archguard ratchet** (`scripts/archguard.mjs`,
   `archguard.config.json`, `.archguard-baseline.json`, run by
   `src/__tests__/archguard.test.ts`). It counts known weak data shapes

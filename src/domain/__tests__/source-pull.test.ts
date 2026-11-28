@@ -1,7 +1,7 @@
 /** The raw layer's own rules (D64 (1)): what a pull's body is, and what is refused before it is kept. */
 
 import { describe, expect, it } from 'vitest'
-import { byteLength, MAX_PULL_BYTES, mediaTypeOf, SourcePullError, validateSourcePull, type NewSourcePull } from '../source-pull'
+import { byteLength, isKeptAsText, MAX_PULL_BYTES, mediaTypeOf, sourceOfUrl, SourcePullError, validateSourcePull, type NewSourcePull } from '../source-pull'
 
 const pull: NewSourcePull = { source: 'resortings', url: 'https://resortings.com/', how: 'pasted', mediaType: 'text/plain', body: 'October 2026\t$548', pulledOn: '2026-11-28' }
 
@@ -24,5 +24,22 @@ describe('a raw pull', () => {
   it('refuses a body too large to be a page', () => {
     expect(byteLength('é')).toBe(2)
     expect(() => validateSourcePull({ ...pull, body: 'x'.repeat(MAX_PULL_BYTES + 1) })).toThrow(SourcePullError)
+  })
+
+  it('keeps a fetched answer raw only when it is text', () => {
+    expect(isKeptAsText('text/html; charset=utf-8')).toBe(true)
+    expect(isKeptAsText('text/calendar')).toBe(true)
+    expect(isKeptAsText('application/json')).toBe(true)
+    expect(isKeptAsText('application/vnd.api+json')).toBe(true)
+    expect(isKeptAsText('application/xml')).toBe(true)
+    expect(isKeptAsText(null)).toBe(true)
+    expect(isKeptAsText('application/pdf')).toBe(false)
+    expect(isKeptAsText('image/png')).toBe(false)
+  })
+
+  it('files a fetched answer under the host it came from', () => {
+    expect(sourceOfUrl('https://API.Open-Meteo.com/v1/forecast?latitude=28.4')).toBe('api.open-meteo.com')
+    expect(sourceOfUrl('http://example.com:8080/x')).toBe('example.com')
+    expect(sourceOfUrl('not a url')).toBe('unknown')
   })
 })
