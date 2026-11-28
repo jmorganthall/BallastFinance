@@ -230,3 +230,209 @@ export function unmatchedNames(
   }
   return [...out].sort()
 }
+
+// -- where a resort is, and how it reaches the parks (D68, proposed)
+
+/**
+ * The area Disney groups a resort in, as its own resort list sorts them
+ * ("Magic Kingdom Resort Area" and so on; "Wide World of Sports Resort
+ * Area" is espn). Universal sorts its hotels by price group only, so a
+ * Universal hotel has no area: how close it is to a park is its ways in
+ * (a walk to Epic Universe, a water taxi to CityWalk).
+ */
+export type ResortArea = 'magic_kingdom' | 'epcot' | 'animal_kingdom' | 'disney_springs' | 'espn'
+
+export const AREAS: readonly ResortArea[] = ['magic_kingdom', 'epcot', 'animal_kingdom', 'disney_springs', 'espn']
+
+export const AREA_WORDS: Record<ResortArea, string> = {
+  magic_kingdom: 'Magic Kingdom area',
+  epcot: 'Epcot area',
+  animal_kingdom: 'Animal Kingdom area',
+  disney_springs: 'Disney Springs area',
+  espn: 'ESPN Wide World of Sports area',
+}
+
+/**
+ * A way to a park other than the bus. Every Disney and Universal hotel has
+ * buses or shuttles, so a bus is never stored and never a reason to pick
+ * one resort over another.
+ */
+export type TransportMode = 'monorail' | 'skyliner' | 'boat' | 'walk'
+
+export const TRANSPORT_MODES: readonly TransportMode[] = ['monorail', 'skyliner', 'boat', 'walk']
+
+export const TRANSPORT_WORDS: Record<TransportMode, string> = {
+  monorail: 'Monorail',
+  skyliner: 'Skyliner',
+  boat: 'Boat',
+  walk: 'Walk',
+}
+
+/** A park, or a park-like place, a resort's guests can reach without the bus. */
+export type DisneyPlace = 'magic_kingdom' | 'epcot' | 'hollywood_studios' | 'animal_kingdom' | 'disney_springs'
+export type UniversalPlace = 'universal_studios' | 'islands_of_adventure' | 'epic_universe' | 'volcano_bay' | 'citywalk'
+export type ResortPlace = DisneyPlace | UniversalPlace
+
+export const PLACES: { readonly disney: readonly DisneyPlace[]; readonly universal: readonly UniversalPlace[] } = {
+  disney: ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'disney_springs'],
+  universal: ['universal_studios', 'islands_of_adventure', 'epic_universe', 'volcano_bay', 'citywalk'],
+}
+
+/** A resort's area, as a source said it on a date. */
+export interface ResortAreaFact {
+  resortId: string
+  area: ResortArea
+  source: string
+  sourceUrl: string
+  observedOn: string
+}
+
+/** One way from a resort to one place without the bus, as a source said it on a date. */
+export interface ResortTransportFact {
+  resortId: string
+  mode: TransportMode
+  place: ResortPlace
+  /** Changes on the way, e.g. 1 for the monorail to Epcot through the Transportation and Ticket Center. */
+  transfers: number
+  source: string
+  sourceUrl: string
+  observedOn: string
+}
+
+const AreaRow = z.object({
+  resortId: z.string(),
+  area: z.enum(['magic_kingdom', 'epcot', 'animal_kingdom', 'disney_springs', 'espn']),
+  source: z.string(),
+  sourceUrl: z.string(),
+  observedOn: z.string(),
+})
+
+const TransportRow = z.object({
+  resortId: z.string(),
+  mode: z.enum(['monorail', 'skyliner', 'boat', 'walk']),
+  place: z.enum(['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'disney_springs', 'universal_studios', 'islands_of_adventure', 'epic_universe', 'volcano_bay', 'citywalk']),
+  transfers: z.number().int().min(0).max(2),
+  source: z.string(),
+  sourceUrl: z.string(),
+  observedOn: z.string(),
+})
+
+/** A stored area read back, parsed. */
+export function parseResortArea(row: unknown): ResortAreaFact {
+  return AreaRow.parse(row)
+}
+
+/** A stored way to a park read back, parsed. */
+export function parseResortTransport(row: unknown): ResortTransportFact {
+  return TransportRow.parse(row)
+}
+
+/**
+ * Only a Disney resort has an area, and a place belongs to the resort's
+ * own brand: a Universal hotel never reaches Epcot.
+ */
+export function validateResortPlacing(resort: Resort, facts: { areas: readonly ResortAreaFact[]; transport: readonly ResortTransportFact[] }): void {
+  for (const a of facts.areas) {
+    if (a.resortId !== resort.id) continue
+    if (resort.brand !== 'disney') throw new ResortError(`${resort.name} is a ${resort.brand} hotel; only Disney groups its resorts by area.`)
+  }
+  for (const t of facts.transport) {
+    if (t.resortId !== resort.id) continue
+    if (!(PLACES[resort.brand] as readonly string[]).includes(t.place)) throw new ResortError(`${resort.name} cannot reach ${t.place}: it is not a ${resort.brand} park.`)
+  }
+}
+
+/** A resort with where it is and its ways to the parks: derived, never stored. */
+export interface PlacedResort {
+  resort: Resort
+  /** null when no source has placed it yet. */
+  area: ResortArea | null
+  /** Fewest transfers first where two sources differ; buses are never listed. */
+  ways: { mode: TransportMode; place: ResortPlace; transfers: number }[]
+}
+
+/**
+ * Each resort with its area and its ways to the parks, one entry per
+ * resort. Two areas for one resort is a catalogue error and refuses; a
+ * way two sources both name is listed once.
+ */
+export function placeResorts(
+  resorts: readonly Resort[],
+  facts: { areas: readonly ResortAreaFact[]; transport: readonly ResortTransportFact[] },
+): PlacedResort[] {
+  return resorts.map((resort) => {
+    validateResortPlacing(resort, facts)
+    const areas = [...new Set(facts.areas.filter((a) => a.resortId === resort.id).map((a) => a.area))]
+    if (areas.length > 1) throw new ResortError(`${resort.name} is in ${areas.join(' and ')}; the area list needs fixing.`)
+    const byKey = new Map<string, PlacedResort['ways'][number]>()
+    for (const t of facts.transport) {
+      if (t.resortId !== resort.id) continue
+      const key = `${t.mode}|${t.place}`
+      const had = byKey.get(key)
+      if (!had || t.transfers < had.transfers) byKey.set(key, { mode: t.mode, place: t.place, transfers: t.transfers })
+    }
+    const ways = [...byKey.values()]
+    ways.sort((a, b) => TRANSPORT_MODES.indexOf(a.mode) - TRANSPORT_MODES.indexOf(b.mode) || a.place.localeCompare(b.place))
+    return { resort, area: areas[0] ?? null, ways }
+  })
+}
+
+/**
+ * What a narrowing asks of a resort. Every part left out allows anything.
+ * Several areas mean any of them; several modes mean any of them; a place
+ * means the mode has to reach that place.
+ */
+export interface ResortNarrowing {
+  brands?: readonly Brand[]
+  areas?: readonly ResortArea[]
+  tiers?: readonly ResortTier[]
+  modes?: readonly TransportMode[]
+  place?: ResortPlace
+  /** With modes: 0 keeps only direct ways. */
+  maxTransfers?: number
+  resortIds?: readonly string[]
+}
+
+/** In one of these areas. A resort no source has placed is in none. */
+export function inArea(r: PlacedResort, areas: readonly ResortArea[]): boolean {
+  return r.area !== null && areas.includes(r.area)
+}
+
+/**
+ * Reaches a place (any place, when none is named) by one of these modes,
+ * with no more than `maxTransfers` changes (any, when not given).
+ */
+export function byTransport(r: PlacedResort, modes: readonly TransportMode[], place?: ResortPlace, maxTransfers?: number): boolean {
+  return r.ways.some((w) => modes.includes(w.mode) && (place === undefined || w.place === place) && (maxTransfers === undefined || w.transfers <= maxTransfers))
+}
+
+/** The resorts a narrowing keeps, in the order given. */
+export function narrowResorts(placed: readonly PlacedResort[], n: ResortNarrowing): PlacedResort[] {
+  return placed.filter((r) =>
+    (n.brands === undefined || n.brands.includes(r.resort.brand)) &&
+    (n.areas === undefined || inArea(r, n.areas)) &&
+    (n.tiers === undefined || n.tiers.includes(r.resort.tier)) &&
+    (n.modes === undefined || byTransport(r, n.modes, n.place, n.maxTransfers)) &&
+    (n.resortIds === undefined || n.resortIds.includes(r.resort.id)),
+  )
+}
+
+/** "Monorail to Magic Kingdom, Monorail to Epcot (1 change)", the ways in words; empty means buses only. */
+export function waysInWords(ways: PlacedResort['ways']): string {
+  return ways
+    .map((w) => `${TRANSPORT_WORDS[w.mode]} to ${PLACE_WORDS[w.place]}${w.transfers === 0 ? '' : ` (${w.transfers} ${w.transfers === 1 ? 'change' : 'changes'})`}`)
+    .join(', ')
+}
+
+export const PLACE_WORDS: Record<ResortPlace, string> = {
+  magic_kingdom: 'Magic Kingdom',
+  epcot: 'Epcot',
+  hollywood_studios: 'Hollywood Studios',
+  animal_kingdom: 'Animal Kingdom',
+  disney_springs: 'Disney Springs',
+  universal_studios: 'Universal Studios Florida',
+  islands_of_adventure: 'Islands of Adventure',
+  epic_universe: 'Epic Universe',
+  volcano_bay: 'Volcano Bay',
+  citywalk: 'CityWalk',
+}

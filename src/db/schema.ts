@@ -835,6 +835,60 @@ export const resortPerks = pgTable(
 )
 
 /**
+ * The area Disney groups a resort in (D68, proposed), as a source said it
+ * on a date. One area per resort; Universal groups its hotels by price
+ * only, so a Universal hotel has no row (the domain refuses one).
+ */
+export const resortAreas = pgTable(
+  'resort_areas',
+  {
+    resortId: text('resort_id')
+      .primaryKey()
+      .references(() => resorts.id),
+    area: text('area').notNull(),
+    source: text('source').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    observedOn: date('observed_on').notNull(),
+  },
+  (t) => [
+    check(
+      'resort_areas_area',
+      sql`${t.area} in ('magic_kingdom', 'epcot', 'animal_kingdom', 'disney_springs', 'espn')`,
+    ),
+  ],
+)
+
+/**
+ * One way from a resort to one park without the bus (D68, proposed), as a
+ * source said it on a date. Buses and shuttles are never stored: every
+ * resort has them.
+ */
+export const resortTransport = pgTable(
+  'resort_transport',
+  {
+    resortId: text('resort_id')
+      .notNull()
+      .references(() => resorts.id),
+    mode: text('mode').notNull(),
+    place: text('place').notNull(),
+    /** Changes on the way: 0 is direct, 1 is e.g. the monorail to Epcot through the Ticket and Transportation Center. */
+    transfers: integer('transfers').notNull().default(0),
+    source: text('source').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    observedOn: date('observed_on').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.resortId, t.mode, t.place, t.source] }),
+    check('resort_transport_transfers', sql`${t.transfers} between 0 and 2`),
+    check('resort_transport_mode', sql`${t.mode} in ('monorail', 'skyliner', 'boat', 'walk')`),
+    check(
+      'resort_transport_place',
+      sql`${t.place} in ('magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'disney_springs', 'universal_studios', 'islands_of_adventure', 'epic_universe', 'volcano_bay', 'citywalk')`,
+    ),
+  ],
+)
+
+/**
  * A DVC room a broker had on a date (D26): resort, room, check-in, nights,
  * points and price, as their public page listed it, with the source and the
  * day it was read. Reference data shared across households like crowd

@@ -246,6 +246,13 @@
       "when": 1795897292127,
       "tag": "0034_trip_car_from_vehicle",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795897293127,
+      "tag": "0035_resort_areas_and_transport",
+      "breakpoints": true
     }
   ]
 }
