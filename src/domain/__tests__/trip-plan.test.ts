@@ -65,7 +65,7 @@ const trip: Trip = {
     { name: 'Ada', band: 'child' },
   ],
   home: { label: 'Home', latitude: 41.8781, longitude: -87.6298 },
-  car: { mpg: 25, seats: 7 },
+  car: { source: 'typed', mpg: 25, seats: 7 },
   chosenVariantId: null,
   packageId: null,
   sentOn: null,

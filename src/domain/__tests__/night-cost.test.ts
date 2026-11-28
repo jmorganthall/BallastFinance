@@ -15,6 +15,7 @@ import {
   MIN_SCALE_NIGHTS,
   priceStep,
   nightCosts,
+  nightGrid,
   quotesAgainstList,
   yearOnYearChange,
   parseResortingsPrices,
@@ -23,6 +24,7 @@ import {
   priceWords,
   stayFromKey,
   windowPrice,
+  windowPriceOnGrid,
   ratesPullSummary,
   staysIn,
   stayKey,
@@ -31,6 +33,7 @@ import {
   type LodgingQuote,
   type LodgingRate,
 } from '../night-cost'
+import { addDays } from '../dates'
 import { TripPlanError } from '../trip-plan'
 
 const PASTED = [
@@ -366,5 +369,41 @@ describe("the calendar's price level (D65, proposed)", () => {
     expect(prices[0]).toMatchObject({ cents: 250_00, level: 'typed', certainty: 'definite', step: null })
     expect(dayPriceWords(prices[0]!)).toBe('$250.00 a night, Definite')
     expect(dayPriceSource(prices[0]!)).toBe('from a price we were quoted, Oct 2026')
+  })
+})
+
+describe('every night priced once (D68, proposed)', () => {
+  const stay = 'tier:moderate'
+  // Two years of months, a week's rate, a quote and a month left unpriced: every rung of the ladder appears.
+  const rates = [
+    ...['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01'].map((m) => rate(stay, 'month', m, 300, '2025-09-01')),
+    ...['2027-01-01', '2027-02-01', '2027-03-01', '2027-05-01'].map((m) => rate(stay, 'month', m, 330)),
+    rate(stay, 'week', '2027-02-14', 390),
+  ]
+  const quotes = [quote('2027-03-10', '2027-03-12', 345)]
+  const args = { stay, rates, quotes, today: TODAY, roadNightCents: 150_00 }
+
+  it('prices every window exactly as pricing it alone does', () => {
+    const grid = nightGrid(args)
+    let compared = 0
+    for (let start = '2027-01-01'; start < '2027-06-01'; start = addDays(start, 1)) {
+      for (const nights of [3, 4, 5]) {
+        const resortNights = Array.from({ length: nights }, (_, i) => addDays(start, i))
+        const window = { resortNights, roadNights: nights === 5 ? 2 : 0 }
+        expect(windowPriceOnGrid(window, grid, args.roadNightCents)).toEqual(windowPrice(window, args))
+        compared++
+      }
+    }
+    expect(compared).toBe(151 * 3)
+  })
+
+  it('works a night out once and gives the same figure in any order', () => {
+    const grid = nightGrid(args)
+    const nights = ['2027-05-03', '2027-02-15', '2027-03-11', '2027-04-20', '2028-01-05']
+    const backwards = [...nights].reverse().map((d) => grid.costOf(d)).reverse()
+    expect(backwards).toEqual(nightCosts({ ...args, nights }))
+    expect(grid.costOf('2027-02-15')).toBe(grid.costOf('2027-02-15'))
+    expect(grid.costOf('2027-04-20').winner).toMatchObject({ level: 'predicted' })
+    expect(grid.costOf('2027-03-11').winner).toMatchObject({ level: 'typed', cents: 345_00 })
   })
 })

@@ -1,5 +1,5 @@
 {
-  "id": "1b08956d-64f1-4fec-adfa-9926875330c9",
+  "id": "aa5c45ae-e52c-4d69-8e9b-4ac0aba983ee",
   "prevId": "8656f238-210a-4b70-a281-7de8fb7e6df7",
   "version": "7",
   "dialect": "postgresql",
@@ -98,6 +98,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'owned'"
+        },
+        "city_mpg": {
+          "name": "city_mpg",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "highway_mpg": {
+          "name": "highway_mpg",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -142,6 +154,14 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "assets_mpg_only_on_a_vehicle": {
+          "name": "assets_mpg_only_on_a_vehicle",
+          "value": "\"assets\".\"kind\" = 'vehicle' or (\"assets\".\"city_mpg\" is null and \"assets\".\"highway_mpg\" is null)"
+        },
+        "assets_mpg_in_range": {
+          "name": "assets_mpg_in_range",
+          "value": "(\"assets\".\"city_mpg\" is null or \"assets\".\"city_mpg\" between 1 and 200) and (\"assets\".\"highway_mpg\" is null or \"assets\".\"highway_mpg\" between 1 and 200)"
+        },
         "assets_value_not_negative": {
           "name": "assets_value_not_negative",
           "value": "\"assets\".\"value_cents\" >= 0"
@@ -2393,68 +2413,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.resort_areas": {
-      "name": "resort_areas",
-      "schema": "",
-      "columns": {
-        "resort_id": {
-          "name": "resort_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "area": {
-          "name": "area",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_url": {
-          "name": "source_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "observed_on": {
-          "name": "observed_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "resort_areas_resort_id_resorts_id_fk": {
-          "name": "resort_areas_resort_id_resorts_id_fk",
-          "tableFrom": "resort_areas",
-          "tableTo": "resorts",
-          "columnsFrom": [
-            "resort_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "resort_areas_area": {
-          "name": "resort_areas_area",
-          "value": "\"resort_areas\".\"area\" in ('magic_kingdom', 'epcot', 'animal_kingdom', 'disney_springs', 'espn')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.resort_night_points": {
       "name": "resort_night_points",
       "schema": "",
@@ -2643,99 +2601,6 @@
         "resort_perks_perk": {
           "name": "resort_perks_perk",
           "value": "\"resort_perks\".\"perk\" in ('express_unlimited')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.resort_transport": {
-      "name": "resort_transport",
-      "schema": "",
-      "columns": {
-        "resort_id": {
-          "name": "resort_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "mode": {
-          "name": "mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "place": {
-          "name": "place",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "transfers": {
-          "name": "transfers",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_url": {
-          "name": "source_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "observed_on": {
-          "name": "observed_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "resort_transport_resort_id_resorts_id_fk": {
-          "name": "resort_transport_resort_id_resorts_id_fk",
-          "tableFrom": "resort_transport",
-          "tableTo": "resorts",
-          "columnsFrom": [
-            "resort_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "resort_transport_resort_id_mode_place_source_pk": {
-          "name": "resort_transport_resort_id_mode_place_source_pk",
-          "columns": [
-            "resort_id",
-            "mode",
-            "place",
-            "source"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "resort_transport_transfers": {
-          "name": "resort_transport_transfers",
-          "value": "\"resort_transport\".\"transfers\" between 0 and 2"
-        },
-        "resort_transport_mode": {
-          "name": "resort_transport_mode",
-          "value": "\"resort_transport\".\"mode\" in ('monorail', 'skyliner', 'boat', 'walk')"
-        },
-        "resort_transport_place": {
-          "name": "resort_transport_place",
-          "value": "\"resort_transport\".\"place\" in ('magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'disney_springs', 'universal_studios', 'islands_of_adventure', 'epic_universe', 'volcano_bay', 'citywalk')"
         }
       },
       "isRLSEnabled": false
@@ -3871,9 +3736,21 @@
           "primaryKey": false,
           "notNull": false
         },
-        "car": {
-          "name": "car",
-          "type": "jsonb",
+        "vehicle_id": {
+          "name": "vehicle_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "car_typed_mpg": {
+          "name": "car_typed_mpg",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "car_seats": {
+          "name": "car_seats",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -3939,6 +3816,19 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
+        "trips_vehicle_id_assets_id_fk": {
+          "name": "trips_vehicle_id_assets_id_fk",
+          "tableFrom": "trips",
+          "tableTo": "assets",
+          "columnsFrom": [
+            "vehicle_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "trips_package_id_packages_id_fk": {
           "name": "trips_package_id_packages_id_fk",
           "tableFrom": "trips",
@@ -3960,6 +3850,18 @@
         "trips_dates_in_order": {
           "name": "trips_dates_in_order",
           "value": "\"trips\".\"end_date\" >= \"trips\".\"start_date\""
+        },
+        "trips_car_is_one_thing": {
+          "name": "trips_car_is_one_thing",
+          "value": "(\"trips\".\"vehicle_id\" is null or \"trips\".\"car_typed_mpg\" is null) and ((\"trips\".\"car_seats\" is null) = (\"trips\".\"vehicle_id\" is null and \"trips\".\"car_typed_mpg\" is null))"
+        },
+        "trips_car_typed_mpg_in_range": {
+          "name": "trips_car_typed_mpg_in_range",
+          "value": "\"trips\".\"car_typed_mpg\" is null or \"trips\".\"car_typed_mpg\" between 1 and 200"
+        },
+        "trips_car_seats_in_range": {
+          "name": "trips_car_seats_in_range",
+          "value": "\"trips\".\"car_seats\" is null or \"trips\".\"car_seats\" between 1 and 15"
         }
       },
       "isRLSEnabled": false

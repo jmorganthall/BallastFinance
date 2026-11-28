@@ -50,7 +50,7 @@ describeDb('when to go', () => {
     other = new Engine({ householdId: otherHouseholdId, actorUserId: null, db, today: TODAY })
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.destination, 'wdw'))
     await db.delete(schema.dvcListings)
-    const trip = await engine.createTrip({ name: 'Disney', startDate: '2027-06-12', endDate: '2027-06-19', travelers, car: null })
+    const trip = await engine.createTrip({ name: 'Disney', startDate: '2027-06-12', endDate: '2027-06-19', travelers, car: { pick: 'none' } })
     tripId = trip.id
     await engine.addVariant(tripId, { name: 'Drive and DVC', choices: { travel: 'drive', lodging: 'dvc_rental', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 4 } })
   })

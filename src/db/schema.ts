@@ -396,9 +396,21 @@ export const assets = pgTable(
     /** What selling takes off the top, basis points: 700 = 7%. */
     sellingCostBasisPoints: integer('selling_cost_basis_points').notNull(),
     state: assetStateEnum('state').notNull().default('owned'),
+    /** Miles per gallon around town, as stated (D67). null means: not stated; always null on a home. */
+    cityMpg: integer('city_mpg'),
+    /** Miles per gallon on the highway, as stated (D67). null means: not stated; always null on a home. */
+    highwayMpg: integer('highway_mpg'),
   },
   (t) => [
     index('assets_household_idx').on(t.householdId, t.state),
+    check(
+      'assets_mpg_only_on_a_vehicle',
+      sql`${t.kind} = 'vehicle' or (${t.cityMpg} is null and ${t.highwayMpg} is null)`,
+    ),
+    check(
+      'assets_mpg_in_range',
+      sql`(${t.cityMpg} is null or ${t.cityMpg} between 1 and 200) and (${t.highwayMpg} is null or ${t.highwayMpg} between 1 and 200)`,
+    ),
     check('assets_value_not_negative', sql`${t.valueCents} >= 0`),
     check(
       'assets_selling_cost_in_range',
@@ -497,8 +509,16 @@ export const trips = pgTable(
     travelers: jsonb('travelers').notNull().default(sql`'[]'::jsonb`),
     /** {label, latitude, longitude}: copied from the household setting when the trip is made. */
     home: jsonb('home'),
-    /** {mpg, seats} */
-    car: jsonb('car'),
+    /**
+     * The household vehicle this trip drives (D67); its stated miles per gallon
+     * prices the fuel. null means: the trip drives no vehicle of the
+     * household's: it has no car, or keeps the mpg typed on it before D67.
+     */
+    vehicleId: uuid('vehicle_id').references(() => assets.id),
+    /** null means: no mpg typed on this trip; only a trip made before D67 holds one, kept until a vehicle is picked. */
+    carTypedMpg: integer('car_typed_mpg'),
+    /** Seats in the car. null means: no car on this trip (it would fly). */
+    carSeats: integer('car_seats'),
     /** The way of doing it that became the plan. No foreign key: the variant table points here. */
     chosenVariantId: uuid('chosen_variant_id'),
     packageId: uuid('package_id').references(() => packages.id, { onDelete: 'set null' }),
@@ -509,6 +529,13 @@ export const trips = pgTable(
   (t) => [
     index('trips_household_idx').on(t.householdId),
     check('trips_dates_in_order', sql`${t.endDate} >= ${t.startDate}`),
+    // A car is a vehicle or a typed figure, never both; seats say there is a car.
+    check(
+      'trips_car_is_one_thing',
+      sql`(${t.vehicleId} is null or ${t.carTypedMpg} is null) and ((${t.carSeats} is null) = (${t.vehicleId} is null and ${t.carTypedMpg} is null))`,
+    ),
+    check('trips_car_typed_mpg_in_range', sql`${t.carTypedMpg} is null or ${t.carTypedMpg} between 1 and 200`),
+    check('trips_car_seats_in_range', sql`${t.carSeats} is null or ${t.carSeats} between 1 and 15`),
   ],
 )
 

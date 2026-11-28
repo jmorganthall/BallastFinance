@@ -228,9 +228,9 @@ describe('where a resort is and how it reaches the parks (D68, proposed)', () =>
   })
 })
 
-describe('the areas and ways in migration 0034 (D68, proposed)', () => {
+describe('the areas and ways in migration 0035 (D68, proposed)', () => {
   const catalogue = seeded()
-  const sql = readFileSync(new URL('../../../drizzle/0034_resort_areas_and_transport.sql', import.meta.url), 'utf8')
+  const sql = readFileSync(new URL('../../../drizzle/0035_resort_areas_and_transport.sql', import.meta.url), 'utf8')
   const areas = [...sql.matchAll(/\('([a-z0-9-]+)', '([a-z_]+)', '([a-z]+)', '([^']+)', '(\d{4}-\d{2}-\d{2})'\)/g)].map((m) =>
     parseResortArea({ resortId: m[1], area: m[2], source: m[3], sourceUrl: m[4], observedOn: m[5] }),
   )
