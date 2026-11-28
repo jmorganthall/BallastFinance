@@ -64,7 +64,8 @@ import {
   stayKey,
   validateLodgingQuote,
   validateLodgingRate,
-  windowPrice,
+  nightGrid,
+  windowPriceOnGrid,
   priceFactsFor,
   dayPrices,
   SCALE_DAYS,
@@ -4720,6 +4721,8 @@ export class Engine {
     // Disney's points charts shape each night (D66); a night 52 weeks back is read when no chart covers it.
     const points = pointsIndex(await this.resortNightPoints({ from: addDays(today, -400), to: until }), catalogue.resorts)
     const roadNightCents = prices.find((p) => p.key === 'midway_hotel_per_night')?.amountCents ?? 0
+    // Every window shares its nights with its neighbours: price each night once (D68, proposed).
+    const grid = nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points })
     const result = explore({
       today,
       horizonMonths,
@@ -4732,7 +4735,7 @@ export class Engine {
       schoolYearDays,
       blackoutDates,
       weights,
-      priceOf: (w) => windowPrice(w, { stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, roadNightCents, points }),
+      priceOf: (w) => windowPriceOnGrid(w, grid, roadNightCents),
     })
     return { ...result, shape, stay }
   }

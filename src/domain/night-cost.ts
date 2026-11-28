@@ -514,6 +514,53 @@ export function priceFactsFor(
   }
 }
 
+/**
+ * Every night of one stay priced once (D68, proposed): the year-on-year
+ * change and the quotes' lean are worked out once, and each night's
+ * figure the first time a window asks for it. Explore and the explorer
+ * price thousands of windows that share their nights; without the grid
+ * each window re-read every rate for every night. Held in memory for one
+ * request and never stored: it is a reading of the facts, like
+ * nightCosts, and gives exactly what nightCosts gives.
+ */
+export interface NightGrid {
+  /** The stay's canonical key, as priceFactsFor returns it. */
+  stay: string
+  today: CivilDate
+  /** One night's cost by the ladder. */
+  costOf(date: CivilDate): NightCost
+}
+
+export function nightGrid(input: {
+  stay: string
+  rates: readonly LodgingRate[]
+  quotes: readonly LodgingQuote[]
+  today: CivilDate
+  /** Kept points, to shape levels 3-5 night by night (D66); none leaves every figure flat. */
+  points?: PointsIndex | null
+}): NightGrid {
+  const adjust = { yearOnYear: yearOnYearChange(input.stay, input.rates), quotes: quotesAgainstList(input.stay, input.rates, input.quotes) }
+  const points = input.points ?? null
+  const seen = new Map<CivilDate, NightCost>()
+  return {
+    stay: input.stay,
+    today: input.today,
+    costOf(date) {
+      const had = seen.get(date)
+      if (had) return had
+      const [winner, next] = figuresFor(date, input.stay, input.rates, input.quotes, adjust, points)
+      let cost: NightCost
+      if (!winner) cost = { date, winner: null, stale: false, disagrees: null }
+      else {
+        const apart = next ? Math.abs(next.cents - winner.cents) * 100 > DISAGREE_PERCENT * winner.cents : false
+        cost = { date, winner, stale: compareDates(input.today, winner.asOf) > STALE_AFTER_DAYS, disagrees: apart ? next! : null }
+      }
+      seen.set(date, cost)
+      return cost
+    },
+  }
+}
+
 /** Each night's figure by the ladder at the top of this file. */
 export function nightCosts(input: {
   nights: readonly CivilDate[]
@@ -524,13 +571,8 @@ export function nightCosts(input: {
   /** Kept points, to shape levels 3-5 night by night (D66); none leaves every figure flat. */
   points?: PointsIndex | null
 }): NightCost[] {
-  const adjust = { yearOnYear: yearOnYearChange(input.stay, input.rates), quotes: quotesAgainstList(input.stay, input.rates, input.quotes) }
-  return input.nights.map((date) => {
-    const [winner, next] = figuresFor(date, input.stay, input.rates, input.quotes, adjust, input.points ?? null)
-    if (!winner) return { date, winner: null, stale: false, disagrees: null }
-    const apart = next ? Math.abs(next.cents - winner.cents) * 100 > DISAGREE_PERCENT * winner.cents : false
-    return { date, winner, stale: compareDates(input.today, winner.asOf) > STALE_AFTER_DAYS, disagrees: apart ? next! : null }
-  })
+  const grid = nightGrid(input)
+  return input.nights.map((date) => grid.costOf(date))
 }
 
 export interface WindowLodging {
@@ -596,12 +638,17 @@ export function windowPrice(
   window: Pick<ShapedWindow, 'resortNights' | 'roadNights'>,
   args: { stay: string; rates: readonly LodgingRate[]; quotes: readonly LodgingQuote[]; today: CivilDate; roadNightCents: Cents; points?: PointsIndex | null },
 ): WindowPrice {
-  const lodging = windowLodging(nightCosts({ nights: window.resortNights, stay: args.stay, rates: args.rates, quotes: args.quotes, today: args.today, points: args.points ?? null }))
+  return windowPriceOnGrid(window, nightGrid(args), args.roadNightCents)
+}
+
+/** windowPrice read from a grid already built for the stay, so many windows share each night's figure (D68). */
+export function windowPriceOnGrid(window: Pick<ShapedWindow, 'resortNights' | 'roadNights'>, grid: NightGrid, roadNightCents: Cents): WindowPrice {
+  const lodging = windowLodging(window.resortNights.map((date) => grid.costOf(date)))
   return {
-    cents: lodging.totalCents === null ? null : lodging.totalCents + window.roadNights * args.roadNightCents,
+    cents: lodging.totalCents === null ? null : lodging.totalCents + window.roadNights * roadNightCents,
     lodging,
     roadNights: window.roadNights,
-    roadNightCents: args.roadNightCents,
+    roadNightCents,
   }
 }
 
@@ -835,12 +882,14 @@ export function dayPrices(input: {
   points?: PointsIndex | null
 }): { prices: DayPrice[]; scaleNights: number } {
   const yearNights = Array.from({ length: SCALE_DAYS }, (_, i) => addDays(input.today, i))
-  const shared = { stay: input.stay, rates: input.rates, quotes: input.quotes, today: input.today, points: input.points ?? null }
-  const scale = nightCosts({ ...shared, nights: yearNights })
+  // One grid for the yardstick and the days: the days are mostly nights the yardstick already priced.
+  const grid = nightGrid(input)
+  const scale = yearNights
+    .map((d) => grid.costOf(d))
     .filter((c) => c.winner !== null)
     .map((c) => c.winner!.cents)
   const prices: DayPrice[] = []
-  for (const c of nightCosts({ ...shared, nights: input.days })) {
+  for (const c of input.days.map((d) => grid.costOf(d))) {
     if (!c.winner) continue
     prices.push({
       date: c.date,
