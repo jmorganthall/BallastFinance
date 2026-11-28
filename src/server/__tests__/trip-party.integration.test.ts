@@ -40,7 +40,7 @@ describeDb('the usual party', () => {
       { name: 'Ian', band: 'child' as const, parkHopper: false },
     ]
     await engine.setUsualParty(party)
-    const addOns = { memoryMaker: false, lightningLane: { magic_kingdom: 'premier' as const, epcot: 'multi_pass' as const, hollywood_studios: 'none' as const, animal_kingdom: 'none' as const } }
+    const addOns = { memoryMaker: false, parkHopper: 'everyone' as const, lightningLane: { magic_kingdom: 'premier' as const, epcot: 'multi_pass' as const, hollywood_studios: 'none' as const, animal_kingdom: 'none' as const } }
     await engine.setTripAddOns(addOns)
     expect(await engine.usualParty()).toEqual(party)
     expect(await engine.tripAddOns()).toEqual(addOns)

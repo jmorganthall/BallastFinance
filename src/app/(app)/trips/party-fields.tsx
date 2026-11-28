@@ -1,14 +1,16 @@
 'use client'
 
 /**
- * Who usually goes (D68, proposed): a name, a ticket band and Park Hopper
- * each. A box's value is its row number, so an unticked box (which a form
- * never sends) still lines up with its name. Someone under 3 has no ticket,
- * so no Park Hopper box.
+ * Who usually goes (D68, proposed): a name and a ticket band each, and Park
+ * Hopper once for the party, as the household usually buys it (everyone or
+ * nobody). "Person by person" shows a box on each row. A box's value is its
+ * row number, so an unticked box (which a form never sends) still lines up
+ * with its name; the boxes stay in the form while hidden, so switching back
+ * keeps what was ticked. Someone under 3 has no ticket, so no box.
  */
 
 import { useState } from 'react'
-import type { TravelerBand, UsualTraveler } from '@/domain'
+import { PARK_HOPPER_CHOICES, PARK_HOPPER_WORDS, type ParkHopperChoice, type TravelerBand, type UsualTraveler } from '@/domain'
 
 const input =
   'mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]'
@@ -24,8 +26,14 @@ function bandOf(value: string): TravelerBand {
   return 'adult'
 }
 
-export function PartyFields({ initial }: { initial: UsualTraveler[] }) {
+function hopperOf(value: string): ParkHopperChoice {
+  for (const c of PARK_HOPPER_CHOICES) if (c === value) return c
+  return 'nobody'
+}
+
+export function PartyFields({ initial, initialHopper }: { initial: UsualTraveler[]; initialHopper: ParkHopperChoice }) {
   const [rows, setRows] = useState<UsualTraveler[]>(initial.length > 0 ? initial : [{ name: '', band: 'adult', parkHopper: false }])
+  const [hopper, setHopper] = useState<ParkHopperChoice>(initialHopper)
   const change = (i: number, next: Partial<UsualTraveler>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...next } : r)))
 
   return (
@@ -56,7 +64,7 @@ export function PartyFields({ initial }: { initial: UsualTraveler[] }) {
                 ))}
               </select>
             </label>
-            <label className="mb-2 flex items-center gap-1 text-sm">
+            <label className={hopper === 'per_person' ? 'mb-2 flex items-center gap-1 text-sm' : 'hidden'}>
               <input
                 type="checkbox"
                 name="party_hopper"
@@ -85,6 +93,16 @@ export function PartyFields({ initial }: { initial: UsualTraveler[] }) {
       >
         Add someone
       </button>
+      <label className="mt-3 block max-w-xs text-xs text-[var(--color-ink-soft)]">
+        Park Hopper
+        <select name="park_hopper" value={hopper} onChange={(e) => setHopper(hopperOf(e.target.value))} className={input}>
+          {PARK_HOPPER_CHOICES.map((c) => (
+            <option key={c} value={c}>
+              {PARK_HOPPER_WORDS[c]}
+            </option>
+          ))}
+        </select>
+      </label>
     </fieldset>
   )
 }

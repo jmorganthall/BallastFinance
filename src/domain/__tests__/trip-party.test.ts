@@ -1,12 +1,14 @@
 /**
  * The usual party and its extras (D68, proposed): a band per person (the
- * household's choice of Nov 28, 2026), Park Hopper per ticket, Memory
- * Maker on or off, and Lightning Lane park by park.
+ * household's choice of Nov 28, 2026), Park Hopper for the party ("all or
+ * nothing for the group") with person by person underneath, Memory Maker on
+ * or off, and Lightning Lane park by park.
  */
 
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_TRIP_ADD_ONS,
+  hopsFor,
   travelersFromParty,
   tripAddOnsFrom,
   tripAddOnsFromFields,
@@ -62,21 +64,44 @@ describe('the usual extras', () => {
   it('keeps a choice per park, filling a park a stored row leaves out', () => {
     expect(tripAddOnsFrom({ memoryMaker: false, lightningLane: { magic_kingdom: 'premier' } })).toEqual({
       memoryMaker: false,
+      parkHopper: 'nobody',
       lightningLane: { magic_kingdom: 'premier', epcot: 'none', hollywood_studios: 'none', animal_kingdom: 'none' },
     })
   })
 
   it('reads a form, one choice per park, and refuses a choice it does not know', () => {
     const picks: Record<string, string> = { magic_kingdom: 'premier', epcot: 'multi_pass', hollywood_studios: 'multi_pass', animal_kingdom: 'none' }
-    expect(tripAddOnsFromFields({ memoryMaker: true, lightningLane: (p) => picks[p] ?? '' })).toEqual({
+    expect(tripAddOnsFromFields({ memoryMaker: true, parkHopper: 'everyone', lightningLane: (p) => picks[p] ?? '' })).toEqual({
       memoryMaker: true,
+      parkHopper: 'everyone',
       lightningLane: { magic_kingdom: 'premier', epcot: 'multi_pass', hollywood_studios: 'multi_pass', animal_kingdom: 'none' },
     })
-    expect(() => tripAddOnsFromFields({ memoryMaker: true, lightningLane: () => 'gold' })).toThrow(TripDataError)
+    expect(() => tripAddOnsFromFields({ memoryMaker: true, parkHopper: 'nobody', lightningLane: () => 'gold' })).toThrow(TripDataError)
+    expect(() => tripAddOnsFromFields({ memoryMaker: true, parkHopper: 'some', lightningLane: () => 'none' })).toThrow(TripDataError)
   })
 
   it('refuses extras missing a park', () => {
     const three = { magic_kingdom: 'none', epcot: 'none', hollywood_studios: 'none' }
-    expect(() => validateTripAddOns(JSON.parse(JSON.stringify({ memoryMaker: true, lightningLane: three })))).toThrow(TripDataError)
+    expect(() => validateTripAddOns(JSON.parse(JSON.stringify({ memoryMaker: true, parkHopper: 'nobody', lightningLane: three })))).toThrow(TripDataError)
+  })
+})
+
+describe('Park Hopper for the party', () => {
+  const party = [
+    { name: 'Josh', band: 'adult' as const, parkHopper: true },
+    { name: 'Ian', band: 'child' as const, parkHopper: false },
+    { name: 'Baby', band: 'infant' as const, parkHopper: false },
+  ]
+
+  it('is nobody unless the household says, and an unknown stored choice reads as nobody', () => {
+    expect(DEFAULT_TRIP_ADD_ONS.parkHopper).toBe('nobody')
+    expect(tripAddOnsFrom(JSON.parse('{"parkHopper":"some"}')).parkHopper).toBe('nobody')
+    expect(tripAddOnsFrom({ parkHopper: 'everyone' }).parkHopper).toBe('everyone')
+  })
+
+  it('is all or nothing for everyone with a ticket, and each box only person by person', () => {
+    expect(hopsFor(party, 'everyone')).toEqual([true, true, false])
+    expect(hopsFor(party, 'nobody')).toEqual([false, false, false])
+    expect(hopsFor(party, 'per_person')).toEqual([true, false, false])
   })
 })

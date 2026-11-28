@@ -2015,8 +2015,8 @@ export async function saveWeekSettingsAction(formData: FormData): Promise<void> 
 
 /**
  * Who usually goes and what they usually add (D68, proposed): each
- * person's name, ticket band and Park Hopper, Memory Maker, and Lightning
- * Lane park by park. The domain reads the form and refuses what is not a
+ * person's name and ticket band, Park Hopper for the party (or person by
+ * person), Memory Maker, and Lightning Lane park by park. The domain reads the form and refuses what is not a
  * party.
  */
 export async function saveUsualPartyAction(formData: FormData): Promise<void> {
@@ -2030,6 +2030,7 @@ export async function saveUsualPartyAction(formData: FormData): Promise<void> {
     })
     const addOns = tripAddOnsFromFields({
       memoryMaker: formData.get('memory_maker') === 'on',
+      parkHopper: String(formData.get('park_hopper') ?? ''),
       lightningLane: (park) => String(formData.get(`lightning_lane_${park}`) ?? ''),
     })
     await engine.setUsualParty(party)
