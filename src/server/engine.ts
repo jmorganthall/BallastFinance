@@ -64,6 +64,9 @@ import {
   RESORTINGS_SOURCE,
   RESORTINGS_URL,
   stayKey,
+  stayWords,
+  wayLodging,
+  type WayLodging,
   validateLodgingQuote,
   validateLodgingRate,
   nightGrid,
@@ -4153,7 +4156,11 @@ export class Engine {
     const crowdLevels = [...(busyness.crowdLevels ?? [])]
     const listingDates = listingWindow(trip)
     const dvcListings = listingsForTrip(await this.dvcListings(listingDates.from, listingDates.to), trip)
-    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, today }
+    const lodgingFor =
+      variant && variant.choices.lodging !== 'rental'
+        ? await this.wayLodgingFor(trip, { from: compareDates(today, from) < 0 ? today : from, to: compareDates(horizonEnd, to) > 0 ? horizonEnd : to })
+        : null
+    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, lodgingFor, today }
     const parkDayPlan = await this.parkDayPlanFor(trip, days, busyness)
     return {
       trip,
@@ -6199,14 +6206,16 @@ export class Engine {
 
   /** The default parts for a way of doing it, with the person's typed figures and added parts carried over. */
   private async buildLines(tx: Conn, trip: Trip, variant: TripVariant, existing: readonly TripLine[]): Promise<DefaultLine[]> {
-    const [referencePrices, drive, gas, maxDriveMinutes, vehicle] = await Promise.all([
+    const [referencePrices, drive, gas, maxDriveMinutes, vehicle, lodgingFor] = await Promise.all([
       this.referencePrices(),
       this.driveEstimate(trip),
       this.gasPrice(),
       this.maxDriveMinutes(),
       this.vehicleOfTrip(tx, trip),
+      variant.choices.lodging === 'rental' ? null : this.wayLodgingFor(trip, { from: trip.startDate, to: trip.endDate }),
     ])
-    const fresh = defaultLines(trip, variant, { referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, today: this.today() })
+    const lodging = lodgingFor ? lodgingFor(trip) : null
+    const fresh = defaultLines(trip, variant, { referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, lodging, today: this.today() })
     // Default parts carry their typed figures over by name; added parts come along as they are.
     const kept = keepTypedLines(
       existing.filter((l) => l.sort < ADDED_LINE_SORT),
@@ -6214,6 +6223,38 @@ export class Engine {
     )
     const added = existing.filter((l) => l.sort >= ADDED_LINE_SORT)
     return [...kept, ...added]
+  }
+
+  /**
+   * A way's resort nights by Ballast's own figures (D71, proposed), for any
+   * dates inside the range: Disney's rates, quotes and points charts read
+   * once, at the household's usual stay, and the ladder (night-cost.ts)
+   * prices each night. Disney's rates are for Walt Disney World only, so a
+   * trip elsewhere gets none and its room stays a figure to type.
+   */
+  private async wayLodgingFor(
+    trip: Trip,
+    range: { from: CivilDate; to: CivilDate },
+  ): Promise<((window: { startDate: CivilDate; endDate: CivilDate }) => WayLodging | null) | null> {
+    if (trip.destination !== 'wdw') return null
+    const today = this.today()
+    const from = compareDates(range.from, today) < 0 ? range.from : today
+    const to = compareDates(range.to, today) > 0 ? range.to : today
+    // Two years back, as the calendar reads them: a prediction needs the year before, and its change the year before that.
+    const [shape, rates, quotes, catalogue] = await Promise.all([
+      this.tripShape(),
+      this.lodgingRates({ from: addMonths(from, -24), to }),
+      this.lodgingQuotes(),
+      this.resortCatalogue(),
+    ])
+    const stay = stayKey(shape.stay)
+    const facts = priceFactsFor(stay, { rates, quotes }, catalogue)
+    const points = pointsIndex(await this.resortNightPoints({ from: addDays(from, -400), to }), catalogue.resorts)
+    const grid = nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points })
+    const resortId = facts.stay.startsWith('resort:') ? facts.stay.slice('resort:'.length) : null
+    const dvcResortId = resortId && catalogue.resorts.some((r) => r.id === resortId && r.dvc) ? resortId : null
+    const words = stayWords(stay)
+    return (window) => wayLodging({ window, grid, stayWords: words, dvcResortId, points })
   }
 
   /**

@@ -17,6 +17,7 @@
 import { addDays, compareDates, minDate, type CivilDate } from './dates'
 import type { Cents } from './money'
 import type { Id } from './types'
+import type { WayLodging } from './night-cost'
 import { busynessFor, type Busyness, type BusynessSources } from './park-data'
 import {
   contingencyBasisPoints,
@@ -517,6 +518,8 @@ export interface WeekComparisonInput {
   drive?: DriveEstimate | null
   gasPrice?: GasPrice | null
   maxDriveMinutes?: number
+  /** Ballast's own figures for the way's resort nights on any dates (D71, proposed); none leaves the room to be typed. */
+  lodgingFor?: ((window: Pick<Trip, 'startDate' | 'endDate'>) => WayLodging | null) | null
   blackoutDates: readonly BlackoutRange[]
   today: CivilDate
 }
@@ -526,7 +529,7 @@ function rangesOverlap(aFrom: CivilDate, aTo: CivilDate, bFrom: CivilDate, bTo: 
 }
 
 /** The inputs that price a window: the trip, its way, its parts as they stand, and the household's figures. */
-export type WindowPricingInput = Pick<WeekComparisonInput, 'trip' | 'variant' | 'lines' | 'referencePrices' | 'drive' | 'gasPrice' | 'maxDriveMinutes' | 'today'>
+export type WindowPricingInput = Pick<WeekComparisonInput, 'trip' | 'variant' | 'lines' | 'referencePrices' | 'drive' | 'gasPrice' | 'maxDriveMinutes' | 'lodgingFor' | 'today'>
 
 /**
  * The trip's parts re-dated to a window: the default parts fresh for those
@@ -542,10 +545,18 @@ export function priceWindowLines(input: WindowPricingInput, window: Pick<Trip, '
     drive: input.drive ?? null,
     gasPrice: input.gasPrice ?? null,
     maxDriveMinutes: input.maxDriveMinutes,
+    lodging: input.lodgingFor?.(window) ?? null,
     today: input.today,
   })
   const lines = input.lines ?? []
-  return [...keepTypedLines(lines.filter((l) => !isAddedLine(l)), fresh), ...lines.filter(isAddedLine)]
+  // A week whose nights Ballast cannot all price keeps the way's own room figure, as a typed one is kept (D71, proposed),
+  // so a week with no figures never looks cheaper for want of them.
+  const ownRoom = new Map(lines.filter((l) => l.category === 'lodging' && l.source === 'fetched' && l.unitAmountCents !== 0).map((l) => [l.label, l]))
+  const kept = keepTypedLines(lines.filter((l) => !isAddedLine(l)), fresh).map((l) => {
+    const own = ownRoom.get(l.label)
+    return own && l.source === 'typed' && l.unitAmountCents === 0 ? { ...l, unitAmountCents: own.unitAmountCents, source: own.source, asOf: own.asOf, note: own.note } : l
+  })
+  return [...kept, ...lines.filter(isAddedLine)]
 }
 
 /** What the trip would come to on other dates, all in: parts, promotion and cushion. */

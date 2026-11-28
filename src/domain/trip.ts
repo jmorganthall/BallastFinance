@@ -22,6 +22,7 @@ import { ceilDiv, ceilToWholeDollars, parseAmountOrNull, type Cents } from './mo
 import { INTAKE_CONTRACT_VERSION, type PackageIntake } from './intake'
 import { isValidMpg, mpgWords, type Asset } from './equity'
 import type { Id } from './types'
+import type { WayLodging } from './night-cost'
 
 export class TripDataError extends Error {}
 
@@ -652,6 +653,8 @@ export interface DefaultLinesContext {
   maxDriveMinutes?: number
   /** The vehicle the trip drives, when it drives one of the household's (D67). */
   vehicle?: TripVehicle | null
+  /** Ballast's own figures for the resort nights on these dates (D71, proposed); none leaves the room for a person to type. */
+  lodging?: WayLodging | null
   today: CivilDate
 }
 
@@ -743,19 +746,36 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
   }
 
   // Where we stay.
+  const lodging = context.lodging ?? null
   if (choices.lodging === 'disney_resort') {
-    typed('lodging', 'Disney resort room, per night', nights, addDays(start, -30))
+    const room = lodging?.room ?? null
+    if (lodging && room && room.perNightCents !== null && room.oldestAsOf !== null) {
+      // Every night has a figure on Ballast's ladder: the room starts there, rounded up a night, and a typed rate still wins.
+      push({
+        category: 'lodging',
+        label: 'Disney resort room, per night',
+        quantity: nights,
+        unitAmountCents: room.perNightCents,
+        dueDate: due(addDays(start, -30)),
+        source: 'fetched',
+        asOf: room.oldestAsOf,
+        note: lodging.roomNote,
+      })
+    } else {
+      typed('lodging', 'Disney resort room, per night', nights, addDays(start, -30), lodging ? lodging.roomNote : null)
+    }
   } else if (choices.lodging === 'dvc_rental') {
     const price = usual('dvc_per_point')
+    const points = lodging?.dvcPoints ?? null
     push({
       category: 'lodging',
       label: 'DVC rental, per point',
-      quantity: 0,
+      quantity: points ?? 0,
       unitAmountCents: price.amountCents,
       dueDate: due(minDate(addDays(today, 14), addDays(start, -30))),
       source: price.sourceUrl ? 'quote' : 'typed',
       asOf: price.asOf,
-      note: 'Type the points the stay needs',
+      note: points !== null && lodging ? `${points} points for ${lodging.stayWords}, from Disney's points chart` : 'Type the points the stay needs',
     })
   } else {
     typed('lodging', 'Rental, half at booking, per night', nights, addDays(today, 14), 'Half the nightly rate')
