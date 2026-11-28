@@ -16,8 +16,14 @@ import type { CivilDate } from './dates'
 
 export type PullHow = 'fetched' | 'pasted'
 
-/** What a pull's body is, so a reader knows how to read it again. */
-export type PullMediaType = 'text/html' | 'text/plain' | 'application/json'
+/**
+ * What a pull's body is, so a reader knows how to read it again. A PDF
+ * (Disney's points charts, D66) is kept as the base64 text of its bytes,
+ * so the body column stays text and the fingerprint is over that text.
+ */
+export type PullMediaType = 'text/html' | 'text/plain' | 'application/json' | 'application/pdf'
+
+export const PULL_MEDIA_TYPES: readonly PullMediaType[] = ['text/html', 'text/plain', 'application/json', 'application/pdf']
 
 export interface SourcePull {
   id: string
@@ -37,6 +43,11 @@ export type NewSourcePull = Omit<SourcePull, 'id' | 'sha256'>
 
 /** A body larger than this is refused: no page Ballast reads is near it, and a database row is not a file store. */
 export const MAX_PULL_BYTES = 5_000_000
+
+/** A PDF's base64 body may be larger: Disney's tier charts run to many pages. Still not a file store. */
+export const MAX_PDF_PULL_BYTES = 15_000_000
+
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
 export class SourcePullError extends Error {}
 
@@ -58,7 +69,12 @@ export function validateSourcePull(p: NewSourcePull): void {
   if (!p.source.trim()) throw new SourcePullError('A pull needs its source.')
   if (!/^https?:\/\//.test(p.url)) throw new SourcePullError('A pull needs the address it came from.')
   if (p.body.trim() === '') throw new SourcePullError('An empty page is not kept.')
-  if (byteLength(p.body) > MAX_PULL_BYTES) throw new SourcePullError('That page is too large to keep.')
+  if (!PULL_MEDIA_TYPES.includes(p.mediaType)) throw new SourcePullError(`A pull cannot be kept as ${String(p.mediaType)}.`)
+  if (p.mediaType === 'application/pdf') {
+    if (p.body.length % 4 !== 0 || !BASE64.test(p.body)) throw new SourcePullError("A PDF is kept as the base64 text of its bytes, and this body is not that.")
+    if (!p.body.startsWith('JVBERi')) throw new SourcePullError('That file is not a PDF.') // "%PDF-" in base64
+    if (p.body.length > MAX_PDF_PULL_BYTES) throw new SourcePullError('That file is too large to keep.')
+  } else if (byteLength(p.body) > MAX_PULL_BYTES) throw new SourcePullError('That page is too large to keep.')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.pulledOn)) throw new SourcePullError('A pull needs the day it came in.')
 }
 

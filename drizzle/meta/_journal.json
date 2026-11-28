@@ -232,6 +232,13 @@
       "when": 1795889840465,
       "tag": "0032_resorts_and_raw_pulls",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795895489367,
+      "tag": "0033_points_charts",
+      "breakpoints": true
     }
   ]
 }

@@ -29,6 +29,10 @@ import {
   readLodgingPasteAction,
   pullLodgingPageAction,
   setLodgingPullAction,
+  setPointsPullAction,
+  pullPointChartsAction,
+  keepPointsPullAction,
+  discardPointsPullAction,
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
 } from '@/server/actions'
@@ -48,6 +52,7 @@ import {
   PARK_LABELS,
   parseParkDays,
   ratesPullSummary,
+  POINTS_CREDIT,
   RESORTINGS_CREDIT,
   stayKey,
   stayWords,
@@ -178,13 +183,15 @@ export default async function TripsPage({
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
   // Explore (D55): the park days asked for in the address, else the family's usual; its ranking shades the strip and numbers the month.
   const parkDays = parseParkDays(parksParam)
-  const [explored, homeDrive, lodgingPull, quotes, stays, lodgingPullOn] = await Promise.all([
+  const [explored, homeDrive, lodgingPull, quotes, stays, lodgingPullOn, pointsPull, pointsPullOn] = await Promise.all([
     engine.explore({ parkDays, stay: stayParam ?? null }),
     engine.homeDrive(),
     engine.pendingLodgingPull(),
     engine.lodgingQuotes(),
     engine.lodgingStays(),
     engine.lodgingPullOn(),
+    engine.pendingPointsPull(),
+    engine.pointsPullOn(),
   ])
   const stayChoices = stays.includes(stayKey(explored.shape.stay)) ? stays : [...stays, stayKey(explored.shape.stay)]
   const ranks: Record<string, number> = {}
@@ -799,6 +806,73 @@ export default async function TripsPage({
                 </div>
               </div>
             ) : null}
+            <div className="mb-4 rounded-xl border border-[var(--color-line)] p-3">
+              <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
+                Disney&apos;s rates are an average a night for a midweek stay. Disney&apos;s free{' '}
+                <a href={POINTS_CREDIT.url} className="underline" target="_blank" rel="noopener noreferrer">
+                  Vacation Club points charts
+                </a>{' '}
+                say which nights cost more (Fridays, Saturdays, holiday weeks), and Ballast uses them to price each night; a night priced this way is
+                Predicted.
+                {pointsPullOn ? ' Ballast reads them on the first of each month and holds any new chart here before it is kept.' : ' Switch on the monthly read to fetch them.'}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <form action={setPointsPullAction} className="flex items-center gap-2">
+                  <input type="hidden" name="on" value={pointsPullOn ? 'off' : 'on'} />
+                  <button type="submit" className={secondaryButton}>
+                    {pointsPullOn ? "Stop reading Disney's points charts" : "Read Disney's points charts monthly"}
+                  </button>
+                </form>
+                {pointsPullOn ? (
+                  <form action={pullPointChartsAction}>
+                    <button type="submit" className={secondaryButton}>
+                      Read it now
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+              {pointsPull ? (
+                <div className="mt-3 rounded-xl bg-[var(--color-accent-soft)] p-3 text-sm">
+                  <p className="font-semibold">Disney&apos;s points charts, read {shortDate(pointsPull.heldOn)}</p>
+                  <ul className="mt-1 divide-y divide-[var(--color-line)]">
+                    {pointsPull.charts.flatMap((chart) =>
+                      (chart.resorts.length > 0 ? chart.resorts : [null]).map((r, i) => (
+                        <li key={`${chart.pullId}-${i}`} className="py-1 text-xs">
+                          <span className="font-medium">{r ? r.sourceName : chart.url.slice(chart.url.lastIndexOf('/') + 1)}</span>
+                          {r ? (
+                            <>
+                              {' '}
+                              · {r.resortName === null ? 'not matched' : r.resortName} · {r.year} · {r.nights} nights
+                            </>
+                          ) : null}{' '}
+                          ·{' '}
+                          {chart.failures.length === 0 ? (
+                            'checks passed'
+                          ) : (
+                            <span className="text-[var(--color-caution)]">
+                              {chart.failures.length} {chart.failures.length === 1 ? 'check' : 'checks'} failed: {chart.failures.slice(0, 2).join(' ')}
+                            </span>
+                          )}
+                        </li>
+                      )),
+                    )}
+                  </ul>
+                  <p className="mt-1 text-xs text-[var(--color-ink-soft)]">Keeping keeps only charts whose checks passed and resorts Ballast knows.</p>
+                  <div className="mt-3 flex gap-2">
+                    <form action={keepPointsPullAction} className="flex-1">
+                      <button type="submit" className={secondaryButton}>
+                        Keep these
+                      </button>
+                    </form>
+                    <form action={discardPointsPullAction} className="flex-1">
+                      <button type="submit" className={secondaryButton}>
+                        Not now
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              ) : null}
+            </div>
             <form action={readLodgingPasteAction} className="space-y-2">
               <label className="block text-xs text-[var(--color-ink-soft)]">
                 The resortings.com page, pasted

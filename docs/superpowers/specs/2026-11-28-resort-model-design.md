@@ -64,6 +64,57 @@ label saying how sure it is.
    Nov 28 that it has contacted resortings and owns compliance, and it
    decides when the switch goes on.
 
+9. **Disney's points charts shape each night (D66, proposed; the
+   household's decision, Nov 28: "That's exactly what we do! We have
+   ranges, point by point specifics, and look backs. We should be able to
+   use these to get something intelligent about predictions looking
+   forward." and "Ballast should grab them or read them.").** Item 8 is
+   D65 (the calendar's $ to $$$$$); this follows it. D20 ("Nothing Disney
+   sells is fetched") is about the prices Disney sells; these are free
+   charts Disney publishes for anyone to read, and the owner decided
+   Ballast reads them.
+   - **Which charts.** Disney's own addresses, from its public "Points
+     Charts for Resorts" page, Walt Disney World only, 2026 and 2027: the
+     twelve DVC resort charts each year and the four Disney Collection
+     Exchange tier charts (Deluxe, Moderate, Value, Fort Wilderness) for
+     Disney's own hotels. A seed list in code (`POINT_CHART_ADDRESSES`),
+     never another site's copy.
+   - **Fetched like resortings.com.** Only while the household switches
+     the monthly read on, on the trip screen (setting `dvc_points_pull`,
+     off by default); monthly by the `points-charts` cron
+     (`POINTS_CHARTS_CRON`, the first at 4:15 AM) and by "Read it now".
+     `TRIP_FETCH=off` still stops it. The app's User-Agent, no origin or
+     referer.
+   - **Raw.** Each PDF lands in `source_pulls` as the base64 text of its
+     bytes (`application/pdf`, migration 0033), append-only like every
+     pull. A file whose bytes were already pulled is not read or held again.
+   - **Read with positions, checked, held.** The text and where it sits
+     (unpdf, `src/server/pdf-items.ts`), parsed in
+     `src/domain/point-charts.ts`. A DVC chart's dates belong to the block
+     of rows they sit beside. Checks: every WEEKLY is 5 × SUN—THU + 2 ×
+     FRI—SAT, every day of the year falls in exactly one block, every row
+     the same width; a collection chart has every day of its year once.
+     A chart with any failed check cannot be kept. The read is held in
+     setting `points_chart_pull` and shown per chart: the chart's resort
+     name, the Ballast resort it matched (or not matched), its year, the
+     nights it covers and its checks. A person keeps it.
+   - **Facts.** `resort_night_points`: per resort and night, the points per
+     column, the chart's own name for the resort, its year, and the pull
+     it was read from. The newest pull wins a night.
+   - **Derived: the shape.** A night priced from Disney's month or week
+     rate, or predicted from one, is the figure × the night's points ÷ the
+     mean points of the Sun–Thu nights of the same month (for a week's
+     rate, the same week's Sun–Thu nights), on column 0, the cheapest
+     standard room. A tier or "all" uses the mean of that ratio over its
+     Walt Disney World resorts that have points. A night no chart covers
+     reads the night 52 weeks earlier once, and says so. A shaped night is
+     Predicted, never Disney's list price, and its basis names the chart's
+     year. A quote is never shaped. Never stored.
+   - **Known limits.** Column 0 is the cheapest room, so a resort's
+     pricier rooms are assumed to move with it. Points say how nights
+     compare, not what Disney charges in cash for a room it sells; the
+     average they shape is still Disney's own.
+
 ## What changes in the app now
 
 - Explore prices a stay against every rate and quote for the same resort,

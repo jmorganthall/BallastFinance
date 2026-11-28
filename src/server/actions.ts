@@ -1387,6 +1387,37 @@ export async function discardLodgingPullAction(): Promise<void> {
   backToTrips(null, 'saved=1', '#night-cost')
 }
 
+// -- Disney's points charts (D66, proposed): read monthly when switched on, held, then kept
+
+export async function setPointsPullAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  await engine.setPointsPullOn(formData.get('on') === 'on')
+  backToTrips(null, 'saved=1', '#night-cost')
+}
+
+export async function pullPointChartsAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  const done = await tripRefusalOf(() => engine.pullPointCharts())
+  const failed = done.value && done.value.failed.length > 0 ? ` ${done.value.failed.length} could not be read: ${done.value.failed.slice(0, 3).join('; ')}.` : ''
+  const message =
+    done.message ??
+    (done.value && done.value.read === 0 ? `Disney's points charts are the same as last time, so there is nothing new to keep.${failed}` : failed.trim() === '' ? null : failed.trim())
+  backToTrips(message, 'saved=1', '#night-cost')
+}
+
+export async function keepPointsPullAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  const done = await tripRefusalOf(() => engine.keepPointsPull())
+  const message = done.message ?? (done.value && done.value.leftOut > 0 ? `${done.value.leftOut} ${done.value.leftOut === 1 ? 'chart or resort was' : 'charts or resorts were'} left out: a check failed or no resort matched.` : null)
+  backToTrips(message, 'saved=1', '#night-cost')
+}
+
+export async function discardPointsPullAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  await engine.stashPointsPull(null)
+  backToTrips(null, 'saved=1', '#night-cost')
+}
+
 export async function typeLodgingQuoteAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parseAmountToCents } = await import('@/domain')

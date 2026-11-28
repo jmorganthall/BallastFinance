@@ -11,6 +11,19 @@
  *   7 points_own    DVC points x the household's $/point (later)
  *   - nothing       no price yet
  *
+ * Points shape levels 3-5 (D66, proposed). Disney's week and month rates
+ * are an average a night for a midweek stay, so on their own every night
+ * of a month costs the same and a Saturday is underpriced. Disney's free,
+ * public points charts (point-charts.ts) say how much dearer each night
+ * is: a night at levels 3-5 is the figure times its points over the mean
+ * points of the Sun-Thu nights in the same month (for a week's rate, the
+ * same week's Sun-Thu nights), from column 0, the cheapest standard room.
+ * A tier or "all" uses the mean of that ratio over the tier's resorts (or
+ * every Walt Disney World resort) that have points. A night no chart
+ * covers takes the night 52 weeks earlier (the same weekday) once, and
+ * says so. A shaped night is Predicted, not Disney's list price: Disney
+ * published the average, not that night's figure. A quote is never shaped.
+ *
  * Each level says how sure it is, in four words the household reads
  * (D64 (6), proposed). Definite: a price for these very nights, quoted or
  * looked up. Disney list price: Disney's published rate for the period,
@@ -49,11 +62,12 @@
  * Nothing here is stored.
  */
 
-import { addDays, addMonths, compareDates, type CivilDate } from './dates'
+import { addDays, addMonths, compareDates, weekdayOf, type CivilDate } from './dates'
 import { formatCents, type Cents } from './money'
 import { TripPlanError } from './trip-plan'
 import type { ShapedWindow, StayChoice } from './trip-shape'
 import { ANY_SOURCE, canonicalStay, type Resort, type ResortAlias } from './resort'
+import type { PointChartKind } from './point-charts'
 
 export type CostLevel = 'typed' | 'disney_page' | 'rates_week' | 'rates_month' | 'predicted'
 
@@ -177,8 +191,29 @@ export interface NightFigure {
   /** The day the figure was true: a quote's recording, a rate's capture, a prediction's base rate's capture. */
   asOf: CivilDate
   source: string
-  /** How a predicted figure was worked out, in words; null for a figure a source gave as it stands. */
+  /** How a predicted or shaped figure was worked out, in words; null for a figure a source gave as it stands. */
   basis: string | null
+  /** Present only when Disney's points charts shaped the figure (D66): the night is then Predicted. */
+  shapedBy?: NightShape
+}
+
+/** How Disney's points charts moved a night's figure. */
+export interface NightShape {
+  /** The night's points over the Sun-Thu mean, averaged over the resorts used. */
+  ratio: number
+  /** The chart years the points came from. */
+  chartYears: number[]
+  /** How many resorts' charts were averaged. */
+  resorts: number
+  /** True when no chart covered the night and the night 52 weeks earlier was used. */
+  lookback: boolean
+  /** The figure before shaping. */
+  unshapedCents: Cents
+}
+
+/** A figure's certainty: its level's, except a shaped figure is Predicted (D66). */
+export function figureCertainty(f: Pick<NightFigure, 'level' | 'shapedBy'>): PriceCertainty {
+  return f.shapedBy ? 'predicted' : certaintyOf(f.level)
 }
 
 export interface NightCost {
@@ -273,6 +308,15 @@ export function predictNight(
   rates: readonly LodgingRate[],
   adjust: { yearOnYear: { factor: number; months: number } | null; quotes: { factor: number; nights: number } | null },
 ): NightFigure | null {
+  return predictNightFrom(date, stay, rates, adjust)?.figure ?? null
+}
+
+function predictNightFrom(
+  date: CivilDate,
+  stay: string,
+  rates: readonly LodgingRate[],
+  adjust: { yearOnYear: { factor: number; months: number } | null; quotes: { factor: number; nights: number } | null },
+): { figure: NightFigure; base: LodgingRate } | null {
   let base: LodgingRate | null = null
   for (const period of ['week', 'month'] as const) {
     const then = yearEarlier(date, period)
@@ -291,7 +335,7 @@ export function predictNight(
       : 'with no year-on-year change, since too few months are priced in both years to measure one',
   )
   if (adjust.quotes) parts.push(`then ${percentWords(lean)}, where our quotes ran against Disney's rate over ${adjust.quotes.nights} ${adjust.quotes.nights === 1 ? 'night' : 'nights'}`)
-  return { level: 'predicted', cents: Math.round(base.nightlyCents * growth * lean), asOf: base.observedOn, source: base.source, basis: parts.join(', ') }
+  return { figure: { level: 'predicted', cents: Math.round(base.nightlyCents * growth * lean), asOf: base.observedOn, source: base.source, basis: parts.join(', ') }, base }
 }
 
 /** The best figure at each level for one night, most trusted first; levels with nothing are left out. */
@@ -301,6 +345,7 @@ function figuresFor(
   rates: readonly LodgingRate[],
   quotes: readonly LodgingQuote[],
   adjust: Parameters<typeof predictNight>[3],
+  points: PointsIndex | null,
 ): NightFigure[] {
   const out: NightFigure[] = []
   const quote = quotes
@@ -314,15 +359,138 @@ function figuresFor(
       .sort((a, b) => compareDates(b.observedOn, a.observedOn))[0]
     if (rate) {
       listed = true
-      out.push({ level: period === 'week' ? 'rates_week' : 'rates_month', cents: rate.nightlyCents, asOf: rate.observedOn, source: rate.source, basis: null })
+      const figure: NightFigure = { level: period === 'week' ? 'rates_week' : 'rates_month', cents: rate.nightlyCents, asOf: rate.observedOn, source: rate.source, basis: null }
+      out.push(points ? shapeFigure(figure, date, stay, { period, start: rate.periodStart }, points) : figure)
     }
   }
   // A prediction only where Disney has published nothing for the night.
   if (!listed) {
-    const predicted = predictNight(date, stay, rates, adjust)
-    if (predicted) out.push(predicted)
+    const predicted = predictNightFrom(date, stay, rates, adjust)
+    if (predicted) {
+      // A prediction from a week's rate a year earlier is shaped by the same week this year.
+      const window = predicted.base.period === 'week' ? { period: 'week' as const, start: addDays(predicted.base.periodStart, 364) } : { period: 'month' as const, start: date }
+      out.push(points ? shapeFigure(predicted.figure, date, stay, window, points) : predicted.figure)
+    }
   }
   return out
+}
+
+// ---------------------------------------------------------------- shaped by points (D66)
+
+/** One resort's points for one night, as kept from a chart (silver: resort_night_points). */
+export interface NightPoints {
+  resortId: string
+  night: CivilDate
+  /** Points per column; column 0 is the cheapest standard room. */
+  points: readonly number[]
+  chartYear: number
+  kind: PointChartKind
+}
+
+/** The kept points, indexed once for every night a ranking prices. */
+export interface PointsIndex {
+  byResort: Map<string, Map<CivilDate, NightPoints>>
+  resorts: readonly Resort[]
+  /** Sun-Thu means already worked out, by resort and window. */
+  means: Map<string, number | null>
+}
+
+export function pointsIndex(points: readonly NightPoints[], resorts: readonly Resort[]): PointsIndex {
+  const byResort = new Map<string, Map<CivilDate, NightPoints>>()
+  for (const p of points) {
+    if (!(p.points[0]! > 0)) continue
+    const nights = byResort.get(p.resortId) ?? new Map<CivilDate, NightPoints>()
+    nights.set(p.night, p)
+    byResort.set(p.resortId, nights)
+  }
+  return { byResort, resorts, means: new Map() }
+}
+
+/** The resorts a stay's points come from: the resort itself, a tier's Walt Disney World resorts, or all of them. */
+function pointsResortsFor(stay: string, index: PointsIndex): string[] {
+  if (stay.startsWith('resort:')) return [stay.slice('resort:'.length)]
+  const wdw = index.resorts.filter((r) => r.destination === 'wdw')
+  if (stay === 'all') return wdw.map((r) => r.id)
+  const tier = stay.match(/^tier:(.+)$/)
+  return tier ? wdw.filter((r) => r.tier === tier[1]).map((r) => r.id) : []
+}
+
+const isSunThu = (d: CivilDate) => weekdayOf(d) <= 4
+
+/** The mean column-0 points of the Sun-Thu nights in a window: the night's month, or the week from start. */
+function sunThuMean(index: PointsIndex, resortId: string, night: CivilDate, window: { period: 'week' | 'month'; start: CivilDate }): number | null {
+  const key = window.period === 'week' ? `${resortId}|w|${window.start}` : `${resortId}|m|${night.slice(0, 7)}`
+  const had = index.means.get(key)
+  if (had !== undefined) return had
+  const nights = index.byResort.get(resortId)
+  const values: number[] = []
+  if (nights) {
+    if (window.period === 'week') {
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(window.start, i)
+        const p = nights.get(d)
+        if (p && isSunThu(d)) values.push(p.points[0]!)
+      }
+    } else {
+      const month = night.slice(0, 7)
+      for (let d = `${month}-01`; d.startsWith(month); d = addDays(d, 1)) {
+        const p = nights.get(d)
+        if (p && isSunThu(d)) values.push(p.points[0]!)
+      }
+    }
+  }
+  const mean = values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length
+  index.means.set(key, mean)
+  return mean
+}
+
+/** How much dearer a night is than the window's Sun-Thu nights, averaged over the stay's resorts; null when no chart covers it. */
+export function nightShape(
+  date: CivilDate,
+  stay: string,
+  window: { period: 'week' | 'month'; start: CivilDate },
+  index: PointsIndex,
+): Omit<NightShape, 'unshapedCents'> | null {
+  const resorts = pointsResortsFor(stay, index)
+  for (const offset of [0, -364]) {
+    const night = addDays(date, offset)
+    const shifted = { period: window.period, start: addDays(window.start, offset) }
+    const ratios: number[] = []
+    const years = new Set<number>()
+    for (const id of resorts) {
+      const p = index.byResort.get(id)?.get(night)
+      if (!p) continue
+      const mean = sunThuMean(index, id, night, shifted)
+      if (mean === null || mean <= 0) continue
+      ratios.push(p.points[0]! / mean)
+      years.add(p.chartYear)
+    }
+    if (ratios.length > 0) {
+      return { ratio: ratios.reduce((a, b) => a + b, 0) / ratios.length, chartYears: [...years].sort(), resorts: ratios.length, lookback: offset !== 0 }
+    }
+  }
+  return null
+}
+
+function shapeWords(shape: Omit<NightShape, 'unshapedCents'>, stay: string): string {
+  const years = shape.chartYears.join(' and ')
+  const charts = stay.startsWith('resort:') ? `Disney's ${years} points chart` : `Disney's ${years} points charts for ${shape.resorts} ${shape.resorts === 1 ? 'resort' : 'resorts'}`
+  const back = shape.lookback ? ', read for the same night 52 weeks earlier since no chart covers it yet' : ''
+  return `shaped night by night by ${charts}${back}: a night costs its points over the Sun–Thu average, so Fridays, Saturdays and holidays cost more`
+}
+
+/** A level 3-5 figure shaped by the points charts, or the figure as it was when no chart covers the night. */
+function shapeFigure(figure: NightFigure, date: CivilDate, stay: string, window: { period: 'week' | 'month'; start: CivilDate }, index: PointsIndex): NightFigure {
+  const shape = nightShape(date, stay, window, index)
+  if (!shape) return figure
+  const words = shapeWords(shape, stay)
+  const from = figure.level === 'rates_week' ? "Disney's rate for the week" : figure.level === 'rates_month' ? "Disney's rate for the month" : null
+  return {
+    ...figure,
+    cents: Math.round(figure.cents * shape.ratio),
+    basis: figure.basis ? `${figure.basis}, then ${words}` : `${from}, ${words}`,
+    shapedBy: { ...shape, unshapedCents: figure.cents },
+  }
 }
 
 /**
@@ -353,10 +521,12 @@ export function nightCosts(input: {
   rates: readonly LodgingRate[]
   quotes: readonly LodgingQuote[]
   today: CivilDate
+  /** Kept points, to shape levels 3-5 night by night (D66); none leaves every figure flat. */
+  points?: PointsIndex | null
 }): NightCost[] {
   const adjust = { yearOnYear: yearOnYearChange(input.stay, input.rates), quotes: quotesAgainstList(input.stay, input.rates, input.quotes) }
   return input.nights.map((date) => {
-    const [winner, next] = figuresFor(date, input.stay, input.rates, input.quotes, adjust)
+    const [winner, next] = figuresFor(date, input.stay, input.rates, input.quotes, adjust, input.points ?? null)
     if (!winner) return { date, winner: null, stale: false, disagrees: null }
     const apart = next ? Math.abs(next.cents - winner.cents) * 100 > DISAGREE_PERCENT * winner.cents : false
     return { date, winner, stale: compareDates(input.today, winner.asOf) > STALE_AFTER_DAYS, disagrees: apart ? next! : null }
@@ -387,6 +557,10 @@ export function windowLodging(costs: readonly NightCost[]): WindowLodging {
   const all = known.length === costs.length && costs.length > 0
   const total = known.reduce((s, c) => s + c.winner!.cents, 0)
   const weakest = known.reduce<CostLevel | null>((w, c) => (w === null || COST_LEVELS.indexOf(c.winner!.level) > COST_LEVELS.indexOf(w) ? c.winner!.level : w), null)
+  const leastSure = known.reduce<PriceCertainty | null>((w, c) => {
+    const f = figureCertainty(c.winner!)
+    return w === null || PRICE_CERTAINTIES.indexOf(f) > PRICE_CERTAINTIES.indexOf(w) ? f : w
+  }, null)
   const oldest = known.reduce<CivilDate | null>((o, c) => (o === null || compareDates(c.winner!.asOf, o) < 0 ? c.winner!.asOf : o), null)
   return {
     totalCents: all ? total : null,
@@ -394,7 +568,7 @@ export function windowLodging(costs: readonly NightCost[]): WindowLodging {
     nightsKnown: known.length,
     nights: costs.length,
     weakest,
-    certainty: all ? certaintyOf(weakest) : 'unknown',
+    certainty: all && leastSure !== null ? leastSure : 'unknown',
     bases: [...new Set(known.map((c) => c.winner!.basis).filter((b): b is string => b !== null))],
     stale: known.some((c) => c.stale),
     disagrees: known.some((c) => c.disagrees !== null),
@@ -420,9 +594,9 @@ export interface WindowPrice {
  */
 export function windowPrice(
   window: Pick<ShapedWindow, 'resortNights' | 'roadNights'>,
-  args: { stay: string; rates: readonly LodgingRate[]; quotes: readonly LodgingQuote[]; today: CivilDate; roadNightCents: Cents },
+  args: { stay: string; rates: readonly LodgingRate[]; quotes: readonly LodgingQuote[]; today: CivilDate; roadNightCents: Cents; points?: PointsIndex | null },
 ): WindowPrice {
-  const lodging = windowLodging(nightCosts({ nights: window.resortNights, stay: args.stay, rates: args.rates, quotes: args.quotes, today: args.today }))
+  const lodging = windowLodging(nightCosts({ nights: window.resortNights, stay: args.stay, rates: args.rates, quotes: args.quotes, today: args.today, points: args.points ?? null }))
   return {
     cents: lodging.totalCents === null ? null : lodging.totalCents + window.roadNights * args.roadNightCents,
     lodging,

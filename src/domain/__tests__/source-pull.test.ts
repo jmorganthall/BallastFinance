@@ -43,3 +43,14 @@ describe('a raw pull', () => {
     expect(sourceOfUrl('not a url')).toBe('unknown')
   })
 })
+
+describe('a PDF kept raw (D66)', () => {
+  const pdf: NewSourcePull = { ...pull, source: 'dvc_points', how: 'fetched', mediaType: 'application/pdf', body: btoa('%PDF-1.4 a chart') }
+
+  it('is kept as the base64 text of its bytes, and nothing else passes as one', () => {
+    expect(() => validateSourcePull(pdf)).not.toThrow()
+    expect(() => validateSourcePull({ ...pdf, body: '%PDF-1.4 a chart' })).toThrow(/base64/)
+    expect(() => validateSourcePull({ ...pdf, body: btoa('<html>not a chart</html>') })).toThrow(/not a PDF/)
+    expect(() => validateSourcePull({ ...pull, mediaType: 'image/png' as 'text/plain' })).toThrow(SourcePullError)
+  })
+})

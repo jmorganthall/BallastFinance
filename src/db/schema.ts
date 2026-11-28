@@ -734,7 +734,7 @@ export const sourcePulls = pgTable(
   (t) => [
     uniqueIndex('source_pulls_body_idx').on(t.source, t.sha256),
     check('source_pulls_how', sql`${t.how} in ('fetched', 'pasted')`),
-    check('source_pulls_media_type', sql`${t.mediaType} in ('text/html', 'text/plain', 'application/json')`),
+    check('source_pulls_media_type', sql`${t.mediaType} in ('text/html', 'text/plain', 'application/json', 'application/pdf')`),
     check('source_pulls_sha256', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
   ],
 )
@@ -867,6 +867,42 @@ export const lodgingRates = pgTable(
     uniqueIndex('lodging_rates_key_idx').on(t.source, t.stay, t.period, t.periodStart),
     check('lodging_rates_period', sql`${t.period} in ('week', 'month')`),
     check('lodging_rates_price_positive', sql`${t.nightlyCents} > 0`),
+  ],
+)
+
+/**
+ * Disney Vacation Club points for one resort's night (D66, proposed), as
+ * Disney's free, public points chart gives it: one number per room column,
+ * column 0 the cheapest standard room. The night is the one that starts on
+ * `night`. Facts read from a kept pull (`pull_id`), with the chart's own
+ * name for the resort beside the resort it was matched to; the newest pull
+ * wins a night. Reference data with no household, written only through the
+ * engine after a person keeps the read; what a night costs is derived from
+ * it (night-cost.ts), never stored.
+ */
+export const resortNightPoints = pgTable(
+  'resort_night_points',
+  {
+    resortId: text('resort_id')
+      .notNull()
+      .references(() => resorts.id),
+    night: date('night').notNull(),
+    source: text('source').notNull(),
+    chartKind: text('chart_kind').notNull(),
+    /** The resort's name as the chart writes it. */
+    sourceName: text('source_name').notNull(),
+    chartYear: integer('chart_year').notNull(),
+    points: integer('points').array().notNull(),
+    pullId: uuid('pull_id')
+      .notNull()
+      .references(() => sourcePulls.id),
+    pulledOn: date('pulled_on').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.resortId, t.night] }),
+    check('resort_night_points_kind', sql`${t.chartKind} in ('dvc', 'collection')`),
+    check('resort_night_points_year', sql`${t.chartYear} between 2000 and 2100`),
+    check('resort_night_points_points', sql`cardinality(${t.points}) between 1 and 40 and array_position(${t.points}, null) is null and 0 < all(${t.points}) and 1000 > all(${t.points})`),
   ],
 )
 
