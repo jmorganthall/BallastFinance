@@ -772,3 +772,104 @@ export function ratesPullSummary(rates: readonly Pick<LodgingRate, 'stay' | 'per
     to: starts[starts.length - 1] ?? null,
   }
 }
+
+// ---------------------------------------------------------------- the calendar's price level (D65, proposed)
+
+/** 1 is among the cheapest nights of the coming year for the stay, 5 among the dearest. */
+export type PriceStep = 1 | 2 | 3 | 4 | 5
+
+/** Below this many priced nights in the coming year, no step is shown: a step means nothing against a thin year. */
+export const MIN_SCALE_NIGHTS = 60
+
+/** How many nights the yardstick covers: today and the 364 after it. */
+export const SCALE_DAYS = 365
+
+/**
+ * Where a night's price falls among the coming year's priced nights for the
+ * same stay, in fifths: the share of those nights cheaper than it, counting
+ * a tie as half, so a flat stretch lands in the middle rather than at an
+ * end. Null when the year has fewer than MIN_SCALE_NIGHTS priced nights or
+ * every one costs the same.
+ */
+export function priceStep(cents: Cents, scale: readonly Cents[]): PriceStep | null {
+  if (scale.length < MIN_SCALE_NIGHTS) return null
+  if (scale.every((c) => c === scale[0])) return null
+  let below = 0
+  let equal = 0
+  for (const c of scale) {
+    if (c < cents) below++
+    else if (c === cents) equal++
+  }
+  const share = (below + equal / 2) / scale.length
+  return Math.min(5, Math.floor(share * 5) + 1) as PriceStep
+}
+
+/** A night's price as the calendar shows it. */
+export interface DayPrice {
+  date: CivilDate
+  cents: Cents
+  /** Null when the coming year has too little priced to rank against. */
+  step: PriceStep | null
+  level: CostLevel
+  certainty: PriceCertainty
+  asOf: CivilDate
+  stale: boolean
+  /** How a predicted night was worked out; null otherwise. */
+  basis: string | null
+}
+
+/**
+ * Each day's price for the household's usual stay (D65, proposed): the
+ * ladder's figure for the night, and its step against every priced night
+ * from today through SCALE_DAYS ahead, so every month is read on the same
+ * yardstick and a cheap January and a dear December are told apart. A day
+ * nothing prices is left out. Nothing here is stored.
+ */
+export function dayPrices(input: {
+  days: readonly CivilDate[]
+  stay: string
+  rates: readonly LodgingRate[]
+  quotes: readonly LodgingQuote[]
+  today: CivilDate
+  /** Kept points (D66): the yardstick and each day are shaped alike, so a step compares shaped nights. */
+  points?: PointsIndex | null
+}): { prices: DayPrice[]; scaleNights: number } {
+  const yearNights = Array.from({ length: SCALE_DAYS }, (_, i) => addDays(input.today, i))
+  const shared = { stay: input.stay, rates: input.rates, quotes: input.quotes, today: input.today, points: input.points ?? null }
+  const scale = nightCosts({ ...shared, nights: yearNights })
+    .filter((c) => c.winner !== null)
+    .map((c) => c.winner!.cents)
+  const prices: DayPrice[] = []
+  for (const c of nightCosts({ ...shared, nights: input.days })) {
+    if (!c.winner) continue
+    prices.push({
+      date: c.date,
+      cents: c.winner.cents,
+      step: priceStep(c.winner.cents, scale),
+      level: c.winner.level,
+      certainty: figureCertainty(c.winner),
+      asOf: c.winner.asOf,
+      stale: c.stale,
+      basis: c.winner.basis,
+    })
+  }
+  return { prices, scaleNights: scale.length }
+}
+
+/** "$$$" for step 3. */
+export const priceStepSigns = (step: PriceStep): string => '$'.repeat(step)
+
+/** What a day's price says in words: "$$$ of 5, $327 a night, Disney list price" or "about $327 a night, predicted". */
+export function dayPriceWords(price: DayPrice): string {
+  const figure = price.certainty === 'predicted' ? `about ${formatCents(price.cents)} a night, predicted` : `${formatCents(price.cents)} a night, ${CERTAINTY_WORDS[price.certainty]}`
+  return price.step === null ? figure : `${priceStepSigns(price.step)} of $$$$$, ${figure}`
+}
+
+/** Where a day's price came from, for the tapped day. */
+export function dayPriceSource(price: DayPrice): string {
+  const parts = [`from ${COST_LEVEL_WORDS[price.level]}, ${monthYear(price.asOf)}`]
+  if (price.level === 'rates_week' || price.level === 'rates_month' || price.level === 'predicted') parts.push("Disney's average a night for a four-night midweek stay, before tax")
+  if (price.basis) parts.push(price.basis)
+  if (price.stale) parts.push(`older than ${STALE_AFTER_DAYS} days, so check it`)
+  return parts.join('; ')
+}

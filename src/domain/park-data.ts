@@ -47,6 +47,7 @@ import type { TripDestination, TripStage } from './trip'
 import { crowdLevelsFromJson, pickLevel, THEME_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark } from './trip-plan'
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
+import { stayWords, type DayPrice } from './night-cost'
 
 // ---------------------------------------------------------------- facts
 
@@ -450,6 +451,8 @@ export interface CalendarCell {
   noSchool: boolean
   /** The household's trips on this day (D54), plans first, each saying whether the day is its first or last. */
   trips: CalendarTripDay[]
+  /** What a night costs at the household's usual stay, and its $ to $$$$$ step (D65, proposed); null on a past day or one nothing prices. */
+  price: DayPrice | null
 }
 
 /** A trip as the calendar draws it (D54): its days and its stage, a put-away trip left out by the caller. */
@@ -493,6 +496,8 @@ export interface CalendarMonth {
   horizonsShown: WeatherHorizon[]
   /** Which busyness sources the month shows, for the legend. */
   busynessSourcesShown: BusynessSource[]
+  /** The stay the prices are for, in words ("any Disney resort"), and how many nights of the coming year are priced; null when no day is. */
+  prices: { stay: string; scaleNights: number } | null
 }
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -555,6 +560,8 @@ export function calendarMonth(input: {
   today: CivilDate
   /** The household's trips not put away (D54). */
   trips?: readonly CalendarTrip[]
+  /** Each day's price at the usual stay (D65, proposed), from dayPrices. */
+  prices?: { stay: string; days: readonly DayPrice[]; scaleNights: number }
 }): CalendarMonth {
   const { from, to } = monthBounds(input.month)
   const yearDays = input.schoolYearDays ?? []
@@ -579,6 +586,7 @@ export function calendarMonth(input: {
       blackouts: blackoutsOn(input.blackouts, d),
       noSchool: outOfSchool(d, input.daysOff, yearDays, spans),
       trips: tripsOn(input.trips ?? [], d),
+      price: compareDates(d, input.today) < 0 ? null : (input.prices?.days.find((p) => p.date === d) ?? null),
     })
   }
   const weeks: (CalendarCell | null)[][] = []
@@ -609,6 +617,7 @@ export function calendarMonth(input: {
     },
     horizonsShown: WEATHER_HORIZONS.filter((h) => cells.some((c) => c.weather?.horizon === h)),
     busynessSourcesShown: (['typed', 'outlook', 'wait_history', 'crowd_level'] as BusynessSource[]).filter((s) => cells.some((c) => c.busyness?.source === s)),
+    prices: input.prices && cells.some((c) => c.price !== null) ? { stay: stayWords(input.prices.stay), scaleNights: input.prices.scaleNights } : null,
   }
 }
 

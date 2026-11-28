@@ -9,6 +9,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   certaintyOf,
+  dayPrices,
+  dayPriceSource,
+  dayPriceWords,
+  MIN_SCALE_NIGHTS,
+  priceStep,
   nightCosts,
   quotesAgainstList,
   yearOnYearChange,
@@ -310,5 +315,56 @@ describe('how sure a price is (D64 (6))', () => {
     const price = windowPrice({ resortNights: ['2028-03-10', '2028-03-11'], roadNights: 0 }, { stay, rates: [rate(stay, 'month', '2027-03-01', 330)], quotes: [], today: TODAY, roadNightCents: 0 })
     expect(priceWords(price)).toBe('about $330.00 a night, predicted')
     expect(priceDetail(price)).toMatch(/^Predicted: 2 nights at the resort, the least sure from a prediction from Disney's rate a year earlier, Sep 2026; .*Disney's rate for the month a year earlier, \$330\.00 a night/)
+  })
+})
+
+describe("the calendar's price level (D65, proposed)", () => {
+  const year = (cents: number[]) => cents.flatMap((c) => Array.from({ length: 30 }, () => c * 100))
+
+  it('places a night in fifths of the coming year, a tie counting half, and gives no step on a thin or flat year', () => {
+    const scale = year([100, 200, 300, 400, 500])
+    expect(priceStep(100_00, scale)).toBe(1)
+    expect(priceStep(300_00, scale)).toBe(3)
+    expect(priceStep(500_00, scale)).toBe(5)
+    expect(priceStep(50_00, scale)).toBe(1)
+    expect(priceStep(900_00, scale)).toBe(5)
+    // Two prices split down the middle: the cheaper half low, the dearer half high.
+    expect(priceStep(100_00, year([100, 100, 100, 400, 400]))).toBe(2)
+    expect(priceStep(400_00, year([100, 100, 100, 400, 400]))).toBe(5)
+    expect(priceStep(300_00, scale.slice(0, MIN_SCALE_NIGHTS - 1))).toBeNull()
+    expect(priceStep(300_00, year([300, 300, 300]))).toBeNull()
+  })
+
+  it("prices each day of a month at the stay and ranks it against the year from today, a night with no rate predicted and said so", () => {
+    const stay = 'tier:moderate'
+    const rates = [
+      rate(stay, 'month', '2026-11-01', 353, '2026-10-01'),
+      rate(stay, 'month', '2026-12-01', 411, '2026-10-01'),
+      rate(stay, 'month', '2027-01-01', 294, '2026-10-01'),
+      rate(stay, 'month', '2027-02-01', 328, '2026-10-01'),
+      rate(stay, 'month', '2027-03-01', 363, '2026-10-01'),
+    ]
+    const days = ['2027-01-15', '2026-12-24', '2027-03-02', '2027-11-20', '2027-06-01']
+    const { prices, scaleNights } = dayPrices({ days, stay, rates, quotes: [], today: TODAY })
+    // The year from Oct 31 runs to Oct 30, 2027: November to March are priced; November 2027 is past its end, so predicted but not on the yardstick.
+    expect(scaleNights).toBe(30 + 31 + 31 + 28 + 31)
+    expect(prices.map((p) => p.date)).toEqual(['2027-01-15', '2026-12-24', '2027-03-02', '2027-11-20'])
+    const at = (d: string) => prices.find((p) => p.date === d)!
+    expect(at('2027-01-15')).toMatchObject({ cents: 294_00, step: 1, level: 'rates_month', certainty: 'list' })
+    expect(at('2026-12-24')).toMatchObject({ cents: 411_00, step: 5, certainty: 'list' })
+    expect(at('2027-11-20')).toMatchObject({ cents: 353_00, level: 'predicted', certainty: 'predicted' })
+    expect(dayPriceWords(at('2027-01-15'))).toBe('$ of $$$$$, $294.00 a night, Disney list price')
+    expect(dayPriceWords(at('2027-11-20'))).toMatch(/^\$+ of \$\$\$\$\$, about \$353\.00 a night, predicted$/)
+    expect(dayPriceSource(at('2027-01-15'))).toBe("from Disney's rate for the month, Oct 2026; Disney's average a night for a four-night midweek stay, before tax")
+    expect(dayPriceSource(at('2027-11-20'))).toContain('a year earlier')
+  })
+
+  it('a quote prices its nights first and says it was quoted', () => {
+    const stay = 'tier:moderate'
+    const rates = [rate(stay, 'month', '2027-01-01', 294)]
+    const { prices } = dayPrices({ days: ['2027-01-15'], stay, rates, quotes: [quote('2027-01-14', '2027-01-16', 250)], today: TODAY })
+    expect(prices[0]).toMatchObject({ cents: 250_00, level: 'typed', certainty: 'definite', step: null })
+    expect(dayPriceWords(prices[0]!)).toBe('$250.00 a night, Definite')
+    expect(dayPriceSource(prices[0]!)).toBe('from a price we were quoted, Oct 2026')
   })
 })

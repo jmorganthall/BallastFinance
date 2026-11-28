@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { nightCosts, nightShape, pointsIndex, priceDetail, windowLodging, windowPrice, type LodgingQuote, type LodgingRate, type NightPoints } from '../night-cost'
+import { dayPrices, nightCosts, nightShape, pointsIndex, priceDetail, windowLodging, windowPrice, type LodgingQuote, type LodgingRate, type NightPoints } from '../night-cost'
 import { parseDvcChart } from '../point-charts'
 import type { Resort } from '../resort'
 import { polyItems } from './fixtures/point-charts'
@@ -99,5 +99,21 @@ describe('a night shaped by the points chart', () => {
     const shaped = windowPrice({ resortNights: [SAT, MON], roadNights: 0 }, { stay: POLY_STAY, rates: [rate(POLY_STAY, '2027-09-01', 300_00)], quotes: [], today: '2026-11-28', roadNightCents: 0, points: index })
     expect(shaped.lodging.totalCents).toBe(660_00)
     expect(priceDetail(shaped)).toMatch(/^Predicted: 2 nights/)
+  })
+})
+
+describe("the calendar's price level with points kept (D65 with D66)", () => {
+  it('shapes the day and the yardstick alike, and shows a shaped day as predicted', () => {
+    const index = pointsIndex(POLY, resorts)
+    const rates = Array.from({ length: 12 }, (_, m) => rate(POLY_STAY, `2027-${String(m + 1).padStart(2, '0')}-01`, 300_00))
+    const today = '2027-01-01'
+    const { prices } = dayPrices({ days: [SAT, MON], stay: POLY_STAY, rates, quotes: [], today, points: index })
+    expect(prices[0]).toMatchObject({ date: SAT, cents: 360_00, certainty: 'predicted' })
+    expect(prices[1]).toMatchObject({ date: MON, cents: 300_00, certainty: 'predicted' })
+    // A flat year with no points gives no step; with points the year has a spread, so the Saturday gets one above the Monday.
+    expect(prices[0]!.step).not.toBeNull()
+    expect(prices[0]!.step!).toBeGreaterThan(prices[1]!.step!)
+    const flat = dayPrices({ days: [SAT], stay: POLY_STAY, rates, quotes: [], today })
+    expect(flat.prices[0]).toMatchObject({ cents: 300_00, step: null, certainty: 'list' })
   })
 })
