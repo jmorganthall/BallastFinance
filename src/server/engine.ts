@@ -105,8 +105,8 @@ import {
   explorerEconomy,
   narrowResorts,
   BRAND_OF_DESTINATION,
-  type ExplorerResult,
-  type ExplorerSearch,
+  narrowingChips,
+  type ExplorerView,
   validateTripShape,
   validateUsualParty,
   validateTripAddOns,
@@ -4884,7 +4884,7 @@ export class Engine {
   async exploreOptions(
     params: Readonly<Record<string, string | undefined>> = {},
     destination: TripDestination = 'wdw',
-  ): Promise<ExplorerResult & { search: ExplorerSearch; shape: TripShape; universalLeftOut: boolean; vehicle: TripVehicle | null }> {
+  ): Promise<ExplorerView> {
     const today = this.today()
     const [shape, horizonMonths] = await Promise.all([this.tripShape(), this.horizonMonths()])
     const search = explorerSearchFrom(params, { today, horizonMonths, parkDays: { min: shape.parkDaysMin, max: shape.parkDaysMax } })
@@ -4913,10 +4913,10 @@ export class Engine {
       this.resortNightPoints({ from: addDays(search.from, -400), to: until }),
     ])
     const brand = BRAND_OF_DESTINATION[destination]
-    const kept = narrowResorts(placed, search.narrowing)
     const points = pointsIndex(nightPoints, catalogue.resorts)
-    const stays = kept
-      .filter((r) => r.resort.brand === brand)
+    // Every resort of the brand is priced, so each chip can say what it costs you; the narrowing picks which are ranked.
+    const ofBrand = placed.filter((r) => r.resort.brand === brand)
+    const stays = ofBrand
       .map((resort) => {
         const facts = priceFactsFor(resort.resort.name, { rates, quotes }, catalogue)
         return { resort, grid: nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points }) }
@@ -4936,7 +4936,8 @@ export class Engine {
       blackoutDates,
       weights,
     })
-    return { ...result, search, shape, universalLeftOut: kept.some((r) => r.resort.brand !== brand), vehicle }
+    const chips = narrowingChips(search, ofBrand, result.bestByResort)
+    return { ...result, search, shape, universalLeftOut: narrowResorts(placed, search.narrowing).some((r) => r.resort.brand !== brand), vehicle, chips }
   }
 
   // -- resorts and the raw layer (D64, proposed)

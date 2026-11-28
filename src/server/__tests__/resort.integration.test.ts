@@ -135,7 +135,7 @@ describeDb('resorts and raw pulls', () => {
       { source: 'resortings', stay: 'Pop Century Resort', period: 'month', periodStart: '2027-03-01', nightlyCents: 190_00, observedOn: '2026-10-01', fetchedOn: TODAY, sourceUrl: 'https://resortings.com/' },
       { source: 'resortings', stay: 'Art of Animation Resort', period: 'month', periodStart: '2027-03-01', nightlyCents: 300_00, observedOn: '2026-10-01', fetchedOn: TODAY, sourceUrl: 'https://resortings.com/' },
     ])
-    const search = { from: '2027-03-01', to: '2027-03-31', parks: '3', resort: 'wdw-pop-century,wdw-art-of-animation' }
+    const search = { from: '2027-03-01', to: '2027-03-31', days: '3', resort: 'wdw-pop-century,wdw-art-of-animation' }
     const r = await engine.exploreOptions(search)
     expect(r.resorts).toBe(2)
     expect(r.universalLeftOut).toBe(false)

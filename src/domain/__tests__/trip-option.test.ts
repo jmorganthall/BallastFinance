@@ -13,8 +13,13 @@ import {
   exploreOptions,
   explorerEconomy,
   explorerSearchFrom,
+  explorerHref,
+  explorerRowOffHref,
   explorerVehicle,
+  deltaWords,
   lightningLaneParks,
+  narrowingChips,
+  optionTripHref,
   partyCosts,
   travelCost,
   type ExplorerInput,
@@ -40,7 +45,7 @@ describe('the search, from the address', () => {
 
   it('reads dates, park days, the chips and a ceiling', () => {
     const s = explorerSearchFrom(
-      { from: '2027-03-01', to: '2027-03-31', parks: '4', brand: 'disney', area: 'magic_kingdom,epcot', tier: 'deluxe', way: 'monorail', under: '$6,000', definite: '1' },
+      { from: '2027-03-01', to: '2027-03-31', days: '4', brand: 'disney', area: 'magic_kingdom,epcot', tier: 'deluxe', way: 'monorail', under: '$6,000', definite: '1' },
       DEFAULTS,
     )
     expect(s.parkDays).toEqual({ min: 4, max: 4 })
@@ -215,5 +220,75 @@ describe('the options, ranked', () => {
 
   it('keeps nothing when no resort is kept', () => {
     expect(exploreOptions(input({ stays: [] })).top).toEqual([])
+  })
+
+  describe('narrowing, and what each chip costs', () => {
+    const placed = (id: string, name: string, area: PlacedResort['area'], tier: Resort['tier'], monorail: boolean): PlacedResort => {
+      const r: Resort = { id, destination: 'wdw', brand: 'disney', name, tier, dvc: false }
+      return { resort: r, area, ways: monorail ? [{ mode: 'monorail', place: 'magic_kingdom', transfers: 0 }] : [] }
+    }
+    const three = [
+      { resort: placed('pop', "Disney's Pop Century Resort", 'epcot', 'value', false), grid: grid('Pop', 200_00) },
+      { resort: placed('poly', "Disney's Polynesian Village Resort", 'magic_kingdom', 'deluxe', true), grid: grid('Poly', 700_00) },
+      { resort: placed('yacht', "Disney's Yacht Club Resort", 'epcot', 'deluxe', false), grid: grid('Yacht', 500_00) },
+    ]
+    const search = (narrowing: ExplorerInput['search']['narrowing'] = {}) => ({ ...input().search, narrowing })
+
+    it('narrows inside, but prices every resort so the chips can say what they cost', () => {
+      const r = exploreOptions(input({ search: search({ areas: ['magic_kingdom'] }), stays: three }))
+      expect(r.resorts).toBe(1)
+      expect(r.top.every((o) => o.resort.resort.id === 'poly')).toBe(true)
+      expect(Object.keys(r.bestByResort).sort()).toEqual(['pop', 'poly', 'yacht'])
+      expect(r.bestCents).toBe(r.top[0]!.totalCents)
+      // The same party, drive and park days at each resort: only the nightly rate differs ($500, $200, $300 apart).
+      const { pop, poly, yacht } = r.bestByResort
+      expect(poly! > yacht! && yacht! > pop!).toBe(true)
+      expect(3 * (poly! - yacht!)).toBe(2 * (yacht! - pop!))
+    })
+
+    it('shows each chip against the cheapest trip now, on chips turning their row off', () => {
+      const best = exploreOptions(input({ stays: three })).bestByResort
+      const all = three.map((s) => s.resort)
+      const open = narrowingChips(search(), all, best)
+      const mk = open.find((c) => c.dimension === 'area' && c.value === 'magic_kingdom')!
+      expect(mk.on).toBe(false)
+      expect(mk.resorts).toBe(1)
+      expect(mk.deltaCents).toBe(best.poly! - best.pop!)
+      expect(mk.href).toContain('area=magic_kingdom')
+      expect(open.find((c) => c.dimension === 'tier' && c.value === 'deluxe')!.deltaCents).toBe(best.yacht! - best.pop!)
+      expect(open.find((c) => c.dimension === 'way' && c.value === 'monorail')!.deltaCents).toBe(best.poly! - best.pop!)
+      // Chips that keep no resort are left out.
+      expect(open.some((c) => c.value === 'espn' || c.value === 'campground' || c.value === 'skyliner')).toBe(false)
+
+      const narrowed = narrowingChips(search({ areas: ['epcot'] }), all, best)
+      const epcot = narrowed.find((c) => c.value === 'epcot')!
+      expect(epcot.on).toBe(true)
+      expect(epcot.deltaCents).toBeNull()
+      expect(epcot.href).not.toContain('area=')
+      // Against the cheapest in the Epcot area now, deluxe means the Yacht Club.
+      expect(narrowed.find((c) => c.value === 'deluxe')!.deltaCents).toBe(best.yacht! - best.pop!)
+      expect(narrowed.find((c) => c.value === 'magic_kingdom')!.deltaCents).toBe(best.poly! - best.pop!)
+    })
+
+    it('writes the search back into the address', () => {
+      const s = { from: '2027-03-01', to: '2027-03-31', parkDays: { min: 3, max: 4 }, narrowing: { areas: ['epcot' as const], modes: ['skyliner' as const] }, underCents: 6000_00, definiteOnly: true }
+      expect(explorerHref(s)).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&way=skyliner&under=6000&definite=1#explorer')
+      expect(explorerRowOffHref(s, 'way')).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&under=6000&definite=1#explorer')
+      expect(explorerSearchFrom({ from: s.from, to: s.to, days: '3-4', area: 'epcot', way: 'skyliner', under: '6000', definite: '1' }, DEFAULTS)).toEqual(s)
+    })
+
+    it('says a chip\'s cost in whole dollars, or the same', () => {
+      expect(deltaWords(412_00)).toBe('+$412')
+      expect(deltaWords(-80_00)).toBe('\u2212$80')
+      expect(deltaWords(1850_00)).toBe('+$1,850')
+      expect(deltaWords(0)).toBe('same')
+    })
+
+    it('starts a trip on the option\'s dates, laid out, named for the month and the resort', () => {
+      const o = exploreOptions(input({ stays: three })).top[0]!
+      const href = optionTripHref(o)
+      expect(href).toContain(`start=${o.window.startDate}&end=${o.window.endDate}&layout=`)
+      expect(decodeURIComponent(href)).toMatch(/name=Disney, \w{3} \d{4}, Pop Century Resort#new-trip$/)
+    })
   })
 })
