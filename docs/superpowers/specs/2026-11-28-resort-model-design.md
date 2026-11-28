@@ -64,6 +64,22 @@ label saying how sure it is.
    Nov 28 that it has contacted resortings and owns compliance, and it
    decides when the switch goes on.
 
+8. **The calendar shows what a night costs, $ to $$$$$ (D65, proposed;
+   asked for Nov 28: "I don't see pricing on the calendar at all as $
+   through $$$$$").** Each future day carries the ladder's figure for a
+   night at the household's usual stay, and its step: where that figure
+   falls among every priced night from today through the next 365 days for
+   the same stay, in fifths, a tie counting half. One yardstick for every
+   month, so a cheap January and a dear December are told apart. Below 60
+   priced nights in that year, or with every night the same, no step is
+   shown, only the figure on a tap: a step against a thin year means
+   nothing. A predicted night's signs are faint, as a long-range forecast's
+   are; the tap says the figure, how sure it is and where it came from.
+   Derived, never stored. Known limit: resortings.com publishes averages
+   for a four-night midweek stay, by month (by resort) and by a few check-in
+   weeks (all resorts), so a resort's step moves month to month, not night
+   to night, and weekends are not yet priced above midweek.
+
 ## What changes in the app now
 
 - Explore prices a stay against every rate and quote for the same resort,

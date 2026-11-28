@@ -65,6 +65,9 @@ import {
   validateLodgingRate,
   windowPrice,
   priceFactsFor,
+  dayPrices,
+  SCALE_DAYS,
+  type DayPrice,
   isKeptAsText,
   mediaTypeOf,
   SourcePullError,
@@ -5573,7 +5576,7 @@ export class Engine {
   async calendarMonth(month: string, destination: TripDestination = 'wdw'): Promise<CalendarMonth> {
     validateMonth(month)
     const range = monthBounds(month)
-    const [weather, hours, daysOff, schoolYearDays, blackouts, busyness, trips] = await Promise.all([
+    const [weather, hours, daysOff, schoolYearDays, blackouts, busyness, trips, prices] = await Promise.all([
       this.parkWeather(range, destination),
       this.parkHours(range, destination),
       // Every day off, not only this month's: where a school year runs can rest on a day months away (D59).
@@ -5582,6 +5585,7 @@ export class Engine {
       this.blackoutDates(),
       this.busynessSources(range, destination),
       this.calendarTrips(destination),
+      destination === 'wdw' ? this.calendarPrices(range) : Promise.resolve(undefined),
     ])
     return layOutMonth({
       month,
@@ -5594,7 +5598,34 @@ export class Engine {
       blackouts,
       today: this.today(),
       trips,
+      prices,
     })
+  }
+
+  /**
+   * Each day's price at the household's usual stay for the calendar (D65,
+   * proposed), ranked against the coming year. Disney's rates only, so only
+   * for Walt Disney World. Two years back, as Explore reads them: a
+   * prediction needs the year before, and its change the year before that.
+   */
+  private async calendarPrices(range: { from: CivilDate; to: CivilDate }): Promise<{ stay: string; days: DayPrice[]; scaleNights: number }> {
+    const today = this.today()
+    const yearEnd = addDays(today, SCALE_DAYS - 1)
+    const [shape, rates, quotes, catalogue] = await Promise.all([
+      this.tripShape(),
+      this.lodgingRates({
+        from: addMonths(compareDates(range.from, today) < 0 ? range.from : today, -24),
+        to: compareDates(range.to, yearEnd) > 0 ? range.to : yearEnd,
+      }),
+      this.lodgingQuotes(),
+      this.resortCatalogue(),
+    ])
+    const stay = stayKey(shape.stay)
+    const facts = priceFactsFor(stay, { rates, quotes }, catalogue)
+    const days: CivilDate[] = []
+    for (let d = range.from; compareDates(d, range.to) <= 0; d = addDays(d, 1)) days.push(d)
+    const { prices, scaleNights } = dayPrices({ days, stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today })
+    return { stay, days: prices, scaleNights }
   }
 
   /** The twelve-month strip above the calendar (D48), from this month on: how busy and whether we can go, a sliver a day. */
