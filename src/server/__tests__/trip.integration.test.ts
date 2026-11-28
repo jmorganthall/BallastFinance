@@ -272,6 +272,22 @@ describeDb('the trip planner', () => {
     await expect(engine.addVariant(trip.id, { name: 'x', choices: { travel: 'fly', lodging: 'rental', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 1 } })).rejects.toThrow('put away')
   })
 
+  it('a count the person set is kept through a rebuild: a ticket total typed as one is not multiplied (D69, proposed)', async () => {
+    const trip = await engine.createTrip({ name: 'Typed count check', startDate: '2028-05-06', endDate: '2028-05-10', travelers, car: { pick: 'none' } })
+    const v = await engine.addVariant(trip.id, { name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 3 } })
+    const tickets = (await engine.tripView(trip.id))!.variants[0]!.lines.find((l) => l.label === 'Park tickets, adults')!
+    expect(tickets.quantityTyped).toBe(false)
+    await engine.updateTripLine(trip.id, tickets.id, { quantity: 1, unitAmountCents: 154_558 })
+
+    // A change of choices rebuilds the parts; the typed count stays with its figure.
+    await engine.updateVariant(trip.id, v.id, { choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 4 } })
+    const after = (await engine.tripView(trip.id))!.variants[0]!.lines.find((l) => l.label === 'Park tickets, adults')!
+    expect(after).toMatchObject({ quantity: 1, unitAmountCents: 154_558, source: 'typed', quantityTyped: true })
+    // A count only the defaults set is still worked out afresh.
+    expect((await engine.tripView(trip.id))!.variants[0]!.lines.find((l) => l.label === 'Park tickets, children')).toMatchObject({ quantity: 4, quantityTyped: false })
+    await engine.retireTrip(trip.id)
+  })
+
   it('refuses what the database would never hold', async () => {
     await expect(engine.createTrip({ name: 'Backwards', startDate: '2027-06-12', endDate: '2027-06-11', travelers, car: { pick: 'none' } })).rejects.toThrow()
     await expect(engine.recordGasPrice({ centsPerGallon: 5, observationDate: TODAY })).rejects.toThrow()

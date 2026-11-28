@@ -3962,6 +3962,8 @@ export class Engine {
         note: keepNote ? before.note : patch.note?.trim() || null,
         source: figureChanged ? 'typed' : before.source,
         asOf: figureChanged ? today : before.asOf,
+        // A count the person changed is theirs from now on (D69, proposed).
+        quantityTyped: before.quantityTyped || (patch.quantity !== undefined && patch.quantity !== before.quantity),
       }
       validateLineInputs(after)
       if (after.reserveAccountId) await this.accountInHousehold(after.reserveAccountId)
@@ -3976,6 +3978,7 @@ export class Engine {
           source: after.source,
           asOf: after.asOf,
           note: after.note,
+          quantityTyped: after.quantityTyped,
         })
         .where(eq(tripLinesTable.id, lineId))
       await this.recordTripChange(tx, {
@@ -4017,6 +4020,7 @@ export class Engine {
           asOf: today,
           note: line.note,
           sort,
+          quantityTyped: true,
         })
         .returning()
       if (!row) throw new EngineError('Could not add the part')
@@ -6231,6 +6235,7 @@ export class Engine {
       asOf: l.asOf,
       note: l.note,
       sort: l.sort,
+      quantityTyped: l.quantityTyped,
     })
     const inserts: (ReturnType<typeof values> & { variantId: Id })[] = []
     for (const l of lines) {
@@ -7093,6 +7098,7 @@ function toTripLine(r: typeof tripLinesTable.$inferSelect): TripLine {
     asOf: r.asOf as CivilDate,
     note: r.note,
     sort: r.sort,
+    quantityTyped: r.quantityTyped,
   }
 }
 

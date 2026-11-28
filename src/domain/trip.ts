@@ -303,6 +303,13 @@ export interface TripLine {
   asOf: CivilDate
   note: string | null
   sort: number
+  /**
+   * The person set how many (D69, proposed): the figure is for that count,
+   * like one ticket line for the whole party or a stay's total typed as one.
+   * A rebuild or another week keeps the count as well as the figure; a count
+   * the defaults set is worked out afresh.
+   */
+  quantityTyped: boolean
 }
 
 /** A line as the default builder produces it: everything but the ids the database assigns. */
@@ -663,8 +670,8 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
     if (!price) throw new TripDataError(`There is no usual figure for "${key}".`)
     return price
   }
-  const push = (line: Omit<DefaultLine, 'sort' | 'reserveAccountId'> & { reserveAccountId?: Id | null }) => {
-    lines.push({ ...line, reserveAccountId: line.reserveAccountId ?? null, sort: lines.length })
+  const push = (line: Omit<DefaultLine, 'sort' | 'reserveAccountId' | 'quantityTyped'> & { reserveAccountId?: Id | null }) => {
+    lines.push({ ...line, reserveAccountId: line.reserveAccountId ?? null, sort: lines.length, quantityTyped: false })
   }
   const typed = (category: TripLineCategory, label: string, quantity: number, dueDate: CivilDate, note: string | null = null) =>
     push({ category, label, quantity, unitAmountCents: 0, dueDate: due(dueDate), source: 'typed', asOf: today, note })
@@ -795,7 +802,10 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
 /**
  * Rebuilding the parts after a choice changes must not throw away what a
  * person typed: a part with the same name keeps its typed figure, date,
- * account and note. A fetched or usual figure is taken fresh.
+ * account and note. A fetched or usual figure is taken fresh. A count the
+ * person set is kept with its figure (D69, proposed), so a ticket line typed
+ * as one total for the party stays one total on other dates and after a
+ * fetch; a count the defaults set follows the new nights and park days.
  */
 export function keepTypedLines(existing: readonly TripLine[], fresh: readonly DefaultLine[]): DefaultLine[] {
   const typed = new Map(existing.filter((l) => l.source === 'typed' && l.unitAmountCents !== 0).map((l) => [l.label, l]))
@@ -804,6 +814,7 @@ export function keepTypedLines(existing: readonly TripLine[], fresh: readonly De
     if (!kept || kept.category !== line.category) return line
     return {
       ...line,
+      ...(kept.quantityTyped ? { quantity: kept.quantity, quantityTyped: true } : {}),
       unitAmountCents: kept.unitAmountCents,
       dueDate: kept.dueDate,
       reserveAccountId: kept.reserveAccountId,

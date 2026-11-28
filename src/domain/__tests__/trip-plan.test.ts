@@ -40,6 +40,7 @@ import {
   validateTaskInputs,
   validateBlackoutDates,
   weekComparison,
+  priceWindowLines,
   type CrowdLevel,
   type GeneratedTask,
   type TripDay,
@@ -382,6 +383,28 @@ describe('which week', () => {
     }
     // A week with no way chosen has no price.
     expect(weekComparison({ ...base, variant: null }).every((r) => r.price.totalCents === 0)).toBe(true)
+  })
+
+  it('a count the person set stays theirs on every week: a ticket total typed as one is not multiplied (D69, proposed)', () => {
+    const fresh = defaultLines(trip, variant({ lodging: 'dvc_rental' }), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const lines: TripLine[] = fresh.map((l, i) => ({ ...l, id: `line-${i}`, variantId: 'var-1' }))
+    // The whole party's tickets typed as one figure, and a confirmed stay typed as one total.
+    const tickets = lines.find((l) => l.label === 'Park tickets, adults')!
+    Object.assign(tickets, { unitAmountCents: 154_558, quantity: 1, source: 'typed', quantityTyped: true })
+    const dvc = lines.find((l) => l.label === 'DVC rental, per point')!
+    Object.assign(dvc, { unitAmountCents: 182_500, quantity: 1, source: 'typed', quantityTyped: true })
+    // A per-night room figure the defaults counted still follows the nights.
+    const food = lines.find((l) => l.label === 'Food out of pocket')!
+    const rows = weekComparison({ ...base, variant: variant({ lodging: 'dvc_rental' }), lines })
+    const own = variantPrice(lines, 1000).totalCents
+    for (const row of rows) {
+      expect(row.price.totalCents).toBe(own)
+    }
+    // Two nights longer: the typed totals stay put, the counted parts grow.
+    const longer = priceWindowLines({ ...base, variant: variant({ lodging: 'dvc_rental' }), lines }, { startDate: trip.startDate, endDate: '2027-06-20' })
+    expect(longer.find((l) => l.label === 'Park tickets, adults')).toMatchObject({ quantity: 1, unitAmountCents: 154_558, quantityTyped: true })
+    expect(longer.find((l) => l.label === 'DVC rental, per point')).toMatchObject({ quantity: 1, unitAmountCents: 182_500 })
+    expect(longer.find((l) => l.label === 'Food out of pocket')!.quantity).toBeGreaterThan(food.quantity)
   })
 
   it('a week already gone is marked', () => {
