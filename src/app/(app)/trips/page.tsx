@@ -24,6 +24,7 @@ import {
   saveReferencePricesAction,
   saveSchoolCalendarSourcesAction,
   saveWeekSettingsAction,
+  saveUsualPartyAction,
   discardLodgingPullAction,
   keepLodgingPullAction,
   readLodgingPasteAction,
@@ -50,6 +51,10 @@ import {
   homeIsLocated,
   layoutFromCode,
   PARK_LABELS,
+  ADD_ON_PARKS,
+  LIGHTNING_LANE_CHOICES,
+  LIGHTNING_LANE_WORDS,
+  travelersFromParty,
   parseParkDays,
   ratesPullSummary,
   POINTS_CREDIT,
@@ -68,6 +73,7 @@ import {
   type TripStage,
 } from '@/domain'
 import { TravelerFields } from './traveler-fields'
+import { PartyFields } from './party-fields'
 import { ParkCalendar } from './park-calendar'
 import { ExploreSection } from './explore'
 
@@ -183,7 +189,7 @@ export default async function TripsPage({
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
   // Explore (D55): the park days asked for in the address, else the family's usual; its ranking shades the strip and numbers the month.
   const parkDays = parseParkDays(parksParam)
-  const [explored, homeDrive, lodgingPull, quotes, stays, lodgingPullOn, pointsPull, pointsPullOn] = await Promise.all([
+  const [explored, homeDrive, lodgingPull, quotes, stays, lodgingPullOn, pointsPull, pointsPullOn, usualParty, addOns] = await Promise.all([
     engine.explore({ parkDays, stay: stayParam ?? null }),
     engine.homeDrive(),
     engine.pendingLodgingPull(),
@@ -192,6 +198,8 @@ export default async function TripsPage({
     engine.lodgingPullOn(),
     engine.pendingPointsPull(),
     engine.pointsPullOn(),
+    engine.usualParty(),
+    engine.tripAddOns(),
   ])
   const stayChoices = stays.includes(stayKey(explored.shape.stay)) ? stays : [...stays, stayKey(explored.shape.stay)]
   const ranks: Record<string, number> = {}
@@ -349,7 +357,7 @@ export default async function TripsPage({
                   the usual days are used instead.
                 </p>
               ) : null}
-              <TravelerFields />
+              <TravelerFields initial={travelersFromParty(usualParty)} />
               <div className="grid grid-cols-2 gap-4">
                 <label className="block text-sm font-medium">
                   Car, miles per gallon
@@ -741,6 +749,45 @@ export default async function TripsPage({
               </div>
               <button type="submit" className={secondaryButton + ' col-span-2 sm:col-span-4'}>
                 Save how we like to go
+              </button>
+            </form>
+          </Card>
+        </section>
+
+        <section className="break-inside-avoid pt-8 empty:hidden [&>h2:first-child]:mt-0">
+          <h2 id="usual-party" className={sectionTitle}>
+            Who usually goes
+          </h2>
+          <Card>
+            <p className="mb-4 text-xs leading-snug text-[var(--color-ink-soft)]">
+              A new trip starts with these people, and the trip explorer prices every option for them: each ticket, with Park Hopper where it is
+              ticked, and the extras below. A trip can still change any of it.
+            </p>
+            <form action={saveUsualPartyAction} className="space-y-4">
+              <PartyFields initial={usualParty} />
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">What we usually add</legend>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="memory_maker" defaultChecked={addOns.memoryMaker} />
+                  Memory Maker
+                </label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {ADD_ON_PARKS.map((park) => (
+                    <label key={park} className="block text-xs text-[var(--color-ink-soft)]">
+                      Lightning Lane, {PARK_LABELS[park]}
+                      <select name={`lightning_lane_${park}`} defaultValue={addOns.lightningLane[park]} className={input}>
+                        {LIGHTNING_LANE_CHOICES.map((c) => (
+                          <option key={c} value={c}>
+                            {LIGHTNING_LANE_WORDS[c]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <button type="submit" className={secondaryButton}>
+                Save who usually goes
               </button>
             </form>
           </Card>

@@ -88,6 +88,12 @@ import {
   easyStretchMinutes,
   explore,
   validateTripShape,
+  validateUsualParty,
+  validateTripAddOns,
+  usualPartyFrom,
+  tripAddOnsFrom,
+  type UsualTraveler,
+  type TripAddOns,
   type Explore,
   type TripShape,
   debtStatuses,
@@ -4683,6 +4689,26 @@ export class Engine {
   async setTripShape(shape: TripShape): Promise<void> {
     validateTripShape(shape)
     await this.putSetting('trip_shape', shape)
+  }
+
+  /** Who usually goes, with each ticket's Park Hopper (D68, proposed). Empty until the household says. */
+  async usualParty(): Promise<UsualTraveler[]> {
+    return usualPartyFrom(await this.getSetting<UsualTraveler[] | null>('trip_party', null))
+  }
+
+  async setUsualParty(party: readonly UsualTraveler[]): Promise<void> {
+    validateUsualParty(party)
+    await this.putSetting('trip_party', party)
+  }
+
+  /** The extras the household usually buys: Memory Maker, and Lightning Lane park by park (D68, proposed). */
+  async tripAddOns(): Promise<TripAddOns> {
+    return tripAddOnsFrom(await this.getSetting<Partial<TripAddOns> | null>('trip_add_ons', null))
+  }
+
+  async setTripAddOns(addOns: TripAddOns): Promise<void> {
+    validateTripAddOns(addOns)
+    await this.putSetting('trip_add_ons', addOns)
   }
 
   /**
