@@ -12,7 +12,7 @@ import { eq } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine } from '@/server/engine'
-import { DEFAULT_TRIP_SHAPE } from '@/domain'
+import { DEFAULT_TRIP_ADD_ONS, DEFAULT_TRIP_SHAPE } from '@/domain'
 
 const url = process.env.DATABASE_URL
 const describeDb = url ? describe : describe.skip
@@ -121,6 +121,44 @@ describeDb('resorts and raw pulls', () => {
     expect(lodging.bases[0]).toMatch(/Disney's rate for the month a year earlier, \$170\.00 a night/)
     await engine.setBlackoutDates([])
     await engine.setTripShape(DEFAULT_TRIP_SHAPE)
+  })
+
+  it('prices every kept resort for the searched dates, whole trip by car, cheapest sleep first (D68, proposed)', async () => {
+    await engine.setBlackoutDates([])
+    await engine.setUsualParty([
+      { name: 'Adult one', band: 'adult', parkHopper: false },
+      { name: 'Adult two', band: 'adult', parkHopper: false },
+      { name: 'Child', band: 'child', parkHopper: false },
+    ])
+    await engine.setTripAddOns({ memoryMaker: true, parkHopper: 'everyone', lightningLane: { magic_kingdom: 'multi_pass', epcot: 'none', hollywood_studios: 'none', animal_kingdom: 'none' } })
+    await engine.recordLodgingRates([
+      { source: 'resortings', stay: 'Pop Century Resort', period: 'month', periodStart: '2027-03-01', nightlyCents: 190_00, observedOn: '2026-10-01', fetchedOn: TODAY, sourceUrl: 'https://resortings.com/' },
+      { source: 'resortings', stay: 'Art of Animation Resort', period: 'month', periodStart: '2027-03-01', nightlyCents: 300_00, observedOn: '2026-10-01', fetchedOn: TODAY, sourceUrl: 'https://resortings.com/' },
+    ])
+    const search = { from: '2027-03-01', to: '2027-03-31', parks: '3', resort: 'wdw-pop-century,wdw-art-of-animation' }
+    const r = await engine.exploreOptions(search)
+    expect(r.resorts).toBe(2)
+    expect(r.universalLeftOut).toBe(false)
+    expect(r.search.parkDays).toEqual({ min: 3, max: 3 })
+    const best = r.top[0]!
+    expect(best.resort.resort.id).toBe('wdw-pop-century')
+    expect(r.top.every((o) => o.window.startDate >= '2027-03-01' && o.window.endDate <= '2027-03-31')).toBe(true)
+    const part = (key: string) => best.parts.find((p) => p.key === key)
+    expect(part('tickets')!.cents).toBe((2 * 11_900 + 11_400) * 3)
+    expect(part('park_hopper')!.cents).toBe(3 * 10_500)
+    expect(part('lightning_lane')!.cents).toBe(3 * 3_000)
+    expect(part('memory_maker')!.cents).toBe(18_500)
+    expect(best.notIncluded).toContain('Tolls, each way')
+    expect(best.totalCents).toBe(best.parts.reduce((s, p) => s + (p.cents ?? 0), 0))
+
+    // Universal waits on its park data, so a search for it alone keeps nothing and says why.
+    const universal = await engine.exploreOptions({ ...search, resort: undefined, brand: 'universal' })
+    expect(universal.top).toEqual([])
+    expect(universal.universalLeftOut).toBe(true)
+    await expect(engine.exploreOptions({ area: 'downtown' })).rejects.toThrow(/not a resort area/)
+
+    await engine.setUsualParty([])
+    await engine.setTripAddOns(DEFAULT_TRIP_ADD_ONS)
   })
 
   it('keeps each text page a feed fetches raw under its host, once, and passes the answer on untouched', async () => {

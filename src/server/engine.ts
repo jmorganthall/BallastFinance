@@ -96,6 +96,14 @@ import {
   type LaidOutDay,
   easyStretchMinutes,
   explore,
+  exploreOptions,
+  explorerSearchFrom,
+  explorerVehicle,
+  explorerEconomy,
+  narrowResorts,
+  BRAND_OF_DESTINATION,
+  type ExplorerResult,
+  type ExplorerSearch,
   validateTripShape,
   validateUsualParty,
   validateTripAddOns,
@@ -4847,6 +4855,71 @@ export class Engine {
       priceOf: (w) => windowPriceOnGrid(w, grid, roadNightCents),
     })
     return { ...result, shape, stay }
+  }
+
+  /**
+   * The trip explorer (D68, proposed): every window in the searched dates at
+   * every Disney resort the search keeps, priced in full by car and ranked.
+   * Each resort's nights are priced once, on its own grid. Universal waits
+   * on its park data and a price source, so a search for it alone keeps no
+   * resort and says so.
+   */
+  async exploreOptions(
+    params: Readonly<Record<string, string | undefined>> = {},
+    destination: TripDestination = 'wdw',
+  ): Promise<ExplorerResult & { search: ExplorerSearch; shape: TripShape; universalLeftOut: boolean; vehicle: TripVehicle | null }> {
+    const today = this.today()
+    const [shape, horizonMonths] = await Promise.all([this.tripShape(), this.horizonMonths()])
+    const search = explorerSearchFrom(params, { today, horizonMonths, parkDays: { min: shape.parkDaysMin, max: shape.parkDaysMax } })
+    const until = addDays(search.to, 7)
+    const [weights, daysOff, schoolYearDays, blackoutDates, home, prices, party, addOns, gas, trips, vehicles, placed] = await Promise.all([
+      this.weekWeights(),
+      this.schoolDaysOff(),
+      this.schoolYearDays(),
+      this.blackoutDates(),
+      this.homeLocation(),
+      this.referencePrices(),
+      this.usualParty(),
+      this.tripAddOns(),
+      this.gasPrice(),
+      this.listTrips(),
+      this.listAssets(),
+      this.placedResorts(),
+    ])
+    const [busyness, drive, rates, quotes, catalogue, nightPoints] = await Promise.all([
+      this.busynessSources({ from: today, to: until }, destination),
+      this.driveEstimate({ home, destination }),
+      // Two years back: a prediction reads Disney's rate a year before each night, and the year-on-year change reads the year before that (D64 (6)).
+      this.lodgingRates({ from: addMonths(search.from, -24), to: until }),
+      this.lodgingQuotes(),
+      this.resortCatalogue(),
+      this.resortNightPoints({ from: addDays(search.from, -400), to: until }),
+    ])
+    const brand = BRAND_OF_DESTINATION[destination]
+    const kept = narrowResorts(placed, search.narrowing)
+    const points = pointsIndex(nightPoints, catalogue.resorts)
+    const stays = kept
+      .filter((r) => r.resort.brand === brand)
+      .map((resort) => {
+        const facts = priceFactsFor(resort.resort.name, { rates, quotes }, catalogue)
+        return { resort, grid: nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points }) }
+      })
+    const vehicle = explorerVehicle(trips, vehicles)
+    const result = exploreOptions({
+      search,
+      stays,
+      roadNightCents: prices.find((p) => p.key === 'midway_hotel_per_night')?.amountCents ?? 0,
+      costs: { party, addOns, referencePrices: prices, drive, gasPrice: gas, economy: explorerEconomy(vehicle) },
+      stretchMinutes: easyStretchMinutes(shape),
+      splitWhenFree: shape.splitWhenFree,
+      driveMinutes: drive?.minutes ?? null,
+      busyness,
+      daysOff,
+      schoolYearDays,
+      blackoutDates,
+      weights,
+    })
+    return { ...result, search, shape, universalLeftOut: kept.some((r) => r.resort.brand !== brand), vehicle }
   }
 
   // -- resorts and the raw layer (D64, proposed)
