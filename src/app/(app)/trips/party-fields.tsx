@@ -19,7 +19,10 @@ const BANDS: { value: TravelerBand; label: string }[] = [
   { value: 'infant', label: 'Under 3' },
 ]
 
-const bandOf = (value: string): TravelerBand => BANDS.find((b) => b.value === value)?.value ?? 'adult'
+function bandOf(value: string): TravelerBand {
+  for (const b of BANDS) if (b.value === value) return b.value
+  return 'adult'
+}
 
 export function PartyFields({ initial }: { initial: UsualTraveler[] }) {
   const [rows, setRows] = useState<UsualTraveler[]>(initial.length > 0 ? initial : [{ name: '', band: 'adult', parkHopper: false }])
