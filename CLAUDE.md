@@ -768,6 +768,13 @@ principles, and they are non-negotiable.
   points and prices the points at the household's "DVC rental, per point"
   figure (Trips > Settings), `dvcPerPointSpread` gives the low, typical and
   high price a point.
+  The API's `endDate` is the check-out morning, not the last night (tested
+  Nov 29: start equal to end lists no rooms; one night and two nights
+  priced 18 and 34 points for the same studio, and a seven-night ask summed
+  to its nights). So `DvcCalendarQuery` takes `firstNight` and `lastNight`
+  and `dvcCalendarUrl` sends `lastNight + 1`; `dvcStayOfUrl` reads the
+  nights back from a kept answer's address. Points and rental prices are
+  totals for the whole stay, never a night.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

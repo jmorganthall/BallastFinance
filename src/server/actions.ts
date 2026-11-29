@@ -1429,12 +1429,12 @@ export async function pullPointChartsAction(): Promise<void> {
 export async function testDvcApiAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(async () => {
-    const startDate = String(formData.get('start_date') ?? '')
-    const endDate = String(formData.get('end_date') ?? '')
-    assertCivilDate(startDate)
-    assertCivilDate(endDate)
+    const firstNight = String(formData.get('first_night') ?? '')
+    const lastNight = String(formData.get('last_night') ?? '')
+    assertCivilDate(firstNight)
+    assertCivilDate(lastNight)
     const guests = String(formData.get('occupancy') ?? '').trim()
-    return engine.testDvcApi({ startDate, endDate, occupancy: guests === '' ? undefined : Number(guests) })
+    return engine.testDvcApi({ firstNight, lastNight, occupancy: guests === '' ? undefined : Number(guests) })
   })
   backToTrips(done.message, 'saved=1', '#dvc-api')
 }

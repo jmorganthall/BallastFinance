@@ -21,7 +21,7 @@ describeDb('the DVC API test', () => {
   let client: ReturnType<typeof postgres>
   let engine: Engine
   const TODAY = '2026-11-29'
-  const QUERY = { startDate: '2027-06-01', endDate: '2027-06-08' } as const
+  const QUERY = { firstNight: '2027-06-01', lastNight: '2027-06-07' } as const
 
   beforeAll(async () => {
     client = postgres(url!, { max: 4, prepare: false })
@@ -50,10 +50,11 @@ describeDb('the DVC API test', () => {
 
     const raw = await engine.sourcePull(done.pullId)
     expect(raw).toMatchObject({ source: 'dvc_availability', mediaType: 'application/json', body })
-    expect(raw!.url).toContain('startDate=2027-06-01')
+    expect(raw!.url).toContain('startDate=2027-06-01&endDate=2027-06-08')
 
     const latest = await engine.latestDvcAvailability()
     expect(latest!.summary!.skus).toBe(2)
+    expect(latest!.stay).toEqual({ firstNight: '2027-06-01', lastNight: '2027-06-07', checkOut: '2027-06-08', nights: 7 })
   })
 
   it('keeps nothing and says so when the API refuses or answers with a page', async () => {
