@@ -5,11 +5,13 @@
  * (/trips/window) to pick the resort, Lightning Lane and the rest. The
  * other jobs each have their own page under the tabs (shared.tsx).
  */
+import { Suspense } from 'react'
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card, Problem } from '@/components/ui'
 import { flatParams, partyCountWords, weightsSentence, shortDate, TripDataError } from '@/domain'
 import { DriveNotice } from './explore'
+import { ChipMenus } from './chip-menus'
 import { FindChips, FindSearch, StartGrid, WindowList } from './explorer'
 import { sectionTitle, smallButton, TripsHeader } from './shared'
 
@@ -28,7 +30,10 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
 
   // data-wide: Find takes the screen beside the sidebar, so the price grid can show more months, bigger.
   return (
-    <div data-wide="">
+    <div data-wide="" data-find="">
+      <Suspense fallback={null}>
+        <ChipMenus />
+      </Suspense>
       <TripsHeader current="find" error={error} saved={saved} />
       <h2 id="explorer" className={sectionTitle + ' mt-0'}>
         Find a trip

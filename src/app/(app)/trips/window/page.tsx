@@ -6,6 +6,7 @@
  * the figures here and on Find alike, and "All dates" goes back to the same
  * list. Every figure is the domain's (exploreOptions with a focus).
  */
+import { Suspense } from 'react'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { requireEngine } from '@/server/session'
@@ -28,6 +29,7 @@ import {
   TRANSPORT_WORDS,
   TripDataError,
 } from '@/domain'
+import { ChipMenus } from '../chip-menus'
 import { AddOnPicker, datesWords, DriveMenu, NarrowingMenus, PartRows, resortWords } from '../explorer'
 import { sectionTitle, smallButton, TripsHeader } from '../shared'
 
@@ -58,7 +60,10 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
   const first = view.focused[0]
   if (!first) {
     return (
-      <>
+      <div data-find="">
+        <Suspense fallback={null}>
+          <ChipMenus />
+        </Suspense>
         <TripsHeader current="find" error={undefined} saved={undefined} />
         <Link href={back} className="text-sm underline">
           ‹ All dates
@@ -73,7 +78,7 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
             <NarrowingMenus view={view} />
           </div>
         </Card>
-      </>
+      </div>
     )
   }
 
@@ -87,7 +92,10 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
 
   // data-wide: on a wide screen the resorts take the left and the add-ons, the drive and the rest sit beside them.
   return (
-    <div data-wide="">
+    <div data-wide="" data-find="">
+      <Suspense fallback={null}>
+        <ChipMenus />
+      </Suspense>
       <TripsHeader current="find" error={undefined} saved={undefined} />
       <Link href={back} className="text-sm underline">
         ‹ All dates
