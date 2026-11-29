@@ -1,0 +1,283 @@
+/**
+ * DVC rental availability from the keyholdervacations calendar API (D72,
+ * proposed): the call Josh's PowerShell script makes, made plainly.
+ *
+ * One request asks for a date range and answers with `data`, an object keyed
+ * by SKU. Each value says how available that room is (`availabilityLevel`,
+ * "none" when it is not), its points (`pointCost`) and a rental price
+ * (`rentalCost.standard`), with the resort's code on the row or inside
+ * rentalCost. The room type is not a field: it is a segment of the SKU.
+ *
+ * Room type and SKU are first-class here (Josh's typed-data rule): a SKU
+ * whose room type is not one Ballast knows is listed as unknown, by name,
+ * never read as a guess or a silent "UNK". The same goes for a resort code.
+ * The answer itself is kept raw (source_pulls) before any of this reads it,
+ * so a better reading can always be run again on what arrived.
+ *
+ * What the codes mean is read from the script and the codes themselves;
+ * TSTU and RSTU in particular are readings, and the API's own data is what
+ * confirms them. Units of rentalCost.standard are taken as whole dollars,
+ * as the script reads them; the test on Data collection is there to check.
+ *
+ * Nothing here does I/O.
+ */
+
+import { z } from 'zod'
+import { assertCivilDate, compareDates, toDayNumber, type CivilDate } from './dates'
+import { TripDataError } from './trip'
+
+export const DVC_API_CALENDAR_URL = 'https://api.keyholdervacations.com/v2/dvc/availability/calendar'
+
+/** The room types a SKU can name, in the order a person would list them. */
+export const DVC_ROOM_TYPES = ['DUO', 'STU', 'TSTU', 'RSTU', '1BR', '2BR', '3BR', 'CAB'] as const
+export type DvcRoomType = (typeof DVC_ROOM_TYPES)[number]
+
+export const DVC_ROOM_TYPE_WORDS: Record<DvcRoomType, string> = {
+  DUO: 'Duo studio',
+  STU: 'Studio',
+  TSTU: 'Tower studio',
+  RSTU: 'Resort studio',
+  '1BR': '1 bedroom',
+  '2BR': '2 bedroom',
+  '3BR': '3 bedroom',
+  CAB: 'Cabin',
+}
+
+/** What the Room filter offers: bedrooms or type, coarser than the SKU's code. */
+export type DvcRoomKind = 'studio' | '1br' | '2br' | '3br' | 'cabin'
+
+export const DVC_ROOM_KINDS: readonly DvcRoomKind[] = ['studio', '1br', '2br', '3br', 'cabin']
+
+export const DVC_ROOM_KIND_WORDS: Record<DvcRoomKind, string> = {
+  studio: 'Studio',
+  '1br': '1 bedroom',
+  '2br': '2 bedroom',
+  '3br': '3 bedroom',
+  cabin: 'Cabin',
+}
+
+export const DVC_ROOM_KIND_OF: Record<DvcRoomType, DvcRoomKind> = {
+  DUO: 'studio',
+  STU: 'studio',
+  TSTU: 'studio',
+  RSTU: 'studio',
+  '1BR': '1br',
+  '2BR': '2br',
+  '3BR': '3br',
+  CAB: 'cabin',
+}
+
+export function isDvcRoomType(s: string): s is DvcRoomType {
+  return (DVC_ROOM_TYPES as readonly string[]).includes(s)
+}
+
+export interface DvcResortInfo {
+  name: string
+  /** At Walt Disney World, so a trip there can use it. */
+  orlando: boolean
+}
+
+/** The resort codes the API uses, as the script names them. Several codes may name one resort. */
+export const DVC_RESORTS: Readonly<Record<string, DvcResortInfo>> = {
+  AKV: { name: 'Animal Kingdom - Jambo House', orlando: true },
+  AKV2: { name: 'Animal Kingdom - Kidani Village', orlando: true },
+  BCV: { name: 'Beach Club Villas', orlando: true },
+  BLT: { name: 'Bay Lake Tower', orlando: true },
+  BWALK: { name: 'BoardWalk Villas', orlando: true },
+  CFW: { name: 'Cabins at Fort Wilderness', orlando: true },
+  CLUB: { name: 'Old Key West', orlando: true },
+  POLYV: { name: 'Polynesian Villas & Bungalows', orlando: true },
+  RVA: { name: 'Riviera Resort', orlando: true },
+  SSR: { name: 'Saratoga Springs', orlando: true },
+  VGF: { name: 'Villas at Grand Floridian', orlando: true },
+  VWL: { name: 'Wilderness Lodge - Boulder Ridge', orlando: true },
+  WCC: { name: 'Wilderness Lodge - Copper Creek', orlando: true },
+  HH: { name: 'Hilton Head Island', orlando: false },
+  HILTN: { name: 'Hilton Head Island', orlando: false },
+  VB: { name: 'Vero Beach', orlando: false },
+  VERO: { name: 'Vero Beach', orlando: false },
+  VDH: { name: 'Vero Beach', orlando: false },
+  AUL: { name: 'Aulani', orlando: false },
+  DLT: { name: 'Disneyland Hotel Tower', orlando: false },
+  GCV: { name: 'Grand Californian Villas', orlando: false },
+}
+
+export function isDvcResortCode(s: string): boolean {
+  return Object.prototype.hasOwnProperty.call(DVC_RESORTS, s)
+}
+
+/** A SKU, read: the code as the API sent it, and the room type it names. */
+export interface DvcSku {
+  sku: string
+  roomType: DvcRoomType
+}
+
+export class DvcSkuError extends Error {}
+
+const ROOM_SEGMENT = /-(TSTU|RSTU|STU|DUO|1BR|2BR|3BR|CAB)(?:-|$)/
+
+/** The room type a SKU names. A SKU naming none Ballast knows is refused by name. */
+export function parseDvcSku(sku: string): DvcSku {
+  const match = ROOM_SEGMENT.exec(sku)
+  const segment = match ? match[1] : undefined
+  if (segment === undefined || !isDvcRoomType(segment)) throw new DvcSkuError(`${sku} names no room type Ballast knows.`)
+  return { sku, roomType: segment }
+}
+
+// -- the question
+
+export interface DvcCalendarQuery {
+  startDate: CivilDate
+  endDate: CivilDate
+  resorts?: readonly string[]
+  roomTypes?: readonly DvcRoomType[]
+  occupancy?: number
+}
+
+/** The longest range one test asks for. Ballast's own limit, so a test stays one small answer. */
+export const DVC_QUERY_MAX_DAYS = 31
+
+export function dvcCalendarUrl(q: DvcCalendarQuery, base: string = DVC_API_CALENDAR_URL): string {
+  assertCivilDate(q.startDate)
+  assertCivilDate(q.endDate)
+  if (compareDates(q.endDate, q.startDate) < 0) throw new TripDataError('The last date comes after the first.')
+  if (toDayNumber(q.endDate) - toDayNumber(q.startDate) > DVC_QUERY_MAX_DAYS) throw new TripDataError(`Ask for ${DVC_QUERY_MAX_DAYS} days or fewer at a time.`)
+  const params = new URLSearchParams({ startDate: q.startDate, endDate: q.endDate })
+  const resorts = q.resorts ?? []
+  for (const code of resorts) if (!isDvcResortCode(code)) throw new TripDataError(`${code} is not a resort code Ballast knows.`)
+  if (resorts.length > 0) params.set('resorts', resorts.join(','))
+  const rooms = q.roomTypes ?? []
+  if (rooms.length > 0) params.set('roomTypes', rooms.join(','))
+  if (q.occupancy !== undefined) {
+    if (!Number.isInteger(q.occupancy) || q.occupancy < 1 || q.occupancy > 12) throw new TripDataError('Guests is a whole number from 1 to 12.')
+    params.set('occupancy', String(q.occupancy))
+  }
+  return `${base}?${params.toString()}`
+}
+
+// -- the answer
+
+/** What came back from one request, refused or not, before anything reads it. */
+export interface DvcApiAnswer {
+  status: number
+  ok: boolean
+  /** The response's own content type, as it said it. */
+  contentType: string | null
+  body: string
+  /** The address the answer came from, after any redirect. */
+  url: string
+}
+
+/** The newest kept answer, read again from the raw layer; problem says why it could not be read. */
+export interface DvcLatestAnswer {
+  pulledOn: CivilDate
+  url: string
+  summary: DvcAvailabilitySummary | null
+  problem: string | null
+}
+
+
+const NumberLike = z.union([z.number(), z.string().regex(/^\d+(\.\d+)?$/).transform(Number)])
+
+const DvcRowSchema = z.object({
+  availabilityLevel: z.string(),
+  pointCost: NumberLike.nullable().optional(),
+  resortCode: z.string().optional(),
+  rentalCost: z
+    .object({ standard: NumberLike.nullable().optional(), resortCode: z.string().optional() })
+    .nullable()
+    .optional(),
+})
+
+// Only the fields read here: the whole answer is kept raw, so nothing is lost by not carrying the rest.
+const DvcAnswerSchema = z.object({ data: z.record(z.string(), z.unknown()) })
+
+export interface DvcAvailabilityRow {
+  sku: DvcSku
+  resortCode: string
+  /** As the API says it; "none" means not available. */
+  availabilityLevel: string
+  available: boolean
+  points: number | null
+  /** rentalCost.standard, read as whole dollars (see the header). */
+  standardDollars: number | null
+}
+
+export interface DvcUnknownSku {
+  sku: string
+  why: string
+}
+
+export interface DvcAvailabilityRead {
+  rows: DvcAvailabilityRow[]
+  unknown: DvcUnknownSku[]
+}
+
+/** Read an answer. The answer as a whole must have `data`; each SKU is then read on its own, and one it cannot read is listed, never dropped. */
+export function parseDvcAvailability(json: unknown): DvcAvailabilityRead {
+  const answer = DvcAnswerSchema.safeParse(json)
+  if (!answer.success) throw new TripDataError('The answer has no data object keyed by SKU, so it is not the calendar Ballast asked for.')
+  const rows: DvcAvailabilityRow[] = []
+  const unknown: DvcUnknownSku[] = []
+  for (const [code, value] of Object.entries(answer.data.data)) {
+    const row = DvcRowSchema.safeParse(value)
+    if (!row.success) {
+      unknown.push({ sku: code, why: 'its row is not shaped like the others' })
+      continue
+    }
+    let sku: DvcSku
+    try {
+      sku = parseDvcSku(code)
+    } catch (error) {
+      if (!(error instanceof DvcSkuError)) throw error
+      unknown.push({ sku: code, why: 'it names no room type Ballast knows' })
+      continue
+    }
+    const rental = row.data.rentalCost ?? null
+    const resortCode = (rental === null ? undefined : rental.resortCode) ?? row.data.resortCode
+    if (resortCode === undefined) {
+      unknown.push({ sku: code, why: 'it names no resort' })
+      continue
+    }
+    if (!isDvcResortCode(resortCode)) {
+      unknown.push({ sku: code, why: `its resort code ${resortCode} is not one Ballast knows` })
+      continue
+    }
+    const level = row.data.availabilityLevel
+    const points = row.data.pointCost ?? null
+    const standard = rental === null ? null : (rental.standard ?? null)
+    rows.push({ sku, resortCode, availabilityLevel: level, available: level.toLowerCase() !== 'none', points, standardDollars: standard })
+  }
+  return { rows, unknown }
+}
+
+export interface DvcAvailabilitySummary {
+  skus: number
+  available: number
+  /** Room types seen, in DVC_ROOM_TYPES order, with how many SKUs and how many available. */
+  roomTypes: { roomType: DvcRoomType; words: string; skus: number; available: number }[]
+  /** Resorts seen, by name, with their codes. */
+  resorts: { name: string; codes: string[]; orlando: boolean; skus: number }[]
+  /** The availability levels the answer used, so a new level shows. */
+  levels: string[]
+  unknown: DvcUnknownSku[]
+}
+
+export function dvcAvailabilitySummary(read: DvcAvailabilityRead): DvcAvailabilitySummary {
+  const roomTypes = DVC_ROOM_TYPES.map((roomType) => {
+    const of = read.rows.filter((r) => r.sku.roomType === roomType)
+    return { roomType, words: DVC_ROOM_TYPE_WORDS[roomType], skus: of.length, available: of.filter((r) => r.available).length }
+  }).filter((t) => t.skus > 0)
+  const byName = new Map<string, { name: string; codes: string[]; orlando: boolean; skus: number }>()
+  for (const r of read.rows) {
+    const info = DVC_RESORTS[r.resortCode]
+    if (info === undefined) continue // parseDvcAvailability lets through only codes it knows
+    const entry = byName.get(info.name) ?? { name: info.name, codes: [], orlando: info.orlando, skus: 0 }
+    if (!entry.codes.includes(r.resortCode)) entry.codes.push(r.resortCode)
+    entry.skus += 1
+    byName.set(info.name, entry)
+  }
+  const resorts = [...byName.values()].sort((a, b) => Number(b.orlando) - Number(a.orlando) || a.name.localeCompare(b.name))
+  const levels = [...new Set(read.rows.map((r) => r.availabilityLevel))].sort()
+  return { skus: read.rows.length + read.unknown.length, available: read.rows.filter((r) => r.available).length, roomTypes, resorts, levels, unknown: read.unknown }
+}

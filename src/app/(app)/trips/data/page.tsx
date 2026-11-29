@@ -23,8 +23,9 @@ import {
   discardPointsPullAction,
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
+  testDvcApiAction,
 } from '@/server/actions'
-import { crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { addDays, DVC_QUERY_MAX_DAYS, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -43,7 +44,7 @@ export default async function TripsDataPage({
   const { engine } = await requireEngine()
   const today = engine.today()
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
-  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings] = await Promise.all([
+  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest] = await Promise.all([
     engine.pendingCrowdPull(),
     engine.tripShape(),
     engine.lodgingStays(),
@@ -56,6 +57,7 @@ export default async function TripsDataPage({
     engine.outlookUrl(),
     engine.waitParkNames(),
     engine.pendingLodgingSwings(),
+    engine.latestDvcAvailability(),
   ])
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
 
@@ -348,6 +350,75 @@ export default async function TripsDataPage({
                 Keep this quote
               </button>
             </form>
+          </Card>
+        </section>
+
+        <section className="break-inside-avoid pt-8 empty:hidden [&>h2:first-child]:mt-0">
+          <h2 id="dvc-api" className={sectionTitle}>
+            DVC rental availability (test)
+          </h2>
+          <Card>
+            <p className="mb-3 text-xs leading-snug text-[var(--color-ink-soft)]">
+              One request to the DVC availability calendar your PowerShell script uses, sent plainly: Ballast&apos;s own name, no borrowed headers.
+              If it is refused, that shows here and nothing more is tried. A JSON answer is kept exactly as it arrived; nothing here prices a trip
+              yet. Up to {DVC_QUERY_MAX_DAYS} days at a time.
+            </p>
+            <form action={testDvcApiAction} className="flex flex-wrap items-end gap-2">
+              <label className="text-xs text-[var(--color-ink-soft)]">
+                First night
+                <input type="date" name="start_date" defaultValue={addDays(today, 90)} className={input} required />
+              </label>
+              <label className="text-xs text-[var(--color-ink-soft)]">
+                Last night
+                <input type="date" name="end_date" defaultValue={addDays(today, 97)} className={input} required />
+              </label>
+              <label className="text-xs text-[var(--color-ink-soft)]">
+                Guests (optional)
+                <input type="number" name="occupancy" min={1} max={12} className={input} />
+              </label>
+              <button type="submit" className={secondaryButton}>
+                Test the DVC API
+              </button>
+            </form>
+            {dvcLatest ? (
+              <div className="mt-3 rounded-xl bg-[var(--color-accent-soft)] p-3 text-sm">
+                <p className="font-semibold">Last answer, kept {shortDate(dvcLatest.pulledOn)}</p>
+                {dvcLatest.summary ? (
+                  <>
+                    <p className="mt-1 text-xs">
+                      {dvcLatest.summary.skus} rooms listed, {dvcLatest.summary.available} available. Availability levels used:{' '}
+                      {dvcLatest.summary.levels.join(', ') || 'none'}.
+                    </p>
+                    <ul className="mt-2 divide-y divide-[var(--color-line)] text-xs">
+                      {dvcLatest.summary.roomTypes.map((t) => (
+                        <li key={t.roomType} className="py-1">
+                          <span className="font-medium">{t.words}</span> ({t.roomType}): {t.skus} listed, {t.available} available
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-xs">
+                      Resorts: {dvcLatest.summary.resorts.map((r) => `${r.name} (${r.codes.join(', ')}, ${r.skus})${r.orlando ? '' : ', not Orlando'}`).join('; ') || 'none'}.
+                    </p>
+                    {dvcLatest.summary.unknown.length > 0 ? (
+                      <div className="mt-2 text-xs text-[var(--color-caution)]">
+                        <p className="font-medium">
+                          {dvcLatest.summary.unknown.length} {dvcLatest.summary.unknown.length === 1 ? 'room Ballast could not read' : 'rooms Ballast could not read'}:
+                        </p>
+                        <ul>
+                          {dvcLatest.summary.unknown.slice(0, 12).map((u) => (
+                            <li key={u.sku}>
+                              {u.sku}: {u.why}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="mt-1 text-xs text-[var(--color-caution)]">The kept answer could not be read: {dvcLatest.problem}</p>
+                )}
+              </div>
+            ) : null}
           </Card>
         </section>
 

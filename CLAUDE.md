@@ -749,6 +749,20 @@ principles, and they are non-negotiable.
   (`driveLegs`, `shapeWindow`'s `legs`). The date grid (`byStart`,
   `startMonths`) is each day you could leave with the cheapest trip under
   every pick, the low third shaded.
+- **DVC availability comes from the keyholdervacations calendar API, asked
+  plainly** (D72 proposed; Josh, Nov 29: "just use the API"). The call is
+  the one in Josh's PowerShell script (`dvcCalendarUrl`), made by
+  `askDvcApi` (src/server/dvc-api.ts) with Ballast's own User-Agent and
+  JSON only. Never add the script's origin or referer headers, or anything
+  else that poses as the rental site: if a plain request is refused, the
+  refusal is the answer. Asked only from the test on Data collection
+  (`Engine.testDvcApi`) for now; every JSON answer is kept raw under
+  `dvc_availability` before `parseDvcAvailability` reads it. Room type
+  (`DvcRoomType`, read from the SKU by `parseDvcSku`) and the resort code
+  (`DVC_RESORTS`) are first-class: a SKU naming a room type or resort
+  Ballast does not know is listed by name, never read as a guess or "UNK".
+  `DvcRoomKind` (studio, 1-3 bedroom, cabin) is what the Room filter will
+  offer.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,
