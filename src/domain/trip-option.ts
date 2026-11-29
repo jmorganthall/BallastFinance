@@ -36,15 +36,15 @@
  * could spend.
  */
 
-import { addDays, addMonths, assertCivilDate, compareDates, weekdayOf, type CivilDate } from './dates'
+import { addDays, addMonths, assertCivilDate, compareDates, type CivilDate } from './dates'
 import { dvcOptionHint, type DvcFindInput, type DvcOptionHint } from './dvc-find'
-import { monthLabel } from './park-data'
+import { monthLabel, monthOf, shiftMonth, type CalendarCell, type CalendarMonth } from './park-data'
 import { measureWindows, pickTop, windowReasons, type MeasuredWindow, type MeasureInput } from './explore'
 import type { Cents } from './money'
 import { formatCents } from './money'
 import { priceWords, windowPriceOnGrid, type NightGrid, type PriceCertainty, type WindowPrice } from './night-cost'
 import type { ThemePark } from './park-day-plan'
-import { PARK_LABELS } from './trip-plan'
+import { crowdWord, PARK_LABELS, shortDate, weekdayName } from './trip-plan'
 import {
   AREA_WORDS,
   AREAS,
@@ -118,6 +118,12 @@ export interface ExplorerSearch {
   parks: ThemePark[] | null
   /** How to drive: straight through, a night on the way down, or one each way; null is the family's shape. */
   drive: DriveChoice | null
+  /**
+   * The first of the months Find's date grid shows ("2027-03"); null is the
+   * month of `from`. Earlier and Later move it; it never changes the dates
+   * searched.
+   */
+  month: string | null
 }
 
 /** How many go in each of Disney's bands. */
@@ -298,18 +304,8 @@ export function explorerSearchFrom(
   params: Readonly<Record<string, string | undefined>>,
   defaults: { today: CivilDate; horizonMonths: number; parkDays: { min: number; max: number } },
 ): ExplorerSearch {
+  const { from, to, month } = explorerDatesFrom(params, defaults)
   const tomorrow = addDays(defaults.today, 1)
-  const from = params.from?.trim() || tomorrow
-  const to = params.to?.trim() || addMonths(defaults.today, defaults.horizonMonths)
-  try {
-    assertCivilDate(from)
-    assertCivilDate(to)
-  } catch {
-    throw new TripDataError('The dates need to be real days.')
-  }
-  if (compareDates(from, tomorrow) < 0) throw new TripDataError('The search starts tomorrow at the earliest.')
-  if (compareDates(to, from) <= 0) throw new TripDataError('The last day comes after the first.')
-  if (compareDates(to, addMonths(defaults.today, EXPLORER_MAX_MONTHS)) > 0) throw new TripDataError(`The search reaches ${EXPLORER_MAX_MONTHS} months out at most.`)
 
   const parkDays = params.days?.trim() ? parseParkDays(params.days) : defaults.parkDays
   if (!parkDays) throw new TripDataError('Park days are a number or a range, like 3 or 3-4.')
@@ -367,7 +363,34 @@ export function explorerSearchFrom(
     people: countFrom(params),
     parks: parks ? ADD_ON_PARKS.filter((p) => parks.includes(PARK_CODES[p])) : null,
     drive,
+    month,
   }
+}
+
+/**
+ * The dates a search covers and the first month its date grid shows, read
+ * from the address alone: the page asks for those months' calendars
+ * before the search is priced. The rest of the search is explorerSearchFrom.
+ */
+export function explorerDatesFrom(
+  params: Readonly<Record<string, string | undefined>>,
+  defaults: { today: CivilDate; horizonMonths: number },
+): Pick<ExplorerSearch, 'from' | 'to' | 'month'> {
+  const tomorrow = addDays(defaults.today, 1)
+  const from = params.from?.trim() || tomorrow
+  const to = params.to?.trim() || addMonths(defaults.today, defaults.horizonMonths)
+  try {
+    assertCivilDate(from)
+    assertCivilDate(to)
+  } catch {
+    throw new TripDataError('The dates need to be real days.')
+  }
+  if (compareDates(from, tomorrow) < 0) throw new TripDataError('The search starts tomorrow at the earliest.')
+  if (compareDates(to, from) <= 0) throw new TripDataError('The last day comes after the first.')
+  if (compareDates(to, addMonths(defaults.today, EXPLORER_MAX_MONTHS)) > 0) throw new TripDataError(`The search reaches ${EXPLORER_MAX_MONTHS} months out at most.`)
+  const month = params.month?.trim() || null
+  if (month !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new TripDataError('The months to show start with a year and month, like 2027-03.')
+  return { from, to, month }
 }
 
 /**
@@ -674,58 +697,128 @@ export function gridCents(cents: Cents): string {
 /** How a start's price sits among the rest on the grid, Google Flights' green for the low third. */
 export type StartLevel = 'low' | 'typical' | 'high'
 
-/** One day on Find's date grid: the cheapest trip leaving that day under the picks, if any. */
-export interface StartCell {
-  date: CivilDate
-  day: number
-  price: StartPrice | null
-  level: StartLevel | null
-}
-
-/** A month of Find's date grid, Sunday first; days outside the search are null. */
-export interface StartMonth {
-  month: string
-  words: string
-  weeks: (StartCell | null)[][]
-}
-
 /**
- * Find's date grid: every day from `from` to `to` with the cheapest trip
- * leaving that day, laid out month by month. The low third of the prices
- * shown is low, the top third high, as Google Flights shades its calendar.
+ * Where a start's price sits among every start the search priced, not only
+ * the months on screen: the low third is low, the top third high, as
+ * Google Flights shades its calendar.
  */
-export function startMonths(byStart: Readonly<Record<CivilDate, StartPrice>>, from: CivilDate, to: CivilDate): StartMonth[] {
+export function startLevels(byStart: Readonly<Record<CivilDate, StartPrice>>): (cents: Cents) => StartLevel {
   const prices = Object.values(byStart)
     .map((p) => p.cents)
     .sort((a, b) => a - b)
   const lowTo = prices[Math.floor((prices.length - 1) / 3)]
   const highFrom = prices[Math.ceil(((prices.length - 1) * 2) / 3)]
-  const levelOf = (cents: Cents): StartLevel => {
+  return (cents) => {
     if (lowTo === undefined || highFrom === undefined || lowTo === highFrom) return 'typical'
     if (cents <= lowTo) return 'low'
     if (cents >= highFrom) return 'high'
     return 'typical'
   }
-  const months: StartMonth[] = []
-  let first = `${from.slice(0, 7)}-01` as CivilDate
-  while (compareDates(first, to) <= 0) {
-    const month = first.slice(0, 7)
-    const cells: (StartCell | null)[] = Array.from({ length: weekdayOf(first) }, () => null)
-    for (let d = first; d.slice(0, 7) === month; d = addDays(d, 1)) {
-      if (compareDates(d, from) < 0 || compareDates(d, to) > 0) {
-        cells.push(null)
-        continue
-      }
-      const price = byStart[d] === undefined ? null : byStart[d]!
-      cells.push({ date: d, day: Number(d.slice(8)), price, level: price === null ? null : levelOf(price.cents) })
-    }
-    while (cells.length % 7 !== 0) cells.push(null)
-    const weeks: (StartCell | null)[][] = []
-    for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7))
-    months.push({ month, words: monthLabel(month), weeks })
-    first = addMonths(first, 1)
+}
+
+/** How many months Find's date grid shows at a time. */
+export const FIND_MONTHS_SHOWN = 3
+
+/** The months Find's date grid shows, and where Earlier and Later go; null where the search's dates end. */
+export interface FindMonths {
+  months: string[]
+  earlier: string | null
+  later: string | null
+}
+
+/**
+ * The three months on Find: from the month asked for, else the month of
+ * `from`, kept inside the search's dates (a month before `from`'s, or one
+ * that would leave the last month past `to`'s, is moved back in). Earlier
+ * and Later page three months at a time and stop at the search's ends.
+ */
+export function findMonths(search: Pick<ExplorerSearch, 'from' | 'to' | 'month'>): FindMonths {
+  const first = monthOf(search.from)
+  const lastStart = maxMonth(first, shiftMonth(monthOf(search.to), 1 - FIND_MONTHS_SHOWN))
+  const start = minMonth(maxMonth(search.month ?? first, first), lastStart)
+  return {
+    months: Array.from({ length: FIND_MONTHS_SHOWN }, (_, i) => shiftMonth(start, i)),
+    earlier: start > first ? maxMonth(first, shiftMonth(start, -FIND_MONTHS_SHOWN)) : null,
+    later: start < lastStart ? minMonth(lastStart, shiftMonth(start, FIND_MONTHS_SHOWN)) : null,
   }
-  return months
+}
+
+/** The months shown, in words: "March to May 2027", or "December 2026 to February 2027" across a new year. */
+export function findMonthsWords(months: readonly string[]): string {
+  const first = months[0]
+  const last = months[months.length - 1]
+  if (first === undefined || last === undefined) return ''
+  if (first === last) return monthLabel(first)
+  return first.slice(0, 4) === last.slice(0, 4) ? `${monthLabel(first).replace(/ \d{4}$/, '')} to ${monthLabel(last)}` : `${monthLabel(first)} to ${monthLabel(last)}`
+}
+
+// "2027-03" sorts as text.
+const maxMonth = (a: string, b: string): string => (a > b ? a : b)
+const minMonth = (a: string, b: string): string => (a < b ? a : b)
+
+/** One day on Find's date grid: the park calendar's day, with the cheapest trip leaving it. */
+export interface FindDay {
+  /** The day as the park calendar reads it: how busy, school, days we cannot go. */
+  cell: CalendarCell
+  /** The cheapest whole trip leaving this day under the picks; null outside the search's dates or where none is priced. */
+  price: StartPrice | null
+  level: StartLevel | null
+  /** Inside the search's dates. */
+  inSearch: boolean
+  /** Everything on the cell in words, for a screen reader and a hover. */
+  words: string
+}
+
+/** A month of Find's date grid, Sunday first, padded with nulls as the park calendar's month is. */
+export interface FindMonth {
+  month: string
+  words: string
+  weeks: (FindDay | null)[][]
+}
+
+/**
+ * Find's date grid: each month's park calendar, each day with the cheapest
+ * trip leaving it when the day is inside the search's dates.
+ */
+export function findGrid(byStart: Readonly<Record<CivilDate, StartPrice>>, search: Pick<ExplorerSearch, 'from' | 'to'>, calendars: readonly CalendarMonth[]): FindMonth[] {
+  const levelOf = startLevels(byStart)
+  return calendars.map((m) => ({
+    month: m.month,
+    words: m.label,
+    weeks: m.weeks.map((week) =>
+      week.map((cell) => {
+        if (cell === null) return null
+        const inSearch = compareDates(cell.date, search.from) >= 0 && compareDates(cell.date, search.to) <= 0
+        const price = inSearch && byStart[cell.date] !== undefined ? byStart[cell.date]! : null
+        const day = { cell, price, level: price === null ? null : levelOf(price.cents), inSearch }
+        return { ...day, words: findDayWords(day) }
+      }),
+    ),
+  }))
+}
+
+/**
+ * A day on Find in words: the price and whether it is among the cheapest,
+ * how busy, school or no school, and whether we can go, so neither the
+ * shading nor the colour of the price is the only sign of any of it.
+ */
+export function findDayWords(day: Omit<FindDay, 'words'>): string {
+  const { cell, price } = day
+  const when = `${weekdayName(cell.date)} ${shortDate(cell.date)}`
+  const parts = [
+    price !== null
+      ? `Leave ${when}, from ${formatCents(price.cents)}${day.level === 'low' ? ', among the cheapest' : ''}`
+      : day.inSearch
+        ? `${when}, no trip priced leaving this day`
+        : `${when}, outside the dates searched`,
+  ]
+  parts.push(cell.busyness ? `how busy ${Math.round(cell.busyness.level)}, ${crowdWord(cell.busyness.level)}` : 'how busy not known yet')
+  if (cell.daysOff.length > 0) parts.push(`no school: ${cell.daysOff.join(', ')}`)
+  else if (cell.noSchool) parts.push(cell.weekend ? 'no school, a weekend' : 'no school')
+  else parts.push('a school day')
+  for (const h of cell.holidays) parts.push(h)
+  if (cell.blackouts.length > 0) parts.push(`cannot go: ${cell.blackouts.join(', ')}`)
+  return parts.join(' · ')
 }
 
 /**
@@ -965,6 +1058,7 @@ function laterParams(search: ExplorerSearch): [string, string][] {
   }
   if (search.parks) out.push(['parks', search.parks.map((p) => PARK_CODES[p]).join(',')])
   if (search.drive) out.push(['stop', search.drive])
+  if (search.month) out.push(['month', search.month])
   if (search.focus) {
     out.push(['park', search.focus.firstParkDate])
     out.push(['pd', `${search.focus.parkDays}`])
@@ -979,7 +1073,7 @@ function laterParams(search: ExplorerSearch): [string, string][] {
  */
 export function explorerHref(
   search: ExplorerSearch,
-  change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus' | 'people' | 'parks' | 'drive'>> = {},
+  change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus' | 'people' | 'parks' | 'drive' | 'month'>> = {},
 ): string {
   const s: ExplorerSearch = { ...search, ...change }
   const q = new URLSearchParams()

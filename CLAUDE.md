@@ -747,8 +747,17 @@ principles, and they are non-negotiable.
   those parks only and reads how busy at them alone (`measureWindows`).
   Drive (`stop=straight|up|both`) sets both legs over the family's shape
   (`driveLegs`, `shapeWindow`'s `legs`). The date grid (`byStart`,
-  `startMonths`) is each day you could leave with the cheapest trip under
-  every pick, the low third shaded.
+  `findGrid`) is each day you could leave with the cheapest trip under
+  every pick, three months at a time on the park calendar (Josh, Nov 29:
+  the view that "showed Price, Crowd Levels, and School days was super
+  helpful"): each month is `Engine.calendarMonth`, so a day reads how busy
+  (bar and number), school as the background and stripes for days we
+  cannot go, as on the Calendar tab, and the cheapest third of the
+  search's prices (`startLevels`) is bold green text, never a background.
+  `month=` in the address (`findMonths`) picks the first month shown;
+  Earlier and Later page three at a time inside the search's dates and
+  never change them, and the search bar drops it so a new search starts
+  at its own first month.
 - **DVC availability comes from the keyholdervacations calendar API, asked
   plainly** (D72 proposed; Josh, Nov 29: "just use the API"). The call is
   the one in Josh's PowerShell script (`dvcCalendarUrl`), made by

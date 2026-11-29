@@ -46,8 +46,11 @@ import {
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 
-/** Black diagonal stripes over a day we cannot go (D48); what is under them still shows. */
-const CANT_GO: CSSProperties = { background: 'repeating-linear-gradient(135deg, var(--color-cantgo) 0 5px, transparent 5px 10px)' }
+/** Black diagonal stripes over a day we cannot go (D48); what is under them still shows. Find's date grid draws them too. */
+export const CANT_GO: CSSProperties = { background: 'repeating-linear-gradient(135deg, var(--color-cantgo) 0 5px, transparent 5px 10px)' }
+
+/** A day with no school (D48, D59): the cell's background. Find's date grid reads it the same way. */
+export const NO_SCHOOL: CSSProperties = { background: 'var(--color-noschool)' }
 
 const STAGE_WORDS: Record<CalendarTripDay['stage'], string> = { plan: 'a plan now', working: 'working it out' }
 
@@ -83,8 +86,8 @@ export function clockWords(time: string): string {
   return `${hour}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
 }
 
-/** The busy bar on a card-coloured track, so the scale's contrast holds on a tinted day, and its number. */
-function BusyBar({ level }: { level: number }) {
+/** The busy bar on a card-coloured track, so the scale's contrast holds on a tinted day, and its number. Find's date grid draws it too. */
+export function BusyBar({ level }: { level: number }) {
   return (
     <span className="flex items-center gap-1">
       <span className="flex-1 rounded-sm bg-[var(--color-card)] p-px">
@@ -184,7 +187,7 @@ export function ParkCalendar({
                   <td
                     key={j}
                     className="relative h-16 border border-[var(--color-line)] p-0 align-top sm:h-20 lg:h-24 2xl:h-28"
-                    style={c?.noSchool ? { background: 'var(--color-noschool)' } : undefined}
+                    style={c?.noSchool ? NO_SCHOOL : undefined}
                   >
                     {c?.trips.slice(0, 2).map((t, row) => <TripBand key={t.id} trip={t} row={row} />)}
                     {c ? <DayCell cell={c} href={dayHref(c.date)} selected={c.date === selected} /> : null}
