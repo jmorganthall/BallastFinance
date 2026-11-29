@@ -250,6 +250,8 @@ export interface DvcLatestAnswer {
   summary: DvcAvailabilitySummary | null
   /** Each room read, for the points-against-price table. Null when the answer could not be read. */
   read: DvcAvailabilityRead | null
+  /** Whether it lists each night (D74), read from the raw body at view time; null when the body is not JSON. */
+  nightDetail: DvcNightDetail | null
   problem: string | null
 }
 
@@ -453,4 +455,89 @@ export function dvcRatePerPointCents(prices: readonly ReferencePrice[]): Cents {
   const own = prices.find((p) => p.key === 'dvc_per_point')
   const usual = DEFAULT_REFERENCE_PRICES.find((p) => p.key === 'dvc_per_point')
   return own !== undefined ? own.amountCents : usual !== undefined ? usual.amountCents : 0
+}
+
+// -- does an answer list each night? (D74, proposed; Josh, Nov 29: pull a
+// month at a time, if a month-wide answer still says night by night)
+
+/**
+ * Whether a kept answer carries night-by-night detail, and where the first
+ * of it sits. Only detection: it never reads a level from that detail.
+ */
+export interface DvcNightDetail {
+  listsNights: boolean
+  /** Distinct civil dates found in that detail (0 when none). */
+  dates: number
+  /** The first path found, with SKUs and dates replaced by <SKU> and <date> so it stays short; null when none. */
+  where: string | null
+}
+
+const DATE_LIKE = /^(\d{4}-\d{2}-\d{2})(?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/
+const SKU_LIKE = /^[A-Z0-9]+(?:-[A-Z0-9]+)+$/
+/** Fields that name the night a per-night entry is for. */
+const NIGHT_FIELDS = ['date', 'night', 'day', 'checkIn', 'checkin', 'check_in', 'stayDate', 'startDate', 'arrivalDate']
+/** Fields that say something about that night: how available, or its points or price. */
+const NIGHT_VALUE_FIELDS = ['availabilityLevel', 'availability', 'level', 'available', 'status', 'pointCost', 'points', 'rentalCost', 'price', 'cost']
+/** How deep the walk goes below `data`, and how many values it looks at, so a strange answer cannot run away with it. */
+const NIGHT_DETAIL_DEPTH = 6
+const NIGHT_DETAIL_BUDGET = 200_000
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function civilDateOf(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const m = DATE_LIKE.exec(v)
+  return m ? m[1]! : null
+}
+
+function keyWords(key: string, atData: boolean): string {
+  if (civilDateOf(key) !== null) return '<date>'
+  if (atData || SKU_LIKE.test(key)) return '<SKU>'
+  return key
+}
+
+/** Walk an answer's `data` for per-night detail: keys that are dates, or arrays of entries naming a night beside a level or a price. */
+export function dvcNightDetail(json: unknown): DvcNightDetail {
+  const none: DvcNightDetail = { listsNights: false, dates: 0, where: null }
+  if (!isPlainObject(json) || !('data' in json)) return none
+  const dates = new Set<string>()
+  let where: string | null = null
+  let budget = NIGHT_DETAIL_BUDGET
+  const walk = (value: unknown, path: string, depth: number, atData: boolean): void => {
+    if (budget <= 0 || depth > NIGHT_DETAIL_DEPTH) return
+    budget -= 1
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!isPlainObject(item)) continue
+        const field = NIGHT_FIELDS.find((f) => civilDateOf(item[f]) !== null)
+        if (field !== undefined && NIGHT_VALUE_FIELDS.some((f) => f in item)) {
+          dates.add(civilDateOf(item[field])!)
+          if (where === null) where = `${path}[].${field}`
+        }
+      }
+      for (const item of value) walk(item, `${path}[]`, depth + 1, false)
+      return
+    }
+    if (!isPlainObject(value)) return
+    for (const [key, child] of Object.entries(value)) {
+      const date = civilDateOf(key)
+      const here = `${path}.${keyWords(key, atData)}`
+      if (date !== null) {
+        dates.add(date)
+        if (where === null) where = here
+      }
+      walk(child, here, depth + 1, false)
+    }
+  }
+  walk(json.data, 'data', 0, true)
+  return dates.size === 0 ? none : { listsNights: true, dates: dates.size, where }
+}
+
+/** "Lists each night: yes (31 dates, at data.<SKU>.calendar[].date)", or no. */
+export function dvcNightDetailWords(d: DvcNightDetail): string {
+  return d.listsNights
+    ? `Lists each night: yes (${d.dates} ${d.dates === 1 ? 'date' : 'dates'}, at ${d.where})`
+    : 'Lists each night: no, one level per room for the whole stay'
 }

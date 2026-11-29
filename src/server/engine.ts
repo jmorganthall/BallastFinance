@@ -422,13 +422,16 @@ import {
   dvcAvailabilitySummary,
   dvcCalendarUrl,
   dvcStayOfUrl,
-  dvcPullBlocks,
+  dvcNightDetail,
+  dvcPullPlan,
   dvcRatePerPointCents,
   parseDvcAvailability,
   parseDvcPullRun,
+  DVC_MONTH_WIDE_NIGHTS,
   DVC_PULL_FRESH_DAYS,
-  DVC_PULL_GAP_MS,
   TripDataError,
+  type DvcNightDetail,
+  type DvcPullPlan,
   type DvcAvailabilitySummary,
   type DvcKeptAnswer,
   type DvcPullRun,
@@ -5449,42 +5452,83 @@ export class Engine {
     await this.putSetting('dvc_availability_weekly_pull', on)
   }
 
-  /** What the last weekly pull did, or null before the first. */
+  /** What the last pull did, or null before the first. */
   async lastDvcPullRun(): Promise<DvcPullRun | null> {
     return parseDvcPullRun(await this.getSetting<unknown>('dvc_availability_last_run', null))
   }
 
   /**
-   * The weekly DVC pull (D72, proposed): only while the household's switch
-   * is on (and TRIP_FETCH is not off), seven nights at a time for the next
-   * 26 weeks (`dvcPullBlocks`). One request at a time, at least
-   * DVC_PULL_GAP_MS apart; a block already kept in the last
-   * DVC_PULL_FRESH_DAYS days is not asked again. The first refusal or fault
-   * stops the run, and why is kept with what it did (`DvcPullRun`), so
-   * Data collection can say it. Each answer is kept raw before it is read.
+   * Whether the newest kept month-wide answer (DVC_MONTH_WIDE_NIGHTS nights
+   * or more) lists each night (D74, proposed), read from its raw body each
+   * time and never stored. Null when no month-wide answer is kept yet, or
+   * the newest is not JSON.
    */
-  async pullDvcAvailabilityWeeks(
-    options: { fetchImpl?: typeof fetch; enabled?: boolean; wait?: (ms: number) => Promise<void>; weeks?: number } = {},
+  async dvcMonthWideNightDetail(): Promise<{ pulledOn: CivilDate; nights: number; detail: DvcNightDetail } | null> {
+    const rows = await this.db
+      .select({ id: sourcePullsTable.id, url: sourcePullsTable.url })
+      .from(sourcePullsTable)
+      .where(eq(sourcePullsTable.source, DVC_API_SOURCE))
+      .orderBy(desc(sourcePullsTable.createdAt))
+      .limit(2000)
+    const wide = rows.find((r) => {
+      const stay = dvcStayOfUrl(r.url)
+      return stay !== null && stay.nights >= DVC_MONTH_WIDE_NIGHTS
+    })
+    if (!wide) return null
+    const pull = await this.sourcePull(wide.id)
+    const stay = pull ? dvcStayOfUrl(pull.url) : null
+    if (!pull || stay === null) return null
+    try {
+      return { pulledOn: pull.pulledOn, nights: stay.nights, detail: dvcNightDetail(JSON.parse(pull.body)) }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return null
+    }
+  }
+
+  /**
+   * The pull's plan as it stands today (D74, proposed): the household's
+   * Trips horizon, a month at a time when the newest month-wide answer
+   * listed each night, else a week at a time (`dvcPullPlan`).
+   */
+  async dvcPullPlanNow(options: { listsNights?: boolean } = {}): Promise<DvcPullPlan> {
+    const listsNights = options.listsNights ?? ((await this.dvcMonthWideNightDetail())?.detail.listsNights === true)
+    return dvcPullPlan(this.today(), await this.horizonMonths(), listsNights)
+  }
+
+  /**
+   * The DVC pull (D72, D74 proposed): only while the household's switch is
+   * on (and TRIP_FETCH is not off), over the plan above, from Monday's
+   * schedule or "Pull now" (dvc-pull-runner.ts keeps two from running at
+   * once). One request at a time, the plan's gap apart; a block already
+   * kept in the last DVC_PULL_FRESH_DAYS days is not asked again. The first
+   * refusal or fault stops the run, and why is kept with what it did and how
+   * it asked (`DvcPullRun`), so Data collection can say it. Each answer is
+   * kept raw before it is read. `blocks` and `listsNights` are for tests.
+   */
+  async pullDvcAvailability(
+    options: { fetchImpl?: typeof fetch; enabled?: boolean; wait?: (ms: number) => Promise<void>; blocks?: number; listsNights?: boolean } = {},
   ): Promise<DvcPullRun> {
     const enabled = options.enabled ?? (tripFetchEnabled() && (await this.dvcAvailabilityPullOn()))
-    if (!enabled) throw new EngineError('Asking the DVC API weekly is switched off. Switch it on under Data collection first.')
+    if (!enabled) throw new EngineError('Asking the DVC API is switched off. Switch it on under Data collection first.')
     const fetchImpl = options.fetchImpl ?? fetch
     const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     const today = this.today()
-    const blocks = dvcPullBlocks(today, options.weeks)
+    const plan = await this.dvcPullPlanNow({ listsNights: options.listsNights })
+    const blocks = options.blocks === undefined ? plan.blocks : plan.blocks.slice(0, options.blocks)
     const fresh = await this.db
       .select({ url: sourcePullsTable.url })
       .from(sourcePullsTable)
       .where(and(eq(sourcePullsTable.source, DVC_API_SOURCE), gte(sourcePullsTable.pulledOn, addDays(today, -DVC_PULL_FRESH_DAYS))))
     const freshUrls = new Set(fresh.map((r) => r.url))
-    const run: DvcPullRun = { ranOn: today, blocks: blocks.length, asked: 0, kept: 0, unchanged: 0, skipped: 0, stoppedBecause: null }
+    const run: DvcPullRun = { ranOn: today, shape: plan.shape, finishedAt: null, blocks: blocks.length, asked: 0, kept: 0, unchanged: 0, skipped: 0, stoppedBecause: null }
     for (const block of blocks) {
       const url = dvcCalendarUrl(block)
       if (freshUrls.has(url)) {
         run.skipped += 1
         continue
       }
-      if (run.asked > 0) await wait(DVC_PULL_GAP_MS)
+      if (run.asked > 0) await wait(plan.gapMs)
       run.asked += 1
       try {
         const landed = await this.askAndKeepDvc(url, fetchImpl)
@@ -5496,6 +5540,7 @@ export class Engine {
         break
       }
     }
+    run.finishedAt = new Date().toISOString()
     await this.putSetting('dvc_availability_last_run', run)
     return run
   }
@@ -5552,11 +5597,12 @@ export class Engine {
     const pull = await this.sourcePull(row.id)
     if (!pull) return null
     try {
-      const read = parseDvcAvailability(JSON.parse(pull.body))
-      return { pulledOn: pull.pulledOn, url: pull.url, stay: dvcStayOfUrl(pull.url), summary: dvcAvailabilitySummary(read), read, problem: null }
+      const json: unknown = JSON.parse(pull.body)
+      const read = parseDvcAvailability(json)
+      return { pulledOn: pull.pulledOn, url: pull.url, stay: dvcStayOfUrl(pull.url), summary: dvcAvailabilitySummary(read), read, nightDetail: dvcNightDetail(json), problem: null }
     } catch (error) {
       if (!(error instanceof TripDataError) && !(error instanceof SyntaxError)) throw error
-      return { pulledOn: pull.pulledOn, url: pull.url, stay: dvcStayOfUrl(pull.url), summary: null, read: null, problem: error.message }
+      return { pulledOn: pull.pulledOn, url: pull.url, stay: dvcStayOfUrl(pull.url), summary: null, read: null, nightDetail: null, problem: error.message }
     }
   }
 

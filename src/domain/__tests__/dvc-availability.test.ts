@@ -10,6 +10,8 @@ import {
   dvcPointCostRows,
   dvcRatePerPointCents,
   dvcStayOfUrl,
+  dvcNightDetail,
+  dvcNightDetailWords,
   dvcOpennessByResort,
   parseDvcAvailability,
   parseDvcSku,
@@ -194,5 +196,49 @@ describe('how open each resort is', () => {
       { name: 'Bay Lake Tower', orlando: true, rooms: 3, open: 2, partial: 1, share: 0.67 },
       { name: 'Aulani', orlando: false, rooms: 1, open: 1, partial: 0, share: 1 },
     ])
+  })
+})
+
+describe('whether an answer lists each night (D74)', () => {
+  it('finds none in the shape seen so far: one level per room for the whole stay', () => {
+    const d = dvcNightDetail(ANSWER)
+    expect(d).toEqual({ listsNights: false, dates: 0, where: null })
+    expect(dvcNightDetailWords(d)).toBe('Lists each night: no, one level per room for the whole stay')
+    expect(dvcNightDetail(null)).toEqual({ listsNights: false, dates: 0, where: null })
+    expect(dvcNightDetail({ nights: { '2027-01-01': 'high' } })).toEqual({ listsNights: false, dates: 0, where: null })
+  })
+
+  it('finds an object keyed by night, with SKUs shortened', () => {
+    const answer = {
+      data: {
+        'BLT-STU-SV': { availabilityLevel: 'partial', nights: { '2027-01-01': { level: 'high' }, '2027-01-02': { level: 'none' } } },
+        'RVA-TSTU-PV': { availabilityLevel: 'high', nights: { '2027-01-02': { level: 'high' }, '2027-01-03T00:00:00Z': { level: 'high' } } },
+      },
+    }
+    const d = dvcNightDetail(answer)
+    expect(d).toEqual({ listsNights: true, dates: 3, where: 'data.<SKU>.nights.<date>' })
+    expect(dvcNightDetailWords(d)).toBe('Lists each night: yes (3 dates, at data.<SKU>.nights.<date>)')
+  })
+
+  it('finds an array of entries naming a night beside a level', () => {
+    const answer = {
+      data: {
+        'BLT-STU-SV': {
+          availabilityLevel: 'partial',
+          calendar: [
+            { date: '2027-01-01', availabilityLevel: 'high' },
+            { date: '2027-01-02', availabilityLevel: 'none' },
+          ],
+        },
+      },
+    }
+    expect(dvcNightDetail(answer)).toEqual({ listsNights: true, dates: 2, where: 'data.<SKU>.calendar[].date' })
+  })
+
+  it('finds data keyed by night first, and passes over dates that are not nights', () => {
+    expect(dvcNightDetail({ data: { '2027-01-01': { 'BLT-STU-SV': { availabilityLevel: 'high' } } } })).toMatchObject({ listsNights: true, dates: 1, where: 'data.<date>' })
+    // A date on its own, or in a list with nothing about the night, is not night-by-night detail.
+    const stamped = { data: { 'BLT-STU-SV': { availabilityLevel: 'high', updatedAt: '2026-11-29T10:00:00Z', notes: [{ date: '2026-11-29', by: 'system' }] } } }
+    expect(dvcNightDetail(stamped).listsNights).toBe(false)
   })
 })

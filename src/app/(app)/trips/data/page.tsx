@@ -24,12 +24,23 @@ import {
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
   testDvcApiAction,
+  testDvcApiMonthAction,
+  pullDvcNowAction,
   setDvcAvailabilityPullAction,
 } from '@/server/actions'
-import { addDays, DVC_PULL_WEEKS, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { dvcPullFailure, dvcPullRunningSince } from '@/server/dvc-pull-runner'
+import { addDays, dvcMonthTestQuery, dvcNightDetailWords, dvcPullPlanWords, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
+
+/** A moment as the household reads it: "Nov 30, 2026, 5:03 AM". */
+const at = (when: Date) =>
+  new Intl.DateTimeFormat('en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: process.env.HOUSEHOLD_TIMEZONE || 'America/Chicago',
+  }).format(when)
 
 export default async function TripsDataPage({
   searchParams,
@@ -42,10 +53,10 @@ export default async function TripsDataPage({
   }>
 }) {
   const { error, saved, month: monthParam, refreshed } = await searchParams
-  const { engine } = await requireEngine()
+  const { engine, viewer } = await requireEngine()
   const today = engine.today()
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
-  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest, dvcPullOn, dvcLastRun] = await Promise.all([
+  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest, dvcPullOn, dvcLastRun, dvcPlan, dvcMonthWide] = await Promise.all([
     engine.pendingCrowdPull(),
     engine.tripShape(),
     engine.lodgingStays(),
@@ -61,7 +72,13 @@ export default async function TripsDataPage({
     engine.latestDvcAvailability(),
     engine.dvcAvailabilityPullOn(),
     engine.lastDvcPullRun(),
+    engine.dvcPullPlanNow(),
+    engine.dvcMonthWideNightDetail(),
   ])
+  const dvcRunningSince = dvcPullRunningSince(viewer.householdId)
+  const dvcFailure = dvcPullFailure(viewer.householdId)
+  const dvcMonthTest = dvcMonthTestQuery(today)
+  const dvcUnit = dvcPlan.shape
   const dvcRate = dvcRatePerPointCents(prices)
   const dvcRows = dvcLatest && dvcLatest.read ? dvcPointCostRows(dvcLatest.read, dvcRate) : []
   const dvcOpenness = dvcLatest && dvcLatest.read ? dvcOpennessByResort(dvcLatest.read) : []
@@ -84,7 +101,7 @@ export default async function TripsDataPage({
           </li>
           <li>
             <span className="font-medium">Every Monday:</span> Disney&apos;s rates from resortings.com, while that read is on below. A rate that moved
-            more than a fifth waits here for you.
+            more than a fifth waits here for you. Then the DVC rental calendar, while that pull is on below.
           </li>
           <li>
             <span className="font-medium">The first of each month:</span> Disney&apos;s points charts, while that read is on below.
@@ -369,19 +386,45 @@ export default async function TripsDataPage({
               <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
                 Find shows how open a DVC resort&apos;s rooms looked for a trip&apos;s nights, from the answers kept here (Predicted).
                 {dvcPullOn
-                  ? ` Ballast asks every Monday morning for the next ${DVC_PULL_WEEKS} weeks, a week at a time, one request every few seconds, and skips a week it asked for in the last six days. The first refusal stops it.`
-                  : ` Switch on the weekly pull to have Ballast ask for the next ${DVC_PULL_WEEKS} weeks every Monday morning, gently; until then only the test below asks.`}
+                  ? ` Ballast asks every Monday morning for ${dvcPullPlanWords(dvcPlan)}, and skips a ${dvcUnit} it asked for in the last six days. The first refusal stops it.`
+                  : ` Switch on the pull to have Ballast ask for ${dvcPullPlanWords(dvcPlan)} every Monday morning; until then only the tests below ask.`}
               </p>
-              <form action={setDvcAvailabilityPullAction} className="mt-2 flex items-center gap-2">
-                <input type="hidden" name="on" value={dvcPullOn ? 'off' : 'on'} />
-                <button type="submit" className={secondaryButton}>
-                  {dvcPullOn ? 'Stop asking the DVC API weekly' : 'Ask the DVC API weekly'}
-                </button>
-              </form>
+              <p className="mt-1 text-xs leading-snug text-[var(--color-ink-soft)]">
+                {dvcPlan.shape === 'month'
+                  ? `It asks a month at a time because the month-wide answer kept ${dvcMonthWide ? shortDate(dvcMonthWide.pulledOn) : ''} lists each night.`
+                  : dvcMonthWide
+                    ? `It asks a week at a time because the month-wide answer kept ${shortDate(dvcMonthWide.pulledOn)} gives one level per room for the whole month, which cannot say which week is open.`
+                    : 'It asks a week at a time until a month-wide answer shows it lists each night: press Test a month below to find out.'}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <form action={setDvcAvailabilityPullAction}>
+                  <input type="hidden" name="on" value={dvcPullOn ? 'off' : 'on'} />
+                  <button type="submit" className={secondaryButton}>
+                    {dvcPullOn ? 'Stop asking the DVC API' : 'Ask the DVC API every Monday'}
+                  </button>
+                </form>
+                {dvcPullOn && dvcRunningSince === null ? (
+                  <form action={pullDvcNowAction}>
+                    <button type="submit" className={secondaryButton}>
+                      Pull now
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+              {dvcRunningSince !== null ? (
+                <p className="mt-2 text-xs leading-snug">
+                  A pull is running. It started {at(dvcRunningSince)} and asks one {dvcUnit} at a time, so it takes a few minutes. Reload this page to see
+                  what it did.
+                </p>
+              ) : null}
+              {dvcFailure !== null && dvcRunningSince === null ? (
+                <p className="mt-2 text-xs leading-snug text-[var(--color-caution)]">The last pull could not finish: {dvcFailure}</p>
+              ) : null}
               {dvcLastRun ? (
                 <p className="mt-2 text-xs leading-snug">
-                  Last run {shortDate(dvcLastRun.ranOn)}: asked {dvcLastRun.asked} of {dvcLastRun.blocks} weeks, {dvcLastRun.kept} kept, {dvcLastRun.unchanged} unchanged,{' '}
-                  {dvcLastRun.skipped} already fresh.
+                  Last run {dvcLastRun.finishedAt === null ? shortDate(dvcLastRun.ranOn) : `finished ${at(new Date(dvcLastRun.finishedAt))}`}, a{' '}
+                  {dvcLastRun.shape} at a time: asked {dvcLastRun.asked} of {dvcLastRun.blocks} {dvcLastRun.shape === 'month' ? 'months' : 'weeks'},{' '}
+                  {dvcLastRun.kept} kept, {dvcLastRun.unchanged} unchanged, {dvcLastRun.skipped} already fresh.
                   {dvcLastRun.stoppedBecause ? <span className="block text-[var(--color-caution)]">{dvcLastRun.stoppedBecause}</span> : null}
                 </p>
               ) : null}
@@ -408,6 +451,15 @@ export default async function TripsDataPage({
                 Test the DVC API
               </button>
             </form>
+            <form action={testDvcApiMonthAction} className="mt-2 flex flex-wrap items-center gap-2">
+              <button type="submit" className={secondaryButton}>
+                Test a month
+              </button>
+              <span className="text-xs leading-snug text-[var(--color-ink-soft)]">
+                Asks the {DVC_QUERY_MAX_NIGHTS} nights from {shortDate(dvcMonthTest.firstNight)} to {shortDate(dvcMonthTest.lastNight)} in one request, kept like
+                the test, to see whether a month-wide answer lists each night.
+              </span>
+            </form>
             {dvcLatest ? (
               <div className="mt-3 rounded-xl bg-[var(--color-accent-soft)] p-3 text-sm">
                 <p className="font-semibold">Last answer, kept {shortDate(dvcLatest.pulledOn)}</p>
@@ -418,6 +470,7 @@ export default async function TripsDataPage({
                       : `For ${dvcLatest.stay.nights} ${dvcLatest.stay.nights === 1 ? 'night' : 'nights'}, ${shortDate(dvcLatest.stay.firstNight)} to ${shortDate(dvcLatest.stay.lastNight)}, checking out ${shortDate(dvcLatest.stay.checkOut)}. Points and prices below are for the whole stay.`}
                   </p>
                 ) : null}
+                {dvcLatest.nightDetail ? <p className="mt-1 text-xs">{dvcNightDetailWords(dvcLatest.nightDetail)}.</p> : null}
                 {dvcLatest.summary ? (
                   <>
                     <p className="mt-1 text-xs">
