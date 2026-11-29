@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DVC_ROOM_KIND_OF,
+  DVC_ROOM_TYPES,
+  DvcSkuError,
+  TripDataError,
+  dvcAvailabilitySummary,
+  dvcCalendarUrl,
+  parseDvcAvailability,
+  parseDvcSku,
+} from '@/domain'
+
+// Hand-written from the response shape Josh's script reads: the host is not
+// reachable from the build sandbox, so these SKUs are illustrative.
+const ANSWER = {
+  data: {
+    'BLT-STU-SV-0601': { availabilityLevel: 'high', pointCost: 22, rentalCost: { standard: 484, resortCode: 'BLT' } },
+    'BLT-1BR-LV': { availabilityLevel: 'none', pointCost: 40, rentalCost: { standard: 880, resortCode: 'BLT' } },
+    'RVA-TSTU-PV': { availabilityLevel: 'low', pointCost: '14', resortCode: 'RVA', rentalCost: { standard: '308' } },
+    'AKV2-2BR-SV': { availabilityLevel: 'medium', pointCost: 56, rentalCost: { standard: 1232, resortCode: 'AKV2' } },
+    'WCC-CAB': { availabilityLevel: 'high', pointCost: 120, rentalCost: { standard: 2640, resortCode: 'WCC' } },
+    'POLYV-BUNG-LV': { availabilityLevel: 'high', pointCost: 200, rentalCost: { standard: 4400, resortCode: 'POLYV' } },
+    'XYZ-STU-SV': { availabilityLevel: 'high', pointCost: 20, rentalCost: { standard: 440, resortCode: 'XYZ' } },
+    'BCV-STU-SV': { availabilityLevel: 'high', pointCost: 20 },
+    'AUL-STU-SV': 'not a row',
+  },
+}
+
+describe('a DVC SKU', () => {
+  it('names its room type in a segment, mid-SKU or at the end', () => {
+    expect(parseDvcSku('BLT-STU-SV-0601').roomType).toBe('STU')
+    expect(parseDvcSku('WCC-CAB').roomType).toBe('CAB')
+    expect(parseDvcSku('RVA-TSTU-PV').roomType).toBe('TSTU')
+  })
+
+  it('is refused by name when the room type is not one Ballast knows, never read as UNK', () => {
+    expect(() => parseDvcSku('POLYV-BUNG-LV')).toThrow(DvcSkuError)
+    expect(() => parseDvcSku('POLYV-BUNG-LV')).toThrow(/POLYV-BUNG-LV/)
+    expect(() => parseDvcSku('STUDIO')).toThrow(DvcSkuError)
+  })
+
+  it('maps every room type to a bedrooms-or-type kind for the filter', () => {
+    for (const t of DVC_ROOM_TYPES) expect(DVC_ROOM_KIND_OF[t]).toBeDefined()
+    expect(DVC_ROOM_KIND_OF.DUO).toBe('studio')
+    expect(DVC_ROOM_KIND_OF['3BR']).toBe('3br')
+  })
+})
+
+describe('the calendar question', () => {
+  it('asks for the range, and for resorts, rooms and guests only when given', () => {
+    expect(dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08' })).toBe(
+      'https://api.keyholdervacations.com/v2/dvc/availability/calendar?startDate=2027-06-01&endDate=2027-06-08',
+    )
+    const url = new URL(dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08', resorts: ['BLT', 'RVA'], roomTypes: ['STU', '1BR'], occupancy: 4 }))
+    expect(url.searchParams.get('resorts')).toBe('BLT,RVA')
+    expect(url.searchParams.get('roomTypes')).toBe('STU,1BR')
+    expect(url.searchParams.get('occupancy')).toBe('4')
+  })
+
+  it('refuses a backwards or long range, an unknown resort and a bad guest count', () => {
+    expect(() => dvcCalendarUrl({ startDate: '2027-06-08', endDate: '2027-06-01' })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-08-01' })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08', resorts: ['XYZ'] })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08', occupancy: 0 })).toThrow(TripDataError)
+  })
+})
+
+describe('reading an answer', () => {
+  const read = parseDvcAvailability(ANSWER)
+
+  it('reads each SKU it can, with points, price and availability', () => {
+    expect(read.rows.map((r) => r.sku.sku)).toEqual(['BLT-STU-SV-0601', 'BLT-1BR-LV', 'RVA-TSTU-PV', 'AKV2-2BR-SV', 'WCC-CAB'])
+    const riviera = read.rows.find((r) => r.sku.sku === 'RVA-TSTU-PV')
+    expect(riviera).toMatchObject({ resortCode: 'RVA', points: 14, standardDollars: 308, available: true })
+    expect(read.rows.find((r) => r.sku.sku === 'BLT-1BR-LV')?.available).toBe(false)
+  })
+
+  it('lists every SKU it cannot read, with why, rather than dropping it', () => {
+    expect(read.unknown).toEqual([
+      { sku: 'POLYV-BUNG-LV', why: 'it names no room type Ballast knows' },
+      { sku: 'XYZ-STU-SV', why: 'its resort code XYZ is not one Ballast knows' },
+      { sku: 'BCV-STU-SV', why: 'it names no resort' },
+      { sku: 'AUL-STU-SV', why: 'its row is not shaped like the others' },
+    ])
+  })
+
+  it('refuses an answer with no data object', () => {
+    expect(() => parseDvcAvailability({ error: 'Forbidden' })).toThrow(TripDataError)
+    expect(() => parseDvcAvailability([])).toThrow(TripDataError)
+  })
+
+  it('sums up room types, resorts and levels for the test on Data collection', () => {
+    const s = dvcAvailabilitySummary(read)
+    expect(s.skus).toBe(9)
+    expect(s.available).toBe(4)
+    expect(s.roomTypes.map((t) => [t.roomType, t.skus, t.available])).toEqual([
+      ['STU', 1, 1],
+      ['TSTU', 1, 1],
+      ['1BR', 1, 0],
+      ['2BR', 1, 1],
+      ['CAB', 1, 1],
+    ])
+    expect(s.resorts.map((r) => r.name)).toEqual(['Animal Kingdom - Kidani Village', 'Bay Lake Tower', 'Riviera Resort', 'Wilderness Lodge - Copper Creek'])
+    expect(s.levels).toEqual(['high', 'low', 'medium', 'none'])
+    expect(s.unknown).toHaveLength(4)
+  })
+})

@@ -1425,6 +1425,20 @@ export async function pullPointChartsAction(): Promise<void> {
   backToTrips(message, 'saved=1', '#night-cost')
 }
 
+/** The DVC API test on Data collection (D72, proposed): one plain request, its answer kept raw and summed up on the page. */
+export async function testDvcApiAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const done = await tripRefusalOf(async () => {
+    const startDate = String(formData.get('start_date') ?? '')
+    const endDate = String(formData.get('end_date') ?? '')
+    assertCivilDate(startDate)
+    assertCivilDate(endDate)
+    const guests = String(formData.get('occupancy') ?? '').trim()
+    return engine.testDvcApi({ startDate, endDate, occupancy: guests === '' ? undefined : Number(guests) })
+  })
+  backToTrips(done.message, 'saved=1', '#dvc-api')
+}
+
 export async function keepPointsPullAction(): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(() => engine.keepPointsPull())
@@ -1887,6 +1901,7 @@ export async function rebuildTimelineAction(formData: FormData): Promise<void> {
 const TRIPS_PAGE_OF: Record<string, string> = {
   '#night-cost': '/trips/data',
   '#sources': '/trips/data',
+  '#dvc-api': '/trips/data',
   '#park-data': '/trips/data',
   '#school': '/trips/settings',
   '#home': '/trips/settings',

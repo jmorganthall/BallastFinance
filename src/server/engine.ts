@@ -405,6 +405,17 @@ import {
   type PointsChartPull,
   type PointsIndex,
 } from '@/domain'
+import {
+  dvcAvailabilitySummary,
+  dvcCalendarUrl,
+  parseDvcAvailability,
+  TripDataError,
+  type DvcAvailabilitySummary,
+  type DvcApiAnswer,
+  type DvcCalendarQuery,
+  type DvcLatestAnswer,
+} from '@/domain'
+import { askDvcApi, DVC_API_SOURCE } from '@/server/dvc-api'
 import { pdfBytesOfPull, pullBodyOfPdf, readPdfItems } from '@/server/pdf-items'
 import {
   cleanSimplifiNames,
@@ -5286,6 +5297,50 @@ export class Engine {
   /** Hold a read for a person to look at; nothing is a fact until they keep it. A cleared hold is false: a setting is never null. */
   async stashPointsPull(pull: PointsChartPull | null): Promise<void> {
     await this.putSetting('points_chart_pull', pull ?? false)
+  }
+
+  // -- the DVC availability calendar (D72, proposed)
+
+  /**
+   * Ask the DVC availability API once, plainly (dvc-api.ts), for a person
+   * pressing the test on Data collection. A JSON answer is kept raw before
+   * anything reads it (D64 (1)); a refusal is said, and nothing is kept, so
+   * the page shows exactly what the API did with a plain request.
+   */
+  async testDvcApi(query: DvcCalendarQuery, options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<{ pullId: string; summary: DvcAvailabilitySummary }> {
+    if (!(options.enabled ?? tripFetchEnabled())) throw new EngineError('Looking things up is switched off on this machine (TRIP_FETCH=off).')
+    const url = dvcCalendarUrl(query)
+    let answer: DvcApiAnswer
+    try {
+      answer = await askDvcApi(url, options.fetchImpl ?? fetch)
+    } catch (error) {
+      throw new EngineError(`The DVC API could not be reached: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!answer.ok) throw new EngineError(`The DVC API refused a plain request (HTTP ${answer.status}). Ballast asks only with its own name and no borrowed headers, so this is as far as it goes.`)
+    if (answer.body.trim() === '' || mediaTypeOf(answer.body) !== 'application/json') {
+      throw new EngineError(`The DVC API answered HTTP ${answer.status} with ${answer.contentType ?? 'no content type'}, not JSON, so nothing was kept.`)
+    }
+    const pullId = await this.landPull({ source: DVC_API_SOURCE, url, how: 'fetched', mediaType: 'application/json', body: answer.body, pulledOn: this.today() })
+    return { pullId, summary: dvcAvailabilitySummary(parseDvcAvailability(JSON.parse(answer.body))) }
+  }
+
+  /** The newest DVC API answer kept, read again from the raw layer, or null when there is none yet. */
+  async latestDvcAvailability(): Promise<DvcLatestAnswer | null> {
+    const [row] = await this.db
+      .select({ id: sourcePullsTable.id })
+      .from(sourcePullsTable)
+      .where(eq(sourcePullsTable.source, DVC_API_SOURCE))
+      .orderBy(desc(sourcePullsTable.createdAt))
+      .limit(1)
+    if (!row) return null
+    const pull = await this.sourcePull(row.id)
+    if (!pull) return null
+    try {
+      return { pulledOn: pull.pulledOn, url: pull.url, summary: dvcAvailabilitySummary(parseDvcAvailability(JSON.parse(pull.body))), problem: null }
+    } catch (error) {
+      if (!(error instanceof TripDataError) && !(error instanceof SyntaxError)) throw error
+      return { pulledOn: pull.pulledOn, url: pull.url, summary: null, problem: error.message }
+    }
   }
 
   /**
