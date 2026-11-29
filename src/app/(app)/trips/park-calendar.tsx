@@ -183,7 +183,7 @@ export function ParkCalendar({
                 {week.map((c, j) => (
                   <td
                     key={j}
-                    className="relative h-16 border border-[var(--color-line)] p-0 align-top sm:h-20 lg:h-24"
+                    className="relative h-16 border border-[var(--color-line)] p-0 align-top sm:h-20 lg:h-24 2xl:h-28"
                     style={c?.noSchool ? { background: 'var(--color-noschool)' } : undefined}
                   >
                     {c?.trips.slice(0, 2).map((t, row) => <TripBand key={t.id} trip={t} row={row} />)}

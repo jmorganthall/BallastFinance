@@ -93,7 +93,7 @@ function PeoplePicker({ view }: { view: ExplorerView }) {
   ]
   return (
     <details className="relative">
-      <summary className={field + ' cursor-pointer list-none'}>{partyCountWords(view.people)} ▾</summary>
+      <summary className={field + ' cursor-pointer list-none truncate'}>{partyCountWords(view.people)} ▾</summary>
       <div className={menu + ' p-4'}>
         {bands.map(([name, words, n]) => (
           <label key={name} className="flex items-center justify-between gap-3 py-1 text-sm">
@@ -120,24 +120,25 @@ export function FindSearch({ view }: { view: ExplorerView }) {
   const more = search.underCents !== null || search.definiteOnly
   return (
     <form action="/trips#explorer" method="get">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_8rem_12rem_auto]">
-        <label className="block text-xs text-[var(--color-ink-soft)]">
+      {/* Two to a row on a phone and a tablet, one row from xl; capped so the fields never stretch across a wide screen. */}
+      <div className="grid max-w-5xl grid-cols-2 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,8rem)_minmax(0,14rem)_auto]">
+        <label className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
           Leave on or after
           <input name="from" type="date" defaultValue={search.from} className={field} />
         </label>
-        <label className="block text-xs text-[var(--color-ink-soft)]">
+        <label className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
           Home by
           <input name="to" type="date" defaultValue={search.to} className={field} />
         </label>
-        <label className="block text-xs text-[var(--color-ink-soft)]">
+        <label className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
           Park days
           <input name="days" defaultValue={days} placeholder="3-4" inputMode="numeric" className={field} />
         </label>
-        <div className="block text-xs text-[var(--color-ink-soft)]">
+        <div className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
           People
           <PeoplePicker view={view} />
         </div>
-        <div className="flex items-end">
+        <div className="col-span-2 flex items-end xl:col-span-1">
           <button type="submit" className="w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)]">
             Search
           </button>
@@ -387,22 +388,27 @@ export function StartGrid({ view }: { view: ExplorerView }) {
       <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
         The cheapest whole trip leaving each day, for {partyCountWords(view.people)}, with these chips. Green is the cheapest third.
       </p>
-      <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/*
+        As many months to a row as fit at 17rem or more each: one on a phone, two on a small tablet, three on a
+        laptop, five on a 1920 screen. Each month is a container, so its days and prices grow with the month's
+        own width, not the window's.
+      */}
+      <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-x-6 gap-y-5">
         {months.map((m) => (
-          <div key={m.month}>
-            <p className="text-sm font-medium">{m.words}</p>
-            <div className="mt-1 grid grid-cols-7 gap-0.5 text-center text-[0.65rem] text-[var(--color-ink-soft)]">
+          <div key={m.month} className="@container">
+            <p className="text-sm font-medium @[22rem]:text-base">{m.words}</p>
+            <div className="mt-1 grid grid-cols-7 gap-0.5 text-center text-[0.65rem] text-[var(--color-ink-soft)] @[17rem]:text-xs">
               {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
                 <span key={i}>{d}</span>
               ))}
             </div>
             {m.weeks.map((week, wi) => (
-              <div key={wi} className="grid grid-cols-7 gap-0.5">
+              <div key={wi} className="mt-0.5 grid grid-cols-7 gap-0.5">
                 {week.map((cell, ci) =>
                   cell === null ? (
                     <span key={ci} />
                   ) : cell.price === null ? (
-                    <span key={ci} className="rounded py-1 text-center text-xs text-[var(--color-ink-soft)] opacity-50">
+                    <span key={ci} className="rounded py-1.5 text-center text-xs text-[var(--color-ink-soft)] opacity-50 @[17rem]:text-sm @[22rem]:py-2">
                       {cell.day}
                     </span>
                   ) : (
@@ -410,10 +416,10 @@ export function StartGrid({ view }: { view: ExplorerView }) {
                       key={ci}
                       href={explorerHref(search, { focus: cell.price.window })}
                       title={`Leave ${shortDate(cell.date)}: from ${formatCents(cell.price.cents)}`}
-                      className={`rounded py-1 text-center text-xs leading-tight hover:bg-[var(--color-accent-soft)] ${cell.level === null ? '' : LEVEL_CLASS[cell.level]}`}
+                      className={`flex min-h-11 flex-col justify-center rounded py-1 text-center text-xs leading-tight tabular-nums hover:bg-[var(--color-accent-soft)] @[17rem]:text-sm @[22rem]:py-2 ${cell.level === null ? '' : LEVEL_CLASS[cell.level]}`}
                     >
                       <span className="block">{cell.day}</span>
-                      <span className="block text-[0.6rem]">{gridCents(cell.price.cents)}</span>
+                      <span className="block whitespace-nowrap text-[0.65rem] tracking-tight @[17rem]:text-xs @[22rem]:text-sm">{gridCents(cell.price.cents)}</span>
                     </Link>
                   ),
                 )}
@@ -441,21 +447,22 @@ export function WindowList({ view }: { view: ExplorerView }) {
     )
   }
   return (
-    <ol className="mt-4 divide-y divide-[var(--color-line)] rounded-xl border border-[var(--color-line)]">
+    // One column, two side by side on a wide screen (read across, best first); the 1px gap over the line colour draws the dividers, and an odd last one spans both.
+    <ol className="mt-4 grid gap-px overflow-hidden rounded-xl border border-[var(--color-line)] bg-[var(--color-line)] 2xl:grid-cols-2 2xl:[&>li:last-child:nth-child(odd)]:col-span-2">
       {view.choices.map((c) => {
         const o = c.cheapest
         return (
-          <li key={`${c.window.firstParkDate}|${c.window.parkDays}`}>
+          <li key={`${c.window.firstParkDate}|${c.window.parkDays}`} className="bg-[var(--color-card)]">
             <Link
               href={explorerHref(search, { focus: { firstParkDate: c.window.firstParkDate, parkDays: c.window.parkDays } })}
-              className="flex items-start justify-between gap-4 px-4 py-3 hover:bg-[var(--color-accent-soft)]"
+              className="flex flex-col gap-1 px-4 py-3 hover:bg-[var(--color-accent-soft)] sm:flex-row sm:items-start sm:justify-between sm:gap-4"
             >
               <span className="min-w-0 text-sm">
                 <span className="block font-medium">{datesWords(c.window.startDate, c.window.endDate)}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">{c.words}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">{c.reasons.join(' · ')}</span>
               </span>
-              <span className="shrink-0 text-right">
+              <span className="sm:shrink-0 sm:text-right">
                 <span className="block text-lg font-semibold">{o.totalCents === null ? 'No price yet' : `from ${formatCents(o.totalCents)}`}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">
                   {resortWords(o.resort.resort.name)}, {CERTAINTY_WORDS[o.certainty].toLowerCase()}

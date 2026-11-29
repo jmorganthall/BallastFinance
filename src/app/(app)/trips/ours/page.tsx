@@ -34,8 +34,9 @@ export default async function TripsOursPage({
   const open = trips.filter((t) => !t.retiredAt)
   const putAway = trips.filter((t) => t.retiredAt)
 
+  // data-wide: the trips lay out three across on a wide screen instead of one narrow column.
   return (
-    <>
+    <div data-wide="">
       <TripsHeader current="ours" error={error} saved={saved} />
       <div className="mb-4 flex justify-end">
         <Link href="/trips/new" className={smallButton}>
@@ -86,6 +87,6 @@ export default async function TripsOursPage({
           </ul>
         </>
       ) : null}
-    </>
+    </div>
   )
 }

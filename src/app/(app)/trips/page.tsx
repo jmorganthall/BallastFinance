@@ -26,8 +26,9 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
   ])
   const lookedUp = /^\d+:\d+$/.test(driveParam || '') ? { miles: Number(driveParam!.split(':')[0]), minutes: Number(driveParam!.split(':')[1]) } : null
 
+  // data-wide: Find takes the screen beside the sidebar, so the price grid can show more months, bigger.
   return (
-    <>
+    <div data-wide="">
       <TripsHeader current="find" error={error} saved={saved} />
       <h2 id="explorer" className={sectionTitle + ' mt-0'}>
         Find a trip
@@ -46,7 +47,7 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
             <FindChips view={explorer} />
             <StartGrid view={explorer} />
             <WindowList view={explorer} />
-            <p className="mt-3 text-xs leading-snug text-[var(--color-ink-soft)]">
+            <p className="mt-3 max-w-[70ch] text-xs leading-snug text-[var(--color-ink-soft)]">
               Every trip fits between {shortDate(explorer.search.from)} and {shortDate(explorer.search.to)}, {explorer.search.to.slice(0, 4)}, travel days included:{' '}
               {explorer.considered} trips priced across {explorer.resorts} {explorer.resorts === 1 ? 'resort' : 'resorts'}.{' '}
               {explorer.search.sort === 'cheapest'
@@ -63,6 +64,6 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
         )}
         <DriveNotice drive={homeDrive} lookedUp={lookedUp} />
       </Card>
-    </>
+    </div>
   )
 }
