@@ -159,7 +159,7 @@ describe('points against price', () => {
 
   it("takes the household's own rate a point, or Ballast's usual one", () => {
     expect(dvcRatePerPointCents([{ key: 'dvc_per_point', label: 'DVC rental, per point', amountCents: 2_100, unit: 'per_point', asOf: '2026-11-29', sourceUrl: null }])).toBe(2_100)
-    expect(dvcRatePerPointCents([])).toBe(2_200)
+    expect(dvcRatePerPointCents([])).toBe(2_400)
   })
 
   it('knows Aulani by the code the API puts on its rows', () => {
