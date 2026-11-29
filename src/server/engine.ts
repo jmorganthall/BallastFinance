@@ -5336,10 +5336,11 @@ export class Engine {
     const pull = await this.sourcePull(row.id)
     if (!pull) return null
     try {
-      return { pulledOn: pull.pulledOn, url: pull.url, summary: dvcAvailabilitySummary(parseDvcAvailability(JSON.parse(pull.body))), problem: null }
+      const read = parseDvcAvailability(JSON.parse(pull.body))
+      return { pulledOn: pull.pulledOn, url: pull.url, summary: dvcAvailabilitySummary(read), read, problem: null }
     } catch (error) {
       if (!(error instanceof TripDataError) && !(error instanceof SyntaxError)) throw error
-      return { pulledOn: pull.pulledOn, url: pull.url, summary: null, problem: error.message }
+      return { pulledOn: pull.pulledOn, url: pull.url, summary: null, read: null, problem: error.message }
     }
   }
 

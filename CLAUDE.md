@@ -763,6 +763,11 @@ principles, and they are non-negotiable.
   Ballast does not know is listed by name, never read as a guess or "UNK".
   `DvcRoomKind` (studio, 1-3 bedroom, cabin) is what the Room filter will
   offer.
+  Points against price (Josh, Nov 29: points with a price per point is "a
+  really good cost test"): `dvcPointCostRows` divides each rental by its
+  points and prices the points at the household's "DVC rental, per point"
+  figure (Trips > Settings), `dvcPerPointSpread` gives the low, typical and
+  high price a point.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

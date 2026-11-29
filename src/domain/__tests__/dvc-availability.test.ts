@@ -6,6 +6,9 @@ import {
   TripDataError,
   dvcAvailabilitySummary,
   dvcCalendarUrl,
+  dvcPerPointSpread,
+  dvcPointCostRows,
+  dvcRatePerPointCents,
   parseDvcAvailability,
   parseDvcSku,
 } from '@/domain'
@@ -103,5 +106,32 @@ describe('reading an answer', () => {
     expect(s.resorts.map((r) => r.name)).toEqual(['Animal Kingdom - Kidani Village', 'Bay Lake Tower', 'Riviera Resort', 'Wilderness Lodge - Copper Creek'])
     expect(s.levels).toEqual(['high', 'low', 'medium', 'none'])
     expect(s.unknown).toHaveLength(4)
+  })
+})
+
+describe('points against price', () => {
+  const read = parseDvcAvailability(ANSWER)
+
+  it('divides each rental by its points and prices the points at the household rate', () => {
+    const rows = dvcPointCostRows(read, 2_100)
+    const riviera = rows.find((r) => r.sku === 'RVA-TSTU-PV')
+    expect(riviera).toMatchObject({ resortName: 'Riviera Resort', roomWords: 'Tower studio', points: 14, rentalCents: 30_800, perPointCents: 2_200, atRateCents: 29_400 })
+    expect(rows.map((r) => r.resortName)).toEqual(['Animal Kingdom - Kidani Village', 'Bay Lake Tower', 'Bay Lake Tower', 'Riviera Resort', 'Wilderness Lodge - Copper Creek'])
+  })
+
+  it('gives the spread of a point across rooms with both figures', () => {
+    expect(dvcPerPointSpread(dvcPointCostRows(read, 2_100))).toEqual({ rooms: 5, lowCents: 2_200, medianCents: 2_200, highCents: 2_200 })
+    expect(dvcPerPointSpread([])).toBeNull()
+  })
+
+  it("takes the household's own rate a point, or Ballast's usual one", () => {
+    expect(dvcRatePerPointCents([{ key: 'dvc_per_point', label: 'DVC rental, per point', amountCents: 2_100, unit: 'per_point', asOf: '2026-11-29', sourceUrl: null }])).toBe(2_100)
+    expect(dvcRatePerPointCents([])).toBe(2_200)
+  })
+
+  it('knows Aulani by the code the API puts on its rows', () => {
+    const aulani = parseDvcAvailability({ data: { 'AUL-1BR-POOL': { availabilityLevel: 'high', pointCost: 30, rentalCost: { standard: 660, resortCode: 'AULV' } } } })
+    expect(aulani.unknown).toEqual([])
+    expect(aulani.rows[0]!.resortCode).toBe('AULV')
   })
 })

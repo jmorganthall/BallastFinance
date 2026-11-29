@@ -24,7 +24,8 @@
 
 import { z } from 'zod'
 import { assertCivilDate, compareDates, toDayNumber, type CivilDate } from './dates'
-import { TripDataError } from './trip'
+import type { Cents } from './money'
+import { DEFAULT_REFERENCE_PRICES, TripDataError, type ReferencePrice } from './trip'
 
 export const DVC_API_CALENDAR_URL = 'https://api.keyholdervacations.com/v2/dvc/availability/calendar'
 
@@ -98,6 +99,8 @@ export const DVC_RESORTS: Readonly<Record<string, DvcResortInfo>> = {
   VERO: { name: 'Vero Beach', orlando: false },
   VDH: { name: 'Vero Beach', orlando: false },
   AUL: { name: 'Aulani', orlando: false },
+  // Seen in the API's own answer (Nov 29) as the resortCode on Aulani's rows.
+  AULV: { name: 'Aulani', orlando: false },
   DLT: { name: 'Disneyland Hotel Tower', orlando: false },
   GCV: { name: 'Grand Californian Villas', orlando: false },
 }
@@ -173,6 +176,8 @@ export interface DvcLatestAnswer {
   pulledOn: CivilDate
   url: string
   summary: DvcAvailabilitySummary | null
+  /** Each room read, for the points-against-price table. Null when the answer could not be read. */
+  read: DvcAvailabilityRead | null
   problem: string | null
 }
 
@@ -280,4 +285,67 @@ export function dvcAvailabilitySummary(read: DvcAvailabilityRead): DvcAvailabili
   const resorts = [...byName.values()].sort((a, b) => Number(b.orlando) - Number(a.orlando) || a.name.localeCompare(b.name))
   const levels = [...new Set(read.rows.map((r) => r.availabilityLevel))].sort()
   return { skus: read.rows.length + read.unknown.length, available: read.rows.filter((r) => r.available).length, roomTypes, resorts, levels, unknown: read.unknown }
+}
+
+// -- points against price (D72, proposed; Josh, Nov 29: "Dvc points with a
+// price per point metric is a really good cost test")
+
+/** One room as a cost test: what the API asks to rent it, against its points at the household's rate a point. */
+export interface DvcPointCostRow {
+  sku: string
+  resortName: string
+  roomType: DvcRoomType
+  roomWords: string
+  available: boolean
+  points: number | null
+  rentalCents: Cents | null
+  /** The rental price divided by its points, to the cent; null without both. */
+  perPointCents: Cents | null
+  /** Its points at the household's rate a point (Trips > Settings, "DVC rental, per point"). */
+  atRateCents: Cents | null
+}
+
+export function dvcPointCostRows(read: DvcAvailabilityRead, ratePerPointCents: Cents): DvcPointCostRow[] {
+  const rows: DvcPointCostRow[] = []
+  for (const r of read.rows) {
+    const info = DVC_RESORTS[r.resortCode]
+    if (info === undefined) continue
+    const rentalCents = r.standardDollars === null ? null : Math.round(r.standardDollars * 100)
+    const points = r.points
+    rows.push({
+      sku: r.sku.sku,
+      resortName: info.name,
+      roomType: r.sku.roomType,
+      roomWords: DVC_ROOM_TYPE_WORDS[r.sku.roomType],
+      available: r.available,
+      points,
+      rentalCents,
+      perPointCents: rentalCents === null || points === null || points <= 0 ? null : Math.round(rentalCents / points),
+      atRateCents: points === null ? null : points * ratePerPointCents,
+    })
+  }
+  return rows.sort((a, b) => a.resortName.localeCompare(b.resortName) || DVC_ROOM_TYPES.indexOf(a.roomType) - DVC_ROOM_TYPES.indexOf(b.roomType) || a.sku.localeCompare(b.sku))
+}
+
+/** The spread of price a point across rooms that have both, so one look says whether the rate holds. */
+export interface DvcPerPointSpread {
+  rooms: number
+  lowCents: Cents
+  medianCents: Cents
+  highCents: Cents
+}
+
+export function dvcPerPointSpread(rows: readonly DvcPointCostRow[]): DvcPerPointSpread | null {
+  const values = rows.flatMap((r) => (r.perPointCents === null ? [] : [r.perPointCents])).sort((a, b) => a - b)
+  if (values.length === 0) return null
+  const mid = Math.floor(values.length / 2)
+  const median = values.length % 2 === 1 ? values[mid]! : Math.round((values[mid - 1]! + values[mid]!) / 2)
+  return { rooms: values.length, lowCents: values[0]!, medianCents: median, highCents: values[values.length - 1]! }
+}
+
+/** The household's rate a point: "DVC rental, per point" in Trips > Settings, or Ballast's usual figure. */
+export function dvcRatePerPointCents(prices: readonly ReferencePrice[]): Cents {
+  const own = prices.find((p) => p.key === 'dvc_per_point')
+  const usual = DEFAULT_REFERENCE_PRICES.find((p) => p.key === 'dvc_per_point')
+  return own !== undefined ? own.amountCents : usual !== undefined ? usual.amountCents : 0
 }
