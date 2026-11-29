@@ -47,11 +47,11 @@ export function DriveNotice({
         <form action={useHomeDriveAction} className="flex flex-wrap items-end gap-2">
           <label className="block text-xs text-[var(--color-ink-soft)]">
             Miles
-            <input name="miles" inputMode="numeric" placeholder="480" className={input.replace('w-full', 'w-24')} />
+            <input name="miles" inputMode="numeric" placeholder="480" className={input.replace('w-full', 'block w-24')} />
           </label>
           <label className="block text-xs text-[var(--color-ink-soft)]">
             Hours
-            <input name="hours" inputMode="decimal" placeholder="7.5" className={input.replace('w-full', 'w-24')} />
+            <input name="hours" inputMode="decimal" placeholder="7.5" className={input.replace('w-full', 'block w-24')} />
           </label>
           <button type="submit" className={smallButton}>
             Save
