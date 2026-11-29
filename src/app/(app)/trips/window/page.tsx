@@ -85,8 +85,9 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
   const fixedCents = fixed.reduce((s, p) => s + (p.cents === null ? 0 : p.cents), 0)
   const reasons = first.reasons.filter((r) => !/in all|no price for these nights/.test(r))
 
+  // data-wide: on a wide screen the resorts take the left and the add-ons, the drive and the rest sit beside them.
   return (
-    <>
+    <div data-wide="">
       <TripsHeader current="find" error={undefined} saved={undefined} />
       <Link href={back} className="text-sm underline">
         ‹ All dates
@@ -98,81 +99,87 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
         For {partyCountWords(view.people)} · {parksWords(view.search.parks)} · {view.search.drive ? DRIVE_CHOICE_WORDS[view.search.drive].toLowerCase() : 'our usual drive'}
       </p>
 
-      <h2 className={sectionTitle}>Where to stay</h2>
-      <Card>
-        <div className="flex flex-wrap gap-2">
-          <NarrowingMenus view={view} />
-        </div>
-        <ol className="mt-4 divide-y divide-[var(--color-line)]">
-          {view.focused.map((o, i) => {
-            const sleeping = o.parts.find((p) => p.key === 'sleeping')
-            const ways = [...new Set(o.resort.ways.map((x) => TRANSPORT_WORDS[x.mode]))]
-            const where = [o.resort.area ? AREA_WORDS[o.resort.area] : null, tierWords(o.resort.resort.brand, o.resort.resort.tier), ways.length > 0 ? ways.join(', ') : null]
-              .filter((p): p is string => p !== null)
-              .join(' · ')
-            const more = i === 0 || o.totalCents === null || first.totalCents === null ? null : o.totalCents - first.totalCents
-            return (
-              <li key={o.resort.resort.id} className="flex items-start justify-between gap-4 py-3">
-                <div className="min-w-0 text-sm">
-                  <span className="block font-medium">{resortWords(o.resort.resort.name)}</span>
-                  <span className="block text-xs text-[var(--color-ink-soft)]">{where}</span>
-                  {sleeping ? <span className="block text-xs text-[var(--color-ink-soft)]">{sleeping.detail}</span> : null}
-                  {o.dvc && o.dvc.rental ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcRentalWords(o.dvc.rental)}</span> : null}
-                  {o.dvc && o.dvc.availability ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcOpenWords(o.dvc.availability)}</span> : null}
-                  <Link href={optionTripHref(o)} className={smallButton + ' mt-2 inline-block'}>
-                    Make this a trip
-                  </Link>
-                </div>
-                <div className="shrink-0 text-right">
-                  <span className="block text-lg font-semibold">{o.totalCents === null ? 'No price yet' : formatCents(o.totalCents)}</span>
-                  <span className="block text-xs text-[var(--color-ink-soft)]">{more === null ? (i === 0 ? 'cheapest' : '') : deltaWords(more)}</span>
-                  <span className="block text-xs text-[var(--color-ink-soft)]">{CERTAINTY_WORDS[o.certainty]}</span>
-                </div>
-              </li>
-            )
-          })}
-        </ol>
-        <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
-          Each total is the whole trip. Only sleeping changes between resorts; everything below is the same at each, {formatCents(fixedCents)} in all
-          {fixed.some((p) => p.cents === null) ? `, without ${fixed.filter((p) => p.cents === null).map((p) => p.label.toLowerCase()).join(' and ')}` : ''}.
-        </p>
-      </Card>
+      <div className="xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start xl:gap-x-6">
+        <section>
+          <h2 className={sectionTitle}>Where to stay</h2>
+          <Card>
+            <div className="flex flex-wrap gap-2">
+              <NarrowingMenus view={view} />
+            </div>
+            <ol className="mt-4 divide-y divide-[var(--color-line)]">
+              {view.focused.map((o, i) => {
+                const sleeping = o.parts.find((p) => p.key === 'sleeping')
+                const ways = [...new Set(o.resort.ways.map((x) => TRANSPORT_WORDS[x.mode]))]
+                const where = [o.resort.area ? AREA_WORDS[o.resort.area] : null, tierWords(o.resort.resort.brand, o.resort.resort.tier), ways.length > 0 ? ways.join(', ') : null]
+                  .filter((p): p is string => p !== null)
+                  .join(' · ')
+                const more = i === 0 || o.totalCents === null || first.totalCents === null ? null : o.totalCents - first.totalCents
+                return (
+                  <li key={o.resort.resort.id} className="flex items-start justify-between gap-4 py-3">
+                    <div className="min-w-0 text-sm">
+                      <span className="block font-medium">{resortWords(o.resort.resort.name)}</span>
+                      <span className="block text-xs text-[var(--color-ink-soft)]">{where}</span>
+                      {sleeping ? <span className="block text-xs text-[var(--color-ink-soft)]">{sleeping.detail}</span> : null}
+                      {o.dvc && o.dvc.rental ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcRentalWords(o.dvc.rental)}</span> : null}
+                      {o.dvc && o.dvc.availability ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcOpenWords(o.dvc.availability)}</span> : null}
+                      <Link href={optionTripHref(o)} className={smallButton + ' mt-2 inline-block'}>
+                        Make this a trip
+                      </Link>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <span className="block text-lg font-semibold">{o.totalCents === null ? 'No price yet' : formatCents(o.totalCents)}</span>
+                      <span className="block text-xs text-[var(--color-ink-soft)]">{more === null ? (i === 0 ? 'cheapest' : '') : deltaWords(more)}</span>
+                      <span className="block text-xs text-[var(--color-ink-soft)]">{CERTAINTY_WORDS[o.certainty]}</span>
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+            <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
+              Each total is the whole trip. Only sleeping changes between resorts; everything below is the same at each, {formatCents(fixedCents)} in all
+              {fixed.some((p) => p.cents === null) ? `, without ${fixed.filter((p) => p.cents === null).map((p) => p.label.toLowerCase()).join(' and ')}` : ''}.
+            </p>
+          </Card>
+        </section>
 
-      <h2 className={sectionTitle}>Lightning Lane and extras</h2>
-      <Card>
-        <AddOnPicker view={view} />
-        {extras.length > 0 ? (
-          <div className="mt-4 border-t border-[var(--color-line)] pt-3">
-            <PartRows parts={extras} />
-          </div>
-        ) : (
-          <p className="mt-4 border-t border-[var(--color-line)] pt-3 text-sm text-[var(--color-ink-soft)]">No Lightning Lane, Park Hopper or Memory Maker on these dates.</p>
-        )}
-      </Card>
+        <section>
+          <h2 className={sectionTitle}>Lightning Lane and extras</h2>
+          <Card>
+            <AddOnPicker view={view} />
+            {extras.length > 0 ? (
+              <div className="mt-4 border-t border-[var(--color-line)] pt-3">
+                <PartRows parts={extras} />
+              </div>
+            ) : (
+              <p className="mt-4 border-t border-[var(--color-line)] pt-3 text-sm text-[var(--color-ink-soft)]">No Lightning Lane, Park Hopper or Memory Maker on these dates.</p>
+            )}
+          </Card>
 
-      <h2 className={sectionTitle}>Getting there</h2>
-      <Card>
-        <div className="mb-3">
-          <DriveMenu view={view} />
-        </div>
-        <p className="text-sm">
-          {view.drive ? `${view.drive.miles} miles, ${hoursWords(view.drive.minutes)} each way by car. ` : 'The drive has not been looked up yet, so each travel day is a full one. '}
-          {w.roadNights > 0 ? `${w.roadNights} ${w.roadNights === 1 ? 'night' : 'nights'} on the road, counted in sleeping.` : 'No nights on the road.'}
-        </p>
-        <div className="mt-3">
-          <PartRows parts={travel} />
-        </div>
-        {view.drive ? null : (
-          <Link href="/trips#explore" className={smallButton + ' mt-3 inline-block'}>
-            Look up the drive on Find
-          </Link>
-        )}
-      </Card>
+          <h2 className={sectionTitle}>Getting there</h2>
+          <Card>
+            <div className="mb-3">
+              <DriveMenu view={view} />
+            </div>
+            <p className="text-sm">
+              {view.drive ? `${view.drive.miles} miles, ${hoursWords(view.drive.minutes)} each way by car. ` : 'The drive has not been looked up yet, so each travel day is a full one. '}
+              {w.roadNights > 0 ? `${w.roadNights} ${w.roadNights === 1 ? 'night' : 'nights'} on the road, counted in sleeping.` : 'No nights on the road.'}
+            </p>
+            <div className="mt-3">
+              <PartRows parts={travel} />
+            </div>
+            {view.drive ? null : (
+              <Link href="/trips#explore" className={smallButton + ' mt-3 inline-block'}>
+                Look up the drive on Find
+              </Link>
+            )}
+          </Card>
 
-      <h2 className={sectionTitle}>The rest of the trip</h2>
-      <Card>
-        <PartRows parts={rest} />
-      </Card>
-    </>
+          <h2 className={sectionTitle}>The rest of the trip</h2>
+          <Card>
+            <PartRows parts={rest} />
+          </Card>
+        </section>
+      </div>
+    </div>
   )
 }

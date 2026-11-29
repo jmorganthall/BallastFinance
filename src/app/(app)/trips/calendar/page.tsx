@@ -37,8 +37,9 @@ export default async function TripsCalendarPage({
   const tappedDay = isDate(dayParam) ? dayParam : null
   const calendarHref = (m: string, d?: string) => `/trips/calendar?month=${m}${d ? `&day=${d}` : ''}#calendar`
 
+  // data-wide: the month takes the screen beside the sidebar, with the tapped day's detail at its side.
   return (
-    <>
+    <div data-wide="">
       <TripsHeader current="calendar" error={error} saved={saved} />
       <h2 id="calendar" className={sectionTitle + ' mt-0'}>
         Look at the year
@@ -65,6 +66,6 @@ export default async function TripsCalendarPage({
           ) : null}
         </ParkCalendar>
       </Card>
-    </>
+    </div>
   )
 }
