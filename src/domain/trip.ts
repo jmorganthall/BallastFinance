@@ -378,7 +378,8 @@ export const DEFAULT_REFERENCE_PRICES: readonly ReferencePrice[] = [
   { key: 'theme_park_parking_per_day', label: 'Theme-park parking, per day', amountCents: 3_500, unit: 'per_day', asOf: AS_OF, sourceUrl: 'https://disneyworld.disney.go.com/guest-services/parking/' },
   { key: 'mco_ride_each_way', label: 'Ride between the airport and the resort, each way', amountCents: 4_500, unit: 'flat', asOf: AS_OF, sourceUrl: 'https://www.uber.com/global/en/r/routes/mco-to-disneys-pop-century-resort/' },
   { key: 'home_airport_parking_per_day', label: 'Home airport parking, per day', amountCents: 1_200, unit: 'per_day', asOf: AS_OF, sourceUrl: null },
-  { key: 'dvc_per_point', label: 'DVC rental, per point', amountCents: 2_200, unit: 'per_point', asOf: AS_OF, sourceUrl: 'https://bestdvcbroker.com/blog/dvc-rental-prices-2026' },
+  // What the DVC Rental Store's own calendar charged for every priced room on 2026-11-29 (the household chose it over the $22 broker average).
+  { key: 'dvc_per_point', label: 'DVC rental, per point', amountCents: 2_400, unit: 'per_point', asOf: '2026-11-29', sourceUrl: 'https://dvcrentalstore.com/guests/check-dvc-availability/' },
   { key: 'souvenirs_per_person', label: 'Souvenirs, per person', amountCents: 10_000, unit: 'per_person', asOf: AS_OF, sourceUrl: null },
   { key: 'midway_hotel_per_night', label: 'Hotel on the way, per night', amountCents: 15_000, unit: 'per_night', asOf: AS_OF, sourceUrl: null },
   { key: 'contingency_percent', label: 'Cushion, percent of the trip', amountCents: 1_000, unit: 'percent', asOf: AS_OF, sourceUrl: null },

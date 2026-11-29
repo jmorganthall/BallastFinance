@@ -249,7 +249,7 @@ describe('the default parts', () => {
 
   it('a DVC rental is points to type, due at booking but no later than a month before', () => {
     const lines = build({ lodging: 'dvc_rental' })
-    expect(byLabel(lines, 'DVC rental, per point')).toMatchObject({ quantity: 0, unitAmountCents: 2_200, dueDate: '2026-10-09' })
+    expect(byLabel(lines, 'DVC rental, per point')).toMatchObject({ quantity: 0, unitAmountCents: 2_400, dueDate: '2026-10-09' })
     // Theme-park parking applies when driving and not at a Disney resort.
     expect(byLabel(lines, 'Theme-park parking')).toMatchObject({ quantity: 4, unitAmountCents: 3_500 })
 
@@ -546,7 +546,7 @@ describe("a resort way's nights from Ballast's own figures (D71, proposed)", () 
     const charted = wayLodging({ window, grid: grid(), stayWords: "Disney's Saratoga Springs", dvcResortId: 'wdw-saratoga', points: points(nights) })
     expect(charted.dvcPoints).toBe(6 * 14)
     const dvc = byLabel(build({ lodging: 'dvc_rental' }, { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY, lodging: charted }), 'DVC rental, per point')
-    expect(dvc).toMatchObject({ quantity: 84, unitAmountCents: 2_200, note: "84 points for Disney's Saratoga Springs, from Disney's points chart" })
+    expect(dvc).toMatchObject({ quantity: 84, unitAmountCents: 2_400, note: "84 points for Disney's Saratoga Springs, from Disney's points chart" })
 
     const gap = wayLodging({ window, grid: grid(), stayWords: "Disney's Saratoga Springs", dvcResortId: 'wdw-saratoga', points: points(nights.slice(1)) })
     expect(gap.dvcPoints).toBeNull()
