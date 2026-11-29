@@ -775,6 +775,13 @@ principles, and they are non-negotiable.
   and `dvcCalendarUrl` sends `lastNight + 1`; `dvcStayOfUrl` reads the
   nights back from a kept answer's address. Points and rental prices are
   totals for the whole stay, never a night.
+  Room codes first seen in the API's answer (2BRL, 2BRLS, STUS, DSTU, TST,
+  PENT, BUN, TH, INN, HOT; `DVC_ROOM_TYPES_READ`) are read, with words that
+  are Ballast's reading and shown beside the code. `DVC_ROOM_KIND_OF` gives a
+  room a Room-filter kind only where the code spells its size (STU, 2BR);
+  the rest stay null until data confirms them. `dvcOpennessByResort` is the
+  share of a resort's rooms not at "none" for the nights asked: a Predicted
+  sign of how busy the resort is (Josh, Nov 29), never a room held.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

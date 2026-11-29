@@ -29,8 +29,14 @@ import { DEFAULT_REFERENCE_PRICES, TripDataError, type ReferencePrice } from './
 
 export const DVC_API_CALENDAR_URL = 'https://api.keyholdervacations.com/v2/dvc/availability/calendar'
 
-/** The room types a SKU can name, in the order a person would list them. */
-export const DVC_ROOM_TYPES = ['DUO', 'STU', 'TSTU', 'RSTU', '1BR', '2BR', '3BR', 'CAB'] as const
+/**
+ * The room types a SKU can name, in the order a person would list them.
+ *
+ * The first eight are read from Josh's script. The rest were first seen in
+ * the API's own answer (Nov 29); their words are Ballast's reading of the
+ * code, so the page shows each one beside its code.
+ */
+export const DVC_ROOM_TYPES = ['DUO', 'STU', 'TSTU', 'RSTU', 'TST', 'DSTU', 'STUS', 'INN', 'HOT', '1BR', '2BR', '2BRL', '2BRLS', 'PENT', 'BUN', '3BR', 'TH', 'CAB'] as const
 export type DvcRoomType = (typeof DVC_ROOM_TYPES)[number]
 
 export const DVC_ROOM_TYPE_WORDS: Record<DvcRoomType, string> = {
@@ -38,9 +44,19 @@ export const DVC_ROOM_TYPE_WORDS: Record<DvcRoomType, string> = {
   STU: 'Studio',
   TSTU: 'Tower studio',
   RSTU: 'Resort studio',
+  TST: 'Tower studio',
+  DSTU: 'Deluxe studio',
+  STUS: 'Studio',
+  INN: 'Inn room',
+  HOT: 'Hotel room',
   '1BR': '1 bedroom',
   '2BR': '2 bedroom',
+  '2BRL': '2 bedroom lock-off',
+  '2BRLS': '2 bedroom lock-off',
+  PENT: 'Penthouse',
+  BUN: 'Bungalow',
   '3BR': '3 bedroom',
+  TH: 'Treehouse',
   CAB: 'Cabin',
 }
 
@@ -57,16 +73,35 @@ export const DVC_ROOM_KIND_WORDS: Record<DvcRoomKind, string> = {
   cabin: 'Cabin',
 }
 
-export const DVC_ROOM_KIND_OF: Record<DvcRoomType, DvcRoomKind> = {
+/**
+ * Each room type's kind, only where the code itself spells it (STU is a
+ * studio, 2BR two bedrooms). A code whose size is only Ballast's reading
+ * (a penthouse, a bungalow, an inn or hotel room) has none until the data
+ * confirms it, so the Room filter never sorts a room by a guess.
+ */
+export const DVC_ROOM_KIND_OF: Record<DvcRoomType, DvcRoomKind | null> = {
   DUO: 'studio',
   STU: 'studio',
   TSTU: 'studio',
   RSTU: 'studio',
+  TST: null,
+  DSTU: 'studio',
+  STUS: 'studio',
+  INN: null,
+  HOT: null,
   '1BR': '1br',
   '2BR': '2br',
+  '2BRL': '2br',
+  '2BRLS': '2br',
+  PENT: null,
+  BUN: null,
   '3BR': '3br',
+  TH: null,
   CAB: 'cabin',
 }
+
+/** Room types read from the API's answer rather than the script: shown with their code, since their words are a reading. */
+export const DVC_ROOM_TYPES_READ: readonly DvcRoomType[] = ['TST', 'DSTU', 'STUS', 'INN', 'HOT', '2BRL', '2BRLS', 'PENT', 'BUN', 'TH']
 
 export function isDvcRoomType(s: string): s is DvcRoomType {
   return (DVC_ROOM_TYPES as readonly string[]).includes(s)
@@ -103,6 +138,8 @@ export const DVC_RESORTS: Readonly<Record<string, DvcResortInfo>> = {
   AULV: { name: 'Aulani', orlando: false },
   DLT: { name: 'Disneyland Hotel Tower', orlando: false },
   GCV: { name: 'Grand Californian Villas', orlando: false },
+  // Seen in the API's own answer (Nov 29) as the resortCode on the GCV rows.
+  GCAL: { name: 'Grand Californian Villas', orlando: false },
 }
 
 export function isDvcResortCode(s: string): boolean {
@@ -117,7 +154,8 @@ export interface DvcSku {
 
 export class DvcSkuError extends Error {}
 
-const ROOM_SEGMENT = /-(TSTU|RSTU|STU|DUO|1BR|2BR|3BR|CAB)(?:-|$)/
+// Longest codes first, so 2BRLS is not read as 2BR.
+const ROOM_SEGMENT = /-(2BRLS|2BRL|TSTU|RSTU|DSTU|STUS|STU|TST|DUO|INN|HOT|1BR|2BR|PENT|BUN|3BR|TH|CAB)(?:-|$)/
 
 /** The room type a SKU names. A SKU naming none Ballast knows is refused by name. */
 export function parseDvcSku(sku: string): DvcSku {
@@ -319,6 +357,39 @@ export function dvcAvailabilitySummary(read: DvcAvailabilityRead): DvcAvailabili
   const resorts = [...byName.values()].sort((a, b) => Number(b.orlando) - Number(a.orlando) || a.name.localeCompare(b.name))
   const levels = [...new Set(read.rows.map((r) => r.availabilityLevel))].sort()
   return { skus: read.rows.length + read.unknown.length, available: read.rows.filter((r) => r.available).length, roomTypes, resorts, levels, unknown: read.unknown }
+}
+
+// -- how open each resort is (D72, proposed; Josh, Nov 29: DVC availability
+// "is probably a good sign for those resorts about availability liklihood
+// elsewhere")
+
+/** One resort's rooms for the nights asked: how many are listed, open, and only partly open. */
+export interface DvcResortOpenness {
+  name: string
+  orlando: boolean
+  rooms: number
+  /** Not at "none". */
+  open: number
+  /** At "partial": some nights free, not all. */
+  partial: number
+  /** open / rooms, to a hundredth. A sign about the resort, never a promise of a room: Predicted. */
+  share: number
+}
+
+/** Each resort's share of rooms not fully booked, most open first. Rooms Ballast cannot read are left out of both counts. */
+export function dvcOpennessByResort(read: DvcAvailabilityRead): DvcResortOpenness[] {
+  const byName = new Map<string, DvcResortOpenness>()
+  for (const r of read.rows) {
+    const info = DVC_RESORTS[r.resortCode]
+    if (info === undefined) continue // parseDvcAvailability lets through only codes it knows
+    const entry = byName.get(info.name) ?? { name: info.name, orlando: info.orlando, rooms: 0, open: 0, partial: 0, share: 0 }
+    entry.rooms += 1
+    if (r.available) entry.open += 1
+    if (r.availabilityLevel.toLowerCase() === 'partial') entry.partial += 1
+    byName.set(info.name, entry)
+  }
+  const out = [...byName.values()].map((e) => ({ ...e, share: Math.round((e.open / e.rooms) * 100) / 100 }))
+  return out.sort((a, b) => Number(b.orlando) - Number(a.orlando) || b.share - a.share || a.name.localeCompare(b.name))
 }
 
 // -- points against price (D72, proposed; Josh, Nov 29: "Dvc points with a

@@ -25,7 +25,7 @@ import {
   typeLodgingQuoteAction,
   testDvcApiAction,
 } from '@/server/actions'
-import { addDays, DVC_QUERY_MAX_NIGHTS, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { addDays, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -61,6 +61,7 @@ export default async function TripsDataPage({
   ])
   const dvcRate = dvcRatePerPointCents(prices)
   const dvcRows = dvcLatest && dvcLatest.read ? dvcPointCostRows(dvcLatest.read, dvcRate) : []
+  const dvcOpenness = dvcLatest && dvcLatest.read ? dvcOpennessByResort(dvcLatest.read) : []
   const dvcSpread = dvcPerPointSpread(dvcRows)
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
 
@@ -402,13 +403,32 @@ export default async function TripsDataPage({
                     <ul className="mt-2 divide-y divide-[var(--color-line)] text-xs">
                       {dvcLatest.summary.roomTypes.map((t) => (
                         <li key={t.roomType} className="py-1">
-                          <span className="font-medium">{t.words}</span> ({t.roomType}): {t.skus} listed, {t.available} available
+                          <span className="font-medium">{t.words}</span> ({t.roomType}
+                          {DVC_ROOM_TYPES_READ.includes(t.roomType) ? ', read from the code' : ''}): {t.skus} listed, {t.available} available
                         </li>
                       ))}
                     </ul>
                     <p className="mt-2 text-xs">
                       Resorts: {dvcLatest.summary.resorts.map((r) => `${r.name} (${r.codes.join(', ')}, ${r.skus})${r.orlando ? '' : ', not Orlando'}`).join('; ') || 'none'}.
                     </p>
+                    {dvcOpenness.length > 0 ? (
+                      <div id="dvc-open" className="mt-3">
+                        <p className="font-semibold">How open each resort is</p>
+                        <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+                          The share of each resort&apos;s rooms not fully booked for these nights. Predicted: a sign of how busy the resort is, not a room held
+                          for you.
+                        </p>
+                        <ul className="mt-1 divide-y divide-[var(--color-line)] text-xs">
+                          {dvcOpenness.map((o) => (
+                            <li key={o.name} className="py-1">
+                              <span className="font-medium">{o.name}</span>: {o.open} of {o.rooms} rooms open ({Math.round(o.share * 100)}%)
+                              {o.partial > 0 ? `, ${o.partial} only some nights` : ''}
+                              {o.orlando ? '' : ', not Orlando'}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                     {dvcLatest.summary.unknown.length > 0 ? (
                       <div className="mt-2 text-xs text-[var(--color-caution)]">
                         <p className="font-medium">

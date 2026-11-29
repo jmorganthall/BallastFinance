@@ -10,6 +10,7 @@ import {
   dvcPointCostRows,
   dvcRatePerPointCents,
   dvcStayOfUrl,
+  dvcOpennessByResort,
   parseDvcAvailability,
   parseDvcSku,
 } from '@/domain'
@@ -43,10 +44,27 @@ describe('a DVC SKU', () => {
     expect(() => parseDvcSku('STUDIO')).toThrow(DvcSkuError)
   })
 
-  it('maps every room type to a bedrooms-or-type kind for the filter', () => {
-    for (const t of DVC_ROOM_TYPES) expect(DVC_ROOM_KIND_OF[t]).toBeDefined()
+  it('gives a room type a kind for the filter only where its code spells the size', () => {
+    for (const t of DVC_ROOM_TYPES) expect(DVC_ROOM_KIND_OF[t]).not.toBeUndefined()
     expect(DVC_ROOM_KIND_OF.DUO).toBe('studio')
     expect(DVC_ROOM_KIND_OF['3BR']).toBe('3br')
+    expect(DVC_ROOM_KIND_OF['2BRL']).toBe('2br')
+    expect(DVC_ROOM_KIND_OF.STUS).toBe('studio')
+    expect(DVC_ROOM_KIND_OF.PENT).toBeNull()
+    expect(DVC_ROOM_KIND_OF.TH).toBeNull()
+  })
+
+  it('reads the codes first seen in the API answer, longest first', () => {
+    expect(parseDvcSku('AKK-2BRL-SAV').roomType).toBe('2BRL')
+    expect(parseDvcSku('CCV-2BRLS-STD').roomType).toBe('2BRLS')
+    expect(parseDvcSku('CCV-STUS-STD').roomType).toBe('STUS')
+    expect(parseDvcSku('VDH-DSTU-GAR').roomType).toBe('DSTU')
+    expect(parseDvcSku('RR-TST-PRE').roomType).toBe('TST')
+    expect(parseDvcSku('POL-PENT-TP').roomType).toBe('PENT')
+    expect(parseDvcSku('POL-BUN-PRE').roomType).toBe('BUN')
+    expect(parseDvcSku('SS-TH-STD').roomType).toBe('TH')
+    expect(parseDvcSku('VB-INN-OCN').roomType).toBe('INN')
+    expect(parseDvcSku('AUL-HOT-STD').roomType).toBe('HOT')
   })
 })
 
@@ -148,5 +166,33 @@ describe('points against price', () => {
     const aulani = parseDvcAvailability({ data: { 'AUL-1BR-POOL': { availabilityLevel: 'high', pointCost: 30, rentalCost: { standard: 660, resortCode: 'AULV' } } } })
     expect(aulani.unknown).toEqual([])
     expect(aulani.rows[0]!.resortCode).toBe('AULV')
+  })
+})
+
+describe('the rooms and resorts first seen in the API answer', () => {
+  it('reads Grand Californian by the code the API puts on its rows', () => {
+    const read = parseDvcAvailability({ data: { 'GCV-STU-STD': { availabilityLevel: 'none', pointCost: 40, rentalCost: { standard: 960, resortCode: 'GCAL' } } } })
+    expect(read.unknown).toEqual([])
+    expect(read.rows[0]!.resortCode).toBe('GCAL')
+  })
+})
+
+describe('how open each resort is', () => {
+  it('counts rooms not at none, and partial ones, per resort, Orlando first and most open first', () => {
+    const read = parseDvcAvailability({
+      data: {
+        'BLT-STU-STD': { availabilityLevel: 'high', pointCost: 22, rentalCost: { standard: 528, resortCode: 'BLT' } },
+        'BLT-1BR-STD': { availabilityLevel: 'none', pointCost: 44, rentalCost: { standard: 1056, resortCode: 'BLT' } },
+        'BLT-2BR-STD': { availabilityLevel: 'partial', pointCost: 57, rentalCost: { standard: 1368, resortCode: 'BLT' } },
+        'SS-STU-STD': { availabilityLevel: 'low', pointCost: 18, rentalCost: { standard: 432, resortCode: 'SSR' } },
+        'AUL-STU-STD': { availabilityLevel: 'high', pointCost: 17, rentalCost: { standard: 408, resortCode: 'AULV' } },
+        'XYZ-STU-STD': { availabilityLevel: 'high', pointCost: 17, rentalCost: { standard: 408, resortCode: 'XYZ' } },
+      },
+    })
+    expect(dvcOpennessByResort(read)).toEqual([
+      { name: 'Saratoga Springs', orlando: true, rooms: 1, open: 1, partial: 0, share: 1 },
+      { name: 'Bay Lake Tower', orlando: true, rooms: 3, open: 2, partial: 1, share: 0.67 },
+      { name: 'Aulani', orlando: false, rooms: 1, open: 1, partial: 0, share: 1 },
+    ])
   })
 })
