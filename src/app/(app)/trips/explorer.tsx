@@ -455,14 +455,14 @@ export function WindowList({ view }: { view: ExplorerView }) {
           <li key={`${c.window.firstParkDate}|${c.window.parkDays}`} className="bg-[var(--color-card)]">
             <Link
               href={explorerHref(search, { focus: { firstParkDate: c.window.firstParkDate, parkDays: c.window.parkDays } })}
-              className="flex items-start justify-between gap-4 px-4 py-3 hover:bg-[var(--color-accent-soft)]"
+              className="flex flex-col gap-1 px-4 py-3 hover:bg-[var(--color-accent-soft)] sm:flex-row sm:items-start sm:justify-between sm:gap-4"
             >
               <span className="min-w-0 text-sm">
                 <span className="block font-medium">{datesWords(c.window.startDate, c.window.endDate)}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">{c.words}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">{c.reasons.join(' · ')}</span>
               </span>
-              <span className="shrink-0 text-right">
+              <span className="sm:shrink-0 sm:text-right">
                 <span className="block text-lg font-semibold">{o.totalCents === null ? 'No price yet' : `from ${formatCents(o.totalCents)}`}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">
                   {resortWords(o.resort.resort.name)}, {CERTAINTY_WORDS[o.certainty].toLowerCase()}
