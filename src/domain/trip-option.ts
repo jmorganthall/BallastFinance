@@ -44,9 +44,13 @@ import { priceWords, windowPriceOnGrid, type NightGrid, type PriceCertainty, typ
 import type { ThemePark } from './park-day-plan'
 import { PARK_LABELS } from './trip-plan'
 import {
+  AREA_WORDS,
   AREAS,
+  narrowResorts,
   TIERS,
+  tierWords,
   TRANSPORT_MODES,
+  TRANSPORT_WORDS,
   type Brand,
   type PlacedResort,
   type ResortArea,
@@ -69,7 +73,7 @@ import {
   type TripVehicle,
 } from './trip'
 import { ADD_ON_PARKS, hopsFor, LIGHTNING_LANE_WORDS, type TripAddOns, type UsualTraveler } from './trip-party'
-import { parseParkDays, shapeWords } from './trip-shape'
+import { exploreTripName, parseParkDays, shapeCode, shapeWords, type TripShape } from './trip-shape'
 import { BEST_WEEKS_SHOWN, scoresOf, type WeekWeights } from './trip-when'
 
 // ---------------------------------------------------------------- the search
@@ -78,7 +82,7 @@ import { BEST_WEEKS_SHOWN, scoresOf, type WeekWeights } from './trip-when'
 export const EXPLORER_MAX_MONTHS = 18
 
 /**
- * One search, read from the address (`/trips?from=…&to=…&parks=3-4&area=…`)
+ * One search, read from the address (`/trips?from=…&to=…&days=3-4&area=…`)
  * and never saved. The whole trip, travel days included, fits between
  * `from` and `to`; picking a range exactly a trip long asks for the best
  * resorts for those dates.
@@ -130,7 +134,7 @@ export function explorerSearchFrom(
   if (compareDates(to, from) <= 0) throw new TripDataError('The last day comes after the first.')
   if (compareDates(to, addMonths(defaults.today, EXPLORER_MAX_MONTHS)) > 0) throw new TripDataError(`The search reaches ${EXPLORER_MAX_MONTHS} months out at most.`)
 
-  const parkDays = params.parks?.trim() ? parseParkDays(params.parks) : defaults.parkDays
+  const parkDays = params.days?.trim() ? parseParkDays(params.days) : defaults.parkDays
   if (!parkDays) throw new TripDataError('Park days are a number or a range, like 3 or 3-4.')
 
   const narrowing: ResortNarrowing = {}
@@ -383,7 +387,15 @@ export interface ExplorerResult {
   excludedByBlackout: number
   excludedByPrice: number
   excludedByCertainty: number
+  /** Resorts the narrowing keeps. */
   resorts: number
+  /**
+   * Each resort's cheapest whole trip in the dates, under the same filters
+   * but before the narrowing, so a chip can say what it costs you.
+   */
+  bestByResort: Record<string, Cents>
+  /** The cheapest whole trip among the resorts kept; null when none is priced. */
+  bestCents: Cents | null
 }
 
 /**
@@ -393,6 +405,8 @@ export interface ExplorerResult {
  */
 export function exploreOptions(input: ExplorerInput): ExplorerResult {
   const { search } = input
+  const keptIds = new Set(narrowResorts(input.stays.map((s) => s.resort), search.narrowing).map((r) => r.resort.id))
+  const kept = input.stays.filter((s) => keptIds.has(s.resort.resort.id)).length
   const measured = input.stays.length === 0 ? [] : measureWindowsInRange(input)
   const inDates = measured.filter((m) => compareDates(m.endDate, search.to) <= 0)
   const eligible = inDates.filter((m) => !m.blackedOut)
@@ -410,25 +424,30 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   }
 
   const options: Omit<TripOption, 'score' | 'reasons'>[] = []
+  const bestByResort: Record<string, Cents> = {}
   let excludedByPrice = 0
   let excludedByCertainty = 0
   for (const m of eligible) {
     const { blackedOut: _, ...window } = m
     const fixed = fixedFor(m.parkDays, m.days.length)
     for (const stay of input.stays) {
+      const id = stay.resort.resort.id
+      const isKept = keptIds.has(id)
       const price = windowPriceOnGrid(m, stay.grid, input.roadNightCents)
       const sleeping = sleepingPart(price)
       const parts = [sleeping, ...fixed]
       const known = parts.filter((p) => p.cents !== null)
       const totalCents = sleeping.cents === null ? null : known.reduce((s, p) => s + p.cents!, 0)
       if (search.definiteOnly && sleeping.certainty !== 'definite') {
-        excludedByCertainty += 1
+        if (isKept) excludedByCertainty += 1
         continue
       }
       if (search.underCents !== null && (totalCents === null || totalCents > search.underCents)) {
-        excludedByPrice += 1
+        if (isKept) excludedByPrice += 1
         continue
       }
+      if (totalCents !== null && (bestByResort[id] === undefined || totalCents < bestByResort[id]!)) bestByResort[id] = totalCents
+      if (!isKept) continue
       options.push({
         window,
         resort: stay.resort,
@@ -464,14 +483,17 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     input.limit ?? BEST_WEEKS_SHOWN,
   ).map(({ startDate: _s, endDate: _e, ...o }) => o)
 
+  const priced = options.filter((o) => o.totalCents !== null).map((o) => o.totalCents!)
   return {
     top,
     windows: inDates.length,
-    considered: eligible.length * input.stays.length,
+    considered: eligible.length * kept,
     excludedByBlackout: inDates.length - eligible.length,
     excludedByPrice,
     excludedByCertainty,
-    resorts: input.stays.length,
+    resorts: kept,
+    bestByResort,
+    bestCents: priced.length > 0 ? Math.min(...priced) : null,
   }
 }
 
@@ -512,3 +534,137 @@ export function explorerEconomy(vehicle: TripVehicle | null): TripFuelEconomy {
   if (!vehicle) return { state: 'no_car' }
   return tripFuelEconomy({ source: 'vehicle', vehicleId: vehicle.id, seats: DEFAULT_CAR_SEATS }, vehicle)
 }
+
+// ---------------------------------------------------------------- narrowing
+
+/** Where a search goes: the address that asks for it, on the Trips page. */
+export function explorerHref(search: ExplorerSearch, narrowing: ResortNarrowing = search.narrowing): string {
+  const q = new URLSearchParams()
+  q.set('from', search.from)
+  q.set('to', search.to)
+  q.set('days', search.parkDays.min === search.parkDays.max ? `${search.parkDays.min}` : `${search.parkDays.min}-${search.parkDays.max}`)
+  if (narrowing.brands) q.set('brand', narrowing.brands.join(','))
+  if (narrowing.areas) q.set('area', narrowing.areas.join(','))
+  if (narrowing.tiers) q.set('tier', narrowing.tiers.join(','))
+  if (narrowing.modes) q.set('way', narrowing.modes.join(','))
+  if (narrowing.resortIds) q.set('resort', narrowing.resortIds.join(','))
+  if (search.underCents !== null) q.set('under', `${search.underCents / 100}`)
+  if (search.definiteOnly) q.set('definite', '1')
+  return `/trips?${q.toString()}#explorer`
+}
+
+export type ChipDimension = 'area' | 'tier' | 'way'
+
+/** One narrowing chip: what it keeps, and what the cheapest trip costs with it on against now. */
+export interface NarrowingChip {
+  dimension: ChipDimension
+  value: string
+  words: string
+  on: boolean
+  /** Resorts it keeps, with the rest of the narrowing. */
+  resorts: number
+  /** The cheapest trip with this chip on, less the cheapest now; null while either has no price, or when the chip is on. */
+  deltaCents: Cents | null
+  /** The search with the chip turned on (just this one in its row) or, when on, off. */
+  href: string
+}
+
+/** The narrowing with one row set to just `value`, or with the row off when `value` is null. */
+function withRow(n: ResortNarrowing, dimension: ChipDimension, value: string | null): ResortNarrowing {
+  const out: ResortNarrowing = { ...n }
+  if (dimension === 'area') {
+    if (value === null) delete out.areas
+    else out.areas = AREAS.filter((a) => a === value)
+  } else if (dimension === 'tier') {
+    if (value === null) delete out.tiers
+    else out.tiers = ALL_TIERS.filter((t) => t === value)
+  } else if (value === null) delete out.modes
+  else out.modes = TRANSPORT_MODES.filter((m) => m === value)
+  return out
+}
+
+function rowOf(n: ResortNarrowing, dimension: ChipDimension): readonly string[] | undefined {
+  return dimension === 'area' ? n.areas : dimension === 'tier' ? n.tiers : n.modes
+}
+
+function cheapest(placed: readonly PlacedResort[], n: ResortNarrowing, best: Readonly<Record<string, Cents>>): { resorts: number; cents: Cents | null } {
+  const kept = narrowResorts(placed, n)
+  const figures = kept.map((r) => best[r.resort.id]).filter((c): c is Cents => c !== undefined)
+  return { resorts: kept.length, cents: figures.length > 0 ? Math.min(...figures) : null }
+}
+
+/**
+ * The chips under a search, Google Flights style: each area, tier and way to
+ * the parks, with the cheapest trip it leaves against the cheapest now, from
+ * the prices already worked out. One chip per row is on at a time; tapping
+ * an on chip turns its row off. Chips that would keep no resort are left out.
+ */
+export function narrowingChips(
+  search: ExplorerSearch,
+  placed: readonly PlacedResort[],
+  best: Readonly<Record<string, Cents>>,
+): NarrowingChip[] {
+  const now = cheapest(placed, search.narrowing, best).cents
+  const rows: { dimension: ChipDimension; values: readonly string[]; words: (v: string) => string }[] = [
+    { dimension: 'area', values: AREAS, words: (v) => AREA_WORDS[v as ResortArea] },
+    { dimension: 'tier', values: TIERS.disney, words: (v) => tierWords('disney', v as ResortTier) },
+    { dimension: 'way', values: TRANSPORT_MODES, words: (v) => TRANSPORT_WORDS[v as TransportMode] },
+  ]
+  const chips: NarrowingChip[] = []
+  for (const row of rows) {
+    const current = rowOf(search.narrowing, row.dimension)
+    for (const value of row.values) {
+      const on = current !== undefined && current.length === 1 && current[0] === value
+      const withIt = withRow(search.narrowing, row.dimension, value)
+      const without = withRow(search.narrowing, row.dimension, null)
+      const theirs = cheapest(placed, withIt, best)
+      if (theirs.resorts === 0) continue
+      chips.push({
+        dimension: row.dimension,
+        value,
+        words: row.words(value),
+        on,
+        resorts: theirs.resorts,
+        deltaCents: on || theirs.cents === null || now === null ? null : theirs.cents - now,
+        href: explorerHref(search, on ? without : withIt),
+      })
+    }
+  }
+  return chips
+}
+
+/** What the explorer screen gets: the ranking, the search it answers, and the chips under it. */
+export interface ExplorerView extends ExplorerResult {
+  search: ExplorerSearch
+  shape: TripShape
+  /** Universal resorts the narrowing would keep, left out until there is park data and a price source for them. */
+  universalLeftOut: boolean
+  /** The car the drive is priced in; null when none is clear. */
+  vehicle: TripVehicle | null
+  chips: NarrowingChip[]
+}
+
+/** "+$412", "−$80" or "same", for a chip. */
+export function deltaWords(cents: Cents): string {
+  if (cents === 0) return 'same'
+  return `${cents > 0 ? '+' : '−'}${formatCents(Math.abs(cents)).replace(/\.00$/, '')}`
+}
+
+/** What "Make this a trip" starts: the dates laid out, named for the month and the resort. */
+export function optionTripHref(o: Pick<TripOption, 'window' | 'resort'>): string {
+  const name = `${exploreTripName(o.window)}, ${o.resort.resort.name.replace(/^Disney's\s+/, '')}`
+  return `/trips?start=${o.window.startDate}&end=${o.window.endDate}&layout=${shapeCode(o.window)}&name=${encodeURIComponent(name)}#new-trip`
+}
+
+/** The search with one row of chips off, for its "Any" chip. */
+export function explorerRowOffHref(search: ExplorerSearch, dimension: ChipDimension): string {
+  return explorerHref(search, withRow(search.narrowing, dimension, null))
+}
+
+/** Whether a row of chips is narrowing the search now. */
+export function explorerRowOn(search: ExplorerSearch, dimension: ChipDimension): boolean {
+  return rowOf(search.narrowing, dimension) !== undefined
+}
+
+export const CHIP_ROW_WORDS: Record<ChipDimension, string> = { area: 'Area', tier: 'Tier', way: 'Way to the parks' }
+export const CHIP_ROWS: readonly ChipDimension[] = ['area', 'tier', 'way']

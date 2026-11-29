@@ -40,6 +40,7 @@ import {
 import { readerEnabled } from '@/server/reader'
 import {
   addDays,
+  TripDataError,
   crowdPullSummary,
   dollarsForInput,
   easyStretchField,
@@ -77,6 +78,7 @@ import { PartyFields } from './party-fields'
 import { CarFields } from './car-fields'
 import { ParkCalendar } from './park-calendar'
 import { ExploreSection } from './explore'
+import { ExplorerSection } from './explorer'
 
 export const dynamic = 'force-dynamic'
 
@@ -147,6 +149,16 @@ export default async function TripsPage({
     parks?: string
     stay?: string
     drive?: string
+    from?: string
+    to?: string
+    days?: string
+    brand?: string
+    area?: string
+    tier?: string
+    way?: string
+    resort?: string
+    under?: string
+    definite?: string
   }>
 }) {
   const {
@@ -162,6 +174,7 @@ export default async function TripsPage({
     parks: parksParam,
     stay: stayParam,
     drive: driveParam,
+    ...explorerParams
   } = await searchParams
   const { engine } = await requireEngine()
   const [trips, prices, home, blackouts, today, daysOff, schoolYears, calendarSources, pendingCalendar, horizonMonths, weekWeights, outlookUrl, waitParkNames, pendingCrowds, carOptions] =
@@ -191,8 +204,10 @@ export default async function TripsPage({
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
   // Explore (D55): the park days asked for in the address, else the family's usual; its ranking shades the strip and numbers the month.
   const parkDays = parseParkDays(parksParam)
-  const [explored, homeDrive, lodgingPull, quotes, stays, lodgingPullOn, pointsPull, pointsPullOn, usualParty, addOns] = await Promise.all([
+  // The trip explorer (D68): whole trips by car, every Disney resort, narrowed by the chips in the address. A search it can't read says why in its own section.
+  const [explored, explorer, homeDrive, lodgingPull, quotes, stays, lodgingPullOn, pointsPull, pointsPullOn, usualParty, addOns] = await Promise.all([
     engine.explore({ parkDays, stay: stayParam ?? null }),
+    engine.exploreOptions(explorerParams).catch((e: unknown) => (e instanceof TripDataError ? e.message : Promise.reject(e))),
     engine.homeDrive(),
     engine.pendingLodgingPull(),
     engine.lodgingQuotes(),
@@ -328,6 +343,22 @@ export default async function TripsPage({
       </h2>
       <Card>
         <ExploreSection result={explored} parks={parkDays ? parksParam!.trim() : null} drive={homeDrive} lookedUp={lookedUp} judged={weightsSentence(weekWeights)} />
+      </Card>
+
+      <h2 id="explorer" className={sectionTitle}>
+        Trip explorer
+      </h2>
+      <Card>
+        {typeof explorer === 'string' ? (
+          <div>
+            <Problem>{explorer}</Problem>
+            <Link href="/trips#explorer" className={smallButton + ' mt-3 inline-block'}>
+              Start the search over
+            </Link>
+          </div>
+        ) : (
+          <ExplorerSection view={explorer} />
+        )}
       </Card>
 
       {/* Wide screens: the calendar across the page, the rest in columns (D48). */}
