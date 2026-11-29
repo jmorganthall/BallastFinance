@@ -22,7 +22,13 @@ import {
   optionTripHref,
   partyCosts,
   travelCost,
+  NO_ADD_ON_CHANGE,
+  addOnsChanged,
+  changeAddOn,
+  windowChoices,
+  withAddOns,
   type ExplorerInput,
+  type ExplorerSearch,
 } from '../trip-option'
 
 const TODAY = '2026-10-31'
@@ -40,7 +46,17 @@ const price = (key: string): number => DEFAULT_REFERENCE_PRICES.find((p) => p.ke
 describe('the search, from the address', () => {
   it('is tomorrow to the horizon in the usual shape when the address says nothing', () => {
     const s = explorerSearchFrom({}, DEFAULTS)
-    expect(s).toEqual({ from: '2026-11-01', to: '2027-10-31', parkDays: { min: 3, max: 4 }, narrowing: {}, underCents: null, definiteOnly: false })
+    expect(s).toEqual({
+      from: '2026-11-01',
+      to: '2027-10-31',
+      parkDays: { min: 3, max: 4 },
+      narrowing: {},
+      underCents: null,
+      definiteOnly: false,
+      sort: 'best',
+      addOns: NO_ADD_ON_CHANGE,
+      focus: null,
+    })
   })
 
   it('reads dates, park days, the chips and a ceiling', () => {
@@ -159,7 +175,7 @@ describe('the options, ranked', () => {
     costOf: (date): NightCost => ({ date, winner: { level: certainty, cents, asOf: TODAY, source: 'test', basis: null }, stale: false, disagrees: null }),
   })
   const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
-    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false },
+    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null },
     stays: [
       { resort: resort('dear', 'Dear Resort'), grid: grid('Dear Resort', 600_00) },
       { resort: resort('cheap', 'Cheap Resort'), grid: grid('Cheap Resort', 200_00) },
@@ -271,7 +287,17 @@ describe('the options, ranked', () => {
     })
 
     it('writes the search back into the address', () => {
-      const s = { from: '2027-03-01', to: '2027-03-31', parkDays: { min: 3, max: 4 }, narrowing: { areas: ['epcot' as const], modes: ['skyliner' as const] }, underCents: 6000_00, definiteOnly: true }
+      const s: ExplorerSearch = {
+        from: '2027-03-01',
+        to: '2027-03-31',
+        parkDays: { min: 3, max: 4 },
+        narrowing: { areas: ['epcot'], modes: ['skyliner'] },
+        underCents: 6000_00,
+        definiteOnly: true,
+        sort: 'best',
+        addOns: NO_ADD_ON_CHANGE,
+        focus: null,
+      }
       expect(explorerHref(s)).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&way=skyliner&under=6000&definite=1#explorer')
       expect(explorerRowOffHref(s, 'way')).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&under=6000&definite=1#explorer')
       expect(explorerSearchFrom({ from: s.from, to: s.to, days: '3-4', area: 'epcot', way: 'skyliner', under: '6000', definite: '1' }, DEFAULTS)).toEqual(s)
@@ -289,6 +315,80 @@ describe('the options, ranked', () => {
       const href = optionTripHref(o)
       expect(href).toContain(`start=${o.window.startDate}&end=${o.window.endDate}&layout=`)
       expect(decodeURIComponent(href)).toMatch(/name=Disney, \w{3} \d{4}, Pop Century Resort#new-trip$/)
+    })
+  })
+
+  describe('dates first, then the resort (Find, Google Flights style)', () => {
+    it('lists sets of dates, each with its cheapest resort and how many fit, none overlapping', () => {
+      const r = exploreOptions(input())
+      expect(r.choices.length).toBeGreaterThan(0)
+      for (const c of r.choices) {
+        expect(c.cheapest.resort.resort.id).toBe('cheap')
+        expect(c.resorts).toBe(2)
+        expect(c.reasons.join(' ')).not.toMatch(/in all/)
+      }
+      for (const [i, a] of r.choices.entries()) for (const b of r.choices.slice(i + 1)) expect(a.window.endDate < b.window.startDate || b.window.endDate < a.window.startDate).toBe(true)
+      expect(r.choices.map((c) => c.score)).toEqual([...r.choices.map((c) => c.score)].sort((a, b) => a - b))
+      expect(r.focused).toEqual([])
+    })
+
+    it('orders by the whole trip on Cheapest', () => {
+      const r = exploreOptions(input({ search: { ...input().search, parkDays: { min: 3, max: 4 }, sort: 'cheapest' } }))
+      const totals = r.choices.map((c) => c.cheapest.totalCents!)
+      expect(totals).toEqual([...totals].sort((a, b) => a - b))
+      // Fewer park days cost less, so the cheapest are the three-day trips.
+      expect(r.choices[0]!.window.parkDays).toBe(3)
+    })
+
+    it('opens one set of dates with every resort, cheapest first, even past the last day searched', () => {
+      const first = exploreOptions(input()).choices[0]!.window
+      const focus = { firstParkDate: first.firstParkDate, parkDays: first.parkDays }
+      const r = exploreOptions(input({ search: { ...input().search, to: first.firstParkDate, focus } }))
+      expect(r.focused.map((o) => o.resort.resort.id)).toEqual(['cheap', 'dear'])
+      expect(r.focused.every((o) => o.window.startDate === first.startDate && o.window.endDate === first.endDate)).toBe(true)
+      expect(r.choices).toEqual([])
+      expect(r.windows).toBe(1)
+    })
+
+    it('reads a search\'s own add-ons and lays them over the usual ones', () => {
+      const s = explorerSearchFrom({ ll: 'mk-premier,ep-none', hop: 'everyone', mm: 'off' }, DEFAULTS)
+      expect(s.addOns).toEqual({ lightningLane: { magic_kingdom: 'premier', epcot: 'none' }, parkHopper: 'everyone', memoryMaker: false })
+      const usual: TripAddOns = { ...DEFAULT_TRIP_ADD_ONS, lightningLane: { ...DEFAULT_TRIP_ADD_ONS.lightningLane, epcot: 'multi_pass' } }
+      expect(withAddOns(usual, s.addOns)).toEqual({
+        memoryMaker: false,
+        parkHopper: 'everyone',
+        lightningLane: { magic_kingdom: 'premier', epcot: 'none', hollywood_studios: 'none', animal_kingdom: 'none' },
+      })
+      expect(() => explorerSearchFrom({ ll: 'mk-gold' }, DEFAULTS)).toThrow(/Lightning Lane choice/)
+      expect(() => explorerSearchFrom({ mm: 'yes' }, DEFAULTS)).toThrow(/on or off/)
+    })
+
+    it('drops a change that sets an add-on back to the usual', () => {
+      const changed = changeAddOn(NO_ADD_ON_CHANGE, DEFAULT_TRIP_ADD_ONS, { park: 'epcot', lightningLane: 'multi_pass' })
+      expect(addOnsChanged(changed)).toBe(true)
+      expect(changeAddOn(changed, DEFAULT_TRIP_ADD_ONS, { park: 'epcot', lightningLane: 'none' })).toEqual(NO_ADD_ON_CHANGE)
+      expect(changeAddOn(NO_ADD_ON_CHANGE, DEFAULT_TRIP_ADD_ONS, { memoryMaker: DEFAULT_TRIP_ADD_ONS.memoryMaker })).toEqual(NO_ADD_ON_CHANGE)
+    })
+
+    it('prices the whole search with its add-ons', () => {
+      const usual = exploreOptions(input()).choices[0]!.cheapest
+      const premier = exploreOptions(input({ costs: { ...input().costs, addOns: withAddOns(DEFAULT_TRIP_ADD_ONS, { ...NO_ADD_ON_CHANGE, lightningLane: { magic_kingdom: 'premier' } }) } }))
+        .choices[0]!.cheapest
+      expect(premier.totalCents! - usual.totalCents!).toBe(3 * price('ll_premier_per_person_per_day'))
+    })
+
+    it('writes opened dates and add-ons into the address and reads them back', () => {
+      const s: ExplorerSearch = {
+        ...input().search,
+        sort: 'cheapest',
+        addOns: { lightningLane: { animal_kingdom: 'multi_pass' }, parkHopper: null, memoryMaker: true },
+        focus: { firstParkDate: '2026-11-12', parkDays: 3 },
+      }
+      const href = explorerHref(s)
+      expect(href).toBe('/trips/window?from=2026-11-01&to=2026-11-30&days=3&sort=cheapest&ll=ak-multi&mm=on&park=2026-11-12&pd=3')
+      expect(explorerSearchFrom(Object.fromEntries(new URLSearchParams(href.split('?')[1])), DEFAULTS)).toEqual(s)
+      expect(explorerHref(s, { focus: null })).toBe('/trips?from=2026-11-01&to=2026-11-30&days=3&sort=cheapest&ll=ak-multi&mm=on#explorer')
+      expect(windowChoices([], 'best', 10)).toEqual([])
     })
   })
 })

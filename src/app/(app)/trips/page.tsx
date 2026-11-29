@@ -1,56 +1,36 @@
 /**
- * Trips, Find (PRD §16, D68 proposed): the trip explorer's search and its
- * options first, then the best times to go in the family's shape. The other
- * jobs each have their own page under the tabs (shared.tsx).
+ * Trips, Find (PRD §16, D68 proposed), Google Flights style: one search
+ * bar, Best or Cheapest, dropdown chips, and the best sets of dates first,
+ * each with the cheapest resort that fits it. A tap opens the dates
+ * (/trips/window) to pick the resort, Lightning Lane and the rest. The
+ * other jobs each have their own page under the tabs (shared.tsx).
  */
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card, Problem } from '@/components/ui'
-import { weightsSentence, parseParkDays, TripDataError } from '@/domain'
-import { ExploreSection } from './explore'
-import { ExplorerSection } from './explorer'
+import { weightsSentence, shortDate, TripDataError } from '@/domain'
+import { DriveNotice } from './explore'
+import { FindChips, FindSearch, WindowList } from './explorer'
 import { sectionTitle, smallButton, TripsHeader } from './shared'
 
 export const dynamic = 'force-dynamic'
 
-export default async function TripsFindPage({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    error?: string
-    saved?: string
-    parks?: string
-    stay?: string
-    drive?: string
-    from?: string
-    to?: string
-    days?: string
-    brand?: string
-    area?: string
-    tier?: string
-    way?: string
-    resort?: string
-    under?: string
-    definite?: string
-  }>
-}) {
-  const { error, saved, parks: parksParam, stay: stayParam, drive: driveParam, ...explorerParams } = await searchParams
+export default async function TripsFindPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const { error, saved, drive: driveParam, ...params } = await searchParams
   const { engine } = await requireEngine()
-  // Explore (D55): the park days asked for in the address, else the family's usual. The trip explorer (D68) prices whole trips by car, every Disney resort, narrowed by the chips in the address; a search it can't read says why in its own section.
-  const parkDays = parseParkDays(parksParam)
-  const [explored, explorer, homeDrive, weekWeights] = await Promise.all([
-    engine.explore({ parkDays, stay: stayParam ?? null }),
-    engine.exploreOptions(explorerParams).catch((e: unknown) => (e instanceof TripDataError ? e.message : Promise.reject(e))),
+  // Find lists dates; opened dates live on their own page, so a focus in the address is dropped here.
+  const [explorer, homeDrive, weekWeights] = await Promise.all([
+    engine.exploreOptions({ ...params, park: undefined, pd: undefined }).catch((e: unknown) => (e instanceof TripDataError ? e.message : Promise.reject(e))),
     engine.homeDrive(),
     engine.weekWeights(),
   ])
-  const lookedUp = /^\d+:\d+$/.test(driveParam ?? '') ? { miles: Number(driveParam!.split(':')[0]), minutes: Number(driveParam!.split(':')[1]) } : null
+  const lookedUp = /^\d+:\d+$/.test(driveParam || '') ? { miles: Number(driveParam!.split(':')[0]), minutes: Number(driveParam!.split(':')[1]) } : null
 
   return (
     <>
       <TripsHeader current="find" error={error} saved={saved} />
       <h2 id="explorer" className={sectionTitle + ' mt-0'}>
-        Trip explorer
+        Find a trip
       </h2>
       <Card>
         {typeof explorer === 'string' ? (
@@ -61,15 +41,26 @@ export default async function TripsFindPage({
             </Link>
           </div>
         ) : (
-          <ExplorerSection view={explorer} />
+          <>
+            <FindSearch view={explorer} />
+            <FindChips view={explorer} />
+            <WindowList view={explorer} />
+            <p className="mt-3 text-xs leading-snug text-[var(--color-ink-soft)]">
+              Every trip fits between {shortDate(explorer.search.from)} and {shortDate(explorer.search.to)}, {explorer.search.to.slice(0, 4)}, travel days included:{' '}
+              {explorer.considered} trips priced across {explorer.resorts} {explorer.resorts === 1 ? 'resort' : 'resorts'}.{' '}
+              {explorer.search.sort === 'cheapest'
+                ? 'Cheapest is the whole trip, so fewer park days come first.'
+                : `Best weighs what sleeping costs against trips with the same park days. ${weightsSentence(weekWeights)}`}{' '}
+              Tickets, Lightning Lane, food and the drive cost the same whatever the week; usual figures are predicted.
+              {explorer.vehicle ? ` Fuel is priced for the ${explorer.vehicle.name}.` : ' No car with miles per gallon yet, so fuel is left out.'}
+              {explorer.excludedByBlackout > 0 ? ` ${explorer.excludedByBlackout} left out for days we cannot go.` : ''}
+              {explorer.excludedByPrice > 0 ? ` ${explorer.excludedByPrice} over the ceiling.` : ''}
+              {explorer.excludedByCertainty > 0 ? ` ${explorer.excludedByCertainty} without definite prices.` : ''}
+              {explorer.universalLeftOut ? ' Universal resorts are left out until Ballast has their park data and prices.' : ''}
+            </p>
+          </>
         )}
-      </Card>
-
-      <h2 id="explore" className={sectionTitle}>
-        Best times to go
-      </h2>
-      <Card>
-        <ExploreSection result={explored} parks={parkDays ? parksParam!.trim() : null} drive={homeDrive} lookedUp={lookedUp} judged={weightsSentence(weekWeights)} />
+        <DriveNotice drive={homeDrive} lookedUp={lookedUp} />
       </Card>
     </>
   )
