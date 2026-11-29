@@ -36,7 +36,8 @@
  * could spend.
  */
 
-import { addDays, addMonths, assertCivilDate, compareDates, type CivilDate } from './dates'
+import { addDays, addMonths, assertCivilDate, compareDates, weekdayOf, type CivilDate } from './dates'
+import { monthLabel } from './park-data'
 import { measureWindows, pickTop, windowReasons, type MeasuredWindow, type MeasureInput } from './explore'
 import type { Cents } from './money'
 import { formatCents } from './money'
@@ -69,6 +70,7 @@ import {
   type LightningLaneChoice,
   type ReferencePrice,
   type Trip,
+  type TravelerBand,
   type TripFuelEconomy,
   type TripVehicle,
 } from './trip'
@@ -80,7 +82,7 @@ import {
   type TripAddOns,
   type UsualTraveler,
 } from './trip-party'
-import { exploreTripName, parseParkDays, shapeCode, shapeWords, type TripShape } from './trip-shape'
+import { exploreTripName, parseParkDays, shapeCode, shapeWords, type DriveLegs, type TripShape } from './trip-shape'
 import { BEST_WEEKS_SHOWN, scoresOf, type WeekWeights } from './trip-when'
 
 // ---------------------------------------------------------------- the search
@@ -109,6 +111,90 @@ export interface ExplorerSearch {
   addOns: AddOnChange
   /** One set of dates to open, by its first park day and park days; null on Find. */
   focus: WindowKey | null
+  /** Who goes, by Disney's bands, Google Flights' passenger count; null is the usual party. */
+  people: PartyCount | null
+  /** Only these parks: park days, Lightning Lane and how busy are read at them alone; null is all four. */
+  parks: ThemePark[] | null
+  /** How to drive: straight through, a night on the way down, or one each way; null is the family's shape. */
+  drive: DriveChoice | null
+}
+
+/** How many go in each of Disney's bands. */
+export interface PartyCount {
+  adults: number
+  /** 3 to 9. */
+  children: number
+  /** Under 3: no ticket. */
+  infants: number
+}
+
+/** The party a search with nobody usual starts from, as Google Flights starts from one passenger. */
+export const DEFAULT_PARTY_COUNT: PartyCount = { adults: 2, children: 0, infants: 0 }
+
+export type DriveChoice = 'straight' | 'up' | 'both'
+export const DRIVE_CHOICES: readonly DriveChoice[] = ['straight', 'up', 'both']
+export const DRIVE_CHOICE_WORDS: Record<DriveChoice, string> = {
+  straight: 'Straight through',
+  up: 'A night on the way down',
+  both: 'A night each way',
+}
+
+/** The legs a drive choice lays out. */
+export function driveLegs(choice: DriveChoice | null): DriveLegs | null {
+  if (choice === null) return null
+  if (choice === 'straight') return { down: 'full', home: 'full' }
+  if (choice === 'up') return { down: 'split', home: 'full' }
+  return { down: 'split', home: 'split' }
+}
+
+/** The count of a party, by band. */
+export function partyCount(party: readonly Pick<UsualTraveler, 'band'>[]): PartyCount {
+  const h = headCount(party.map((t) => ({ name: '', band: t.band })))
+  return { adults: h.adults, children: h.children, infants: h.infants }
+}
+
+/**
+ * The party a search prices: the usual one, or, with a count said, the
+ * usual people band by band (names and Park Hopper kept) with others added
+ * or dropped to make the count. An empty usual party with no count is two
+ * adults.
+ */
+export function partyFor(count: PartyCount | null, usual: readonly UsualTraveler[]): UsualTraveler[] {
+  const want = count ?? (usual.length > 0 ? null : DEFAULT_PARTY_COUNT)
+  if (want === null) return [...usual]
+  const out: UsualTraveler[] = []
+  const bands: [TravelerBand, number, string][] = [
+    ['adult', want.adults, 'Adult'],
+    ['child', want.children, 'Child'],
+    ['infant', want.infants, 'Under 3'],
+  ]
+  for (const [band, n, word] of bands) {
+    const theirs = usual.filter((t) => t.band === band)
+    for (let i = 0; i < n; i++) out.push(theirs[i] ?? { name: `${word} ${i + 1}`, band, parkHopper: false })
+  }
+  return out
+}
+
+/** "2 adults, 1 child", for the People button. */
+export function partyCountWords(c: PartyCount): string {
+  const parts = [plural(c.adults, 'adult', 'adults')]
+  if (c.children > 0) parts.push(plural(c.children, 'child', 'children'))
+  if (c.infants > 0) parts.push(`${c.infants} under 3`)
+  return parts.join(', ')
+}
+
+/** At most this many in each band: a family, not a tour group. */
+export const PARTY_BAND_MAX = 9
+
+function countFrom(params: Readonly<Record<string, string | undefined>>): PartyCount | null {
+  const raw = [params.adults, params.kids, params.under3]
+  if (raw.every((r) => r === undefined || r.trim() === '')) return null
+  const [adults, children, infants] = raw.map((r) => (r === undefined || r.trim() === '' ? 0 : Number(r))) as [number, number, number]
+  for (const n of [adults, children, infants]) {
+    if (!Number.isInteger(n) || n < 0 || n > PARTY_BAND_MAX) throw new TripDataError(`Each kind of guest is a whole number from 0 to ${PARTY_BAND_MAX}.`)
+  }
+  if (adults < 1) throw new TripDataError('A trip needs at least one adult.')
+  return { adults, children, infants }
 }
 
 export type ExplorerSort = 'best' | 'cheapest'
@@ -261,7 +347,36 @@ export function explorerSearchFrom(
     if (compareDates(firstParkDate, addMonths(defaults.today, EXPLORER_MAX_MONTHS)) > 0) throw new TripDataError(`The search reaches ${EXPLORER_MAX_MONTHS} months out at most.`)
     focus = { firstParkDate, parkDays: n }
   }
-  return { from, to, parkDays, narrowing, underCents, definiteOnly: params.definite === '1', sort, addOns: addOnChangeFrom(params), focus }
+  const parks = listOf(params.parks, ADD_ON_PARKS.map((p) => PARK_CODES[p]), 'park, like mk')
+  let drive: DriveChoice | null = null
+  if (params.stop?.trim()) {
+    drive = DRIVE_CHOICES.find((c) => c === params.stop!.trim()) ?? null
+    if (drive === null) throw new TripDataError('The drive is straight, up or both.')
+  }
+  return {
+    from,
+    to,
+    parkDays,
+    narrowing,
+    underCents,
+    definiteOnly: params.definite === '1',
+    sort,
+    addOns: addOnChangeFrom(params),
+    focus,
+    people: countFrom(params),
+    parks: parks ? ADD_ON_PARKS.filter((p) => parks.includes(PARK_CODES[p])) : null,
+    drive,
+  }
+}
+
+/**
+ * The address's values as one string each: a form with ticks sends a key
+ * once per tick (`tier=deluxe&tier=moderate`), which reads as a list.
+ */
+export function flatParams(params: Readonly<Record<string, string | readonly string[] | undefined>>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(params)) out[k] = typeof v === 'string' || v === undefined ? v : v.join(',')
+  return out
 }
 
 // ---------------------------------------------------------------- the parts
@@ -291,6 +406,8 @@ export interface FixedCostInput {
   drive: DriveEstimate | null
   gasPrice: GasPrice | null
   economy: TripFuelEconomy
+  /** Only these parks get park days; absent or null is all four. */
+  parks?: readonly ThemePark[] | null
 }
 
 function usualPart(
@@ -352,11 +469,17 @@ export function travelCost(input: Pick<FixedCostInput, 'drive' | 'gasPrice' | 'e
  * each park n / 4 times, and the days left over at the parks whose choice
  * costs most (see the top of this file).
  */
-export function lightningLaneParks(parkDays: number, addOns: TripAddOns, perDayCents: (choice: LightningLaneChoice) => Cents): ThemePark[] {
+export function lightningLaneParks(
+  parkDays: number,
+  addOns: TripAddOns,
+  perDayCents: (choice: LightningLaneChoice) => Cents,
+  among: readonly ThemePark[] = ADD_ON_PARKS,
+): ThemePark[] {
+  const pool = among.length > 0 ? among : ADD_ON_PARKS
   const parks: ThemePark[] = []
-  for (let round = 0; round < Math.floor(parkDays / ADD_ON_PARKS.length); round++) parks.push(...ADD_ON_PARKS)
-  const left = parkDays % ADD_ON_PARKS.length
-  const dearest = [...ADD_ON_PARKS].sort((a, b) => perDayCents(addOns.lightningLane[b]) - perDayCents(addOns.lightningLane[a]) || ADD_ON_PARKS.indexOf(a) - ADD_ON_PARKS.indexOf(b))
+  for (let round = 0; round < Math.floor(parkDays / pool.length); round++) parks.push(...pool)
+  const left = parkDays % pool.length
+  const dearest = [...pool].sort((a, b) => perDayCents(addOns.lightningLane[b]) - perDayCents(addOns.lightningLane[a]) || ADD_ON_PARKS.indexOf(a) - ADD_ON_PARKS.indexOf(b))
   parks.push(...dearest.slice(0, left))
   return parks
 }
@@ -365,7 +488,7 @@ export function lightningLaneParks(parkDays: number, addOns: TripAddOns, perDayC
  * Everything but sleeping and the drive, for a number of park days and a
  * trip of `tripDays` days: the same for every resort and every week.
  */
-export function partyCosts(input: Pick<FixedCostInput, 'party' | 'addOns' | 'referencePrices'>, parkDays: number, tripDays: number): CostPart[] {
+export function partyCosts(input: Pick<FixedCostInput, 'party' | 'addOns' | 'referencePrices' | 'parks'>, parkDays: number, tripDays: number): CostPart[] {
   const prices = new Map(input.referencePrices.map((p) => [p.key, p]))
   const heads = headCount(input.party)
   const parts: CostPart[] = []
@@ -404,13 +527,14 @@ export function partyCosts(input: Pick<FixedCostInput, 'party' | 'addOns' | 'ref
     const multi = prices.get('ll_multi_pass_per_person_per_day')
     const premier = prices.get('ll_premier_per_person_per_day')
     const perDay = (c: LightningLaneChoice): Cents => (c === 'multi_pass' ? (multi?.amountCents ?? 0) : c === 'premier' ? (premier?.amountCents ?? 0) : 0)
-    const parks = lightningLaneParks(parkDays, input.addOns, perDay)
+    const pool = input.parks && input.parks.length > 0 ? input.parks : ADD_ON_PARKS
+    const parks = lightningLaneParks(parkDays, input.addOns, perDay, pool)
     const paid = parks.filter((p) => input.addOns.lightningLane[p] !== 'none')
     if (paid.length > 0) {
       const missing = paid.some((p) => (input.addOns.lightningLane[p] === 'multi_pass' ? !multi : !premier))
       const choices = new Set(paid.map((p) => input.addOns.lightningLane[p]))
       const used = [choices.has('multi_pass') ? multi : undefined, choices.has('premier') ? premier : undefined].filter((p): p is ReferencePrice => p !== undefined)
-      const exact = parkDays % ADD_ON_PARKS.length === 0 || new Set(ADD_ON_PARKS.map((p) => input.addOns.lightningLane[p])).size === 1
+      const exact = parkDays % pool.length === 0 || new Set(pool.map((p) => input.addOns.lightningLane[p])).size === 1
       parts.push({
         key: 'lightning_lane',
         label: 'Lightning Lane',
@@ -506,6 +630,93 @@ export interface ExplorerResult {
   choices: WindowChoice[]
   /** When the search opens one set of dates: every resort kept for it, cheapest first. */
   focused: TripOption[]
+  /**
+   * Google Flights' price calendar: for each day a trip can leave on, the
+   * cheapest whole trip that fits every pick, and the dates it is.
+   */
+  byStart: Record<CivilDate, StartPrice>
+}
+
+/** The cheapest trip leaving on one day, under the search's picks. */
+export interface StartPrice {
+  cents: Cents
+  window: WindowKey
+}
+
+/** The cheapest priced option leaving on each day. */
+export function cheapestByStart(options: readonly Pick<TripOption, 'window' | 'totalCents'>[]): Record<CivilDate, StartPrice> {
+  const out: Record<CivilDate, StartPrice> = {}
+  for (const o of options) {
+    if (o.totalCents === null) continue
+    const have = out[o.window.startDate]
+    if (have === undefined || o.totalCents < have.cents) {
+      out[o.window.startDate] = { cents: o.totalCents, window: { firstParkDate: o.window.firstParkDate, parkDays: o.window.parkDays } }
+    }
+  }
+  return out
+}
+
+/** A price small enough for a calendar cell: "$412", "$4.2k". */
+export function gridCents(cents: Cents): string {
+  const dollars = Math.round(cents / 100)
+  return dollars < 1000 ? `$${dollars}` : `$${(dollars / 1000).toFixed(1).replace(/\.0$/, '')}k`
+}
+
+/** How a start's price sits among the rest on the grid, Google Flights' green for the low third. */
+export type StartLevel = 'low' | 'typical' | 'high'
+
+/** One day on Find's date grid: the cheapest trip leaving that day under the picks, if any. */
+export interface StartCell {
+  date: CivilDate
+  day: number
+  price: StartPrice | null
+  level: StartLevel | null
+}
+
+/** A month of Find's date grid, Sunday first; days outside the search are null. */
+export interface StartMonth {
+  month: string
+  words: string
+  weeks: (StartCell | null)[][]
+}
+
+/**
+ * Find's date grid: every day from `from` to `to` with the cheapest trip
+ * leaving that day, laid out month by month. The low third of the prices
+ * shown is low, the top third high, as Google Flights shades its calendar.
+ */
+export function startMonths(byStart: Readonly<Record<CivilDate, StartPrice>>, from: CivilDate, to: CivilDate): StartMonth[] {
+  const prices = Object.values(byStart)
+    .map((p) => p.cents)
+    .sort((a, b) => a - b)
+  const lowTo = prices[Math.floor((prices.length - 1) / 3)]
+  const highFrom = prices[Math.ceil(((prices.length - 1) * 2) / 3)]
+  const levelOf = (cents: Cents): StartLevel => {
+    if (lowTo === undefined || highFrom === undefined || lowTo === highFrom) return 'typical'
+    if (cents <= lowTo) return 'low'
+    if (cents >= highFrom) return 'high'
+    return 'typical'
+  }
+  const months: StartMonth[] = []
+  let first = `${from.slice(0, 7)}-01` as CivilDate
+  while (compareDates(first, to) <= 0) {
+    const month = first.slice(0, 7)
+    const cells: (StartCell | null)[] = Array.from({ length: weekdayOf(first) }, () => null)
+    for (let d = first; d.slice(0, 7) === month; d = addDays(d, 1)) {
+      if (compareDates(d, from) < 0 || compareDates(d, to) > 0) {
+        cells.push(null)
+        continue
+      }
+      const price = byStart[d] === undefined ? null : byStart[d]!
+      cells.push({ date: d, day: Number(d.slice(8)), price, level: price === null ? null : levelOf(price.cents) })
+    }
+    while (cells.length % 7 !== 0) cells.push(null)
+    const weeks: (StartCell | null)[][] = []
+    for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7))
+    months.push({ month, words: monthLabel(month), weeks })
+    first = addMonths(first, 1)
+  }
+  return months
 }
 
 /**
@@ -581,7 +792,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     const key = `${parkDays}|${tripDays}`
     let parts = fixedByShape.get(key)
     if (!parts) {
-      parts = [...travel, ...partyCosts(input.costs, parkDays, tripDays)]
+      parts = [...travel, ...partyCosts({ ...input.costs, parks: search.parks }, parkDays, tripDays)]
       fixedByShape.set(key, parts)
     }
     return parts
@@ -661,19 +872,22 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     bestCents: priced.length > 0 ? Math.min(...priced) : null,
     choices: search.focus ? [] : windowChoices(scored, search.sort, input.limit ?? BEST_WEEKS_SHOWN),
     focused,
+    byStart: search.focus ? {} : cheapestByStart(scored),
   }
 }
 
 /** Windows that start in the dates; whether each ends in them is checked after shaping. */
 function measureWindowsInRange(input: ExplorerInput): MeasuredWindow[] {
   const f = input.search.focus
+  // The search's parks and drive shape every window, so each price and rank follows the picks.
+  const picked = { ...input, parks: input.search.parks, legs: driveLegs(input.search.drive) }
   if (f) {
     // A trip starts on its first park day or up to two days before it.
-    return measureWindows({ ...input, parkDays: { min: f.parkDays, max: f.parkDays }, from: addDays(f.firstParkDate, -3), lastStart: f.firstParkDate }).filter(
+    return measureWindows({ ...picked, parkDays: { min: f.parkDays, max: f.parkDays }, from: addDays(f.firstParkDate, -3), lastStart: f.firstParkDate }).filter(
       (m) => m.firstParkDate === f.firstParkDate && m.parkDays === f.parkDays,
     )
   }
-  return measureWindows({ ...input, parkDays: input.search.parkDays, from: input.search.from, lastStart: input.search.to })
+  return measureWindows({ ...picked, parkDays: input.search.parkDays, from: input.search.from, lastStart: input.search.to })
 }
 
 /** "$3,412 in all, $1,206 to sleep" or what is missing. */
@@ -731,6 +945,13 @@ function laterParams(search: ExplorerSearch): [string, string][] {
   if (ll.length > 0) out.push(['ll', ll.join(',')])
   if (search.addOns.parkHopper !== null) out.push(['hop', search.addOns.parkHopper])
   if (search.addOns.memoryMaker !== null) out.push(['mm', search.addOns.memoryMaker ? 'on' : 'off'])
+  if (search.people) {
+    out.push(['adults', `${search.people.adults}`])
+    out.push(['kids', `${search.people.children}`])
+    out.push(['under3', `${search.people.infants}`])
+  }
+  if (search.parks) out.push(['parks', search.parks.map((p) => PARK_CODES[p]).join(',')])
+  if (search.drive) out.push(['stop', search.drive])
   if (search.focus) {
     out.push(['park', search.focus.firstParkDate])
     out.push(['pd', `${search.focus.parkDays}`])
@@ -743,7 +964,10 @@ function laterParams(search: ExplorerSearch): [string, string][] {
  * dates opened (`/trips/window`) when the search has a focus. Anything not
  * changed carries over, so a chip keeps the rest of the search.
  */
-export function explorerHref(search: ExplorerSearch, change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus'>> = {}): string {
+export function explorerHref(
+  search: ExplorerSearch,
+  change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus' | 'people' | 'parks' | 'drive'>> = {},
+): string {
   const s: ExplorerSearch = { ...search, ...change }
   const q = new URLSearchParams()
   q.set('from', s.from)
@@ -769,21 +993,28 @@ export interface NarrowingChip {
   resorts: number
   /** The cheapest trip with this chip on, less the cheapest now; null while either has no price, or when the chip is on. */
   deltaCents: Cents | null
-  /** The search with the chip turned on (just this one in its row) or, when on, off. */
+  /** The cheapest trip with just this chip on in its row, the rest of the picks kept; null with no price. */
+  fromCents: Cents | null
+  /** The search with this chip added to its row or, when on, taken out of it. */
   href: string
 }
 
 /** The narrowing with one row set to just `value`, or with the row off when `value` is null. */
 function withRow(n: ResortNarrowing, dimension: ChipDimension, value: string | null): ResortNarrowing {
+  return withRowValues(n, dimension, value === null ? [] : [value])
+}
+
+/** The narrowing with one row set to `values`, in the row's own order; none is the row off. */
+function withRowValues(n: ResortNarrowing, dimension: ChipDimension, values: readonly string[]): ResortNarrowing {
   const out: ResortNarrowing = { ...n }
   if (dimension === 'area') {
-    if (value === null) delete out.areas
-    else out.areas = AREAS.filter((a) => a === value)
+    if (values.length === 0) delete out.areas
+    else out.areas = AREAS.filter((a) => values.includes(a))
   } else if (dimension === 'tier') {
-    if (value === null) delete out.tiers
-    else out.tiers = ALL_TIERS.filter((t) => t === value)
-  } else if (value === null) delete out.modes
-  else out.modes = TRANSPORT_MODES.filter((m) => m === value)
+    if (values.length === 0) delete out.tiers
+    else out.tiers = ALL_TIERS.filter((t) => values.includes(t))
+  } else if (values.length === 0) delete out.modes
+  else out.modes = TRANSPORT_MODES.filter((m) => values.includes(m))
   return out
 }
 
@@ -799,9 +1030,10 @@ function cheapest(placed: readonly PlacedResort[], n: ResortNarrowing, best: Rea
 
 /**
  * The chips under a search, Google Flights style: each area, tier and way to
- * the parks, with the cheapest trip it leaves against the cheapest now, from
- * the prices already worked out. One chip per row is on at a time; tapping
- * an on chip turns its row off. Chips that would keep no resort are left out.
+ * the parks, with the cheapest trip it leaves, from the prices already
+ * worked out. A row takes several picks, as Google Flights takes several
+ * airlines: Deluxe and Moderate keeps both and leaves Value out. Chips that
+ * would keep no resort are left out.
  */
 export function narrowingChips(
   search: ExplorerSearch,
@@ -816,21 +1048,22 @@ export function narrowingChips(
   ]
   const chips: NarrowingChip[] = []
   for (const row of rows) {
-    const current = rowOf(search.narrowing, row.dimension)
+    const current = rowOf(search.narrowing, row.dimension) ?? []
     for (const value of row.values) {
-      const on = current !== undefined && current.length === 1 && current[0] === value
-      const withIt = withRow(search.narrowing, row.dimension, value)
-      const without = withRow(search.narrowing, row.dimension, null)
-      const theirs = cheapest(placed, withIt, best)
-      if (theirs.resorts === 0) continue
+      const on = current.includes(value)
+      const alone = cheapest(placed, withRow(search.narrowing, row.dimension, value), best)
+      if (alone.resorts === 0) continue
+      const toggled = withRowValues(search.narrowing, row.dimension, on ? current.filter((v) => v !== value) : [...current, value])
+      const after = cheapest(placed, toggled, best)
       chips.push({
         dimension: row.dimension,
         value,
         words: row.words(value),
         on,
-        resorts: theirs.resorts,
-        deltaCents: on || theirs.cents === null || now === null ? null : theirs.cents - now,
-        href: explorerHref(search, { narrowing: on ? without : withIt }),
+        resorts: alone.resorts,
+        deltaCents: on || after.cents === null || now === null ? null : after.cents - now,
+        fromCents: alone.cents,
+        href: explorerHref(search, { narrowing: toggled }),
       })
     }
   }
@@ -854,6 +1087,9 @@ export interface ExplorerView extends ExplorerResult {
   /** Guests who need a ticket: everyone but under 3. */
   guests: number
   drive: DriveEstimate | null
+  /** Who this search prices, by band, and who usually goes. */
+  people: PartyCount
+  usualPeople: PartyCount
 }
 
 /** "+$412", "−$80" or "same", for a chip. */
@@ -880,3 +1116,23 @@ export function explorerRowOn(search: ExplorerSearch, dimension: ChipDimension):
 
 export const CHIP_ROW_WORDS: Record<ChipDimension, string> = { area: 'Area', tier: 'Tier', way: 'Way to the parks' }
 export const CHIP_ROWS: readonly ChipDimension[] = ['area', 'tier', 'way']
+/** Each row's key in the address. */
+export const CHIP_ROW_PARAM: Record<ChipDimension, string> = { area: 'area', tier: 'tier', way: 'way' }
+
+/**
+ * Every key and value of a search's address but those named, for a form
+ * that sets them itself and keeps the rest of the search (a dropdown of
+ * ticks and Apply, or the search bar).
+ */
+export function explorerParamsWithout(search: ExplorerSearch, drop: readonly string[]): [string, string][] {
+  const href = explorerHref(search)
+  const q = new URLSearchParams(href.slice(href.indexOf('?') + 1).replace(/#.*$/, ''))
+  return [...q.entries()].filter(([k]) => !drop.includes(k))
+}
+
+/** The parks a search keeps, in words: "Magic Kingdom only", "Magic Kingdom and EPCOT", or "All parks". */
+export function parksWords(parks: readonly ThemePark[] | null): string {
+  if (!parks || parks.length === 0 || parks.length === ADD_ON_PARKS.length) return 'All parks'
+  const names = parks.map((p) => PARK_LABELS[p])
+  return names.length === 1 ? `${names[0]} only` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}

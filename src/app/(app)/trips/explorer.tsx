@@ -14,26 +14,36 @@ import {
   addOnsChanged,
   CERTAINTY_WORDS,
   changeAddOn,
+  CHIP_ROW_PARAM,
   CHIP_ROW_WORDS,
   CHIP_ROWS,
-  deltaWords,
+  DRIVE_CHOICE_WORDS,
+  DRIVE_CHOICES,
   EXPLORER_SORT_WORDS,
   EXPLORER_SORTS,
-  explorerExtraParams,
   explorerHref,
+  explorerParamsWithout,
   explorerRowOffHref,
   explorerRowOn,
   formatCents,
+  gridCents,
   LIGHTNING_LANE_WORDS,
   NO_ADD_ON_CHANGE,
+  PARK_CODES,
   PARK_HOPPER_WORDS,
   PARK_LABELS,
+  parksWords,
+  PARTY_BAND_MAX,
+  partyCountWords,
   shortDate,
+  startMonths,
   weekdayName,
   type CostPart,
+  type DriveChoice,
   type ExplorerView,
   type LightningLaneChoice,
   type ParkHopperChoice,
+  type StartLevel,
 } from '@/domain'
 
 const chip = 'rounded-full border px-3 py-1 text-sm'
@@ -56,14 +66,59 @@ export function resortWords(name: string): string {
   return name.replace(/^Disney's\s+/, '')
 }
 
-/** The search bar: dates, park days and Search, with the ceiling and Definite tucked under More. */
+/** Where a chip's form goes: the opened dates stay opened, Find stays on Find. */
+function formAction(view: ExplorerView): string {
+  return view.search.focus ? '/trips/window' : '/trips#explorer'
+}
+
+/** The rest of the search as hidden fields, for a form that sets `drop` itself. */
+function Kept({ view, drop }: { view: ExplorerView; drop: readonly string[] }) {
+  return (
+    <>
+      {explorerParamsWithout(view.search, drop).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+    </>
+  )
+}
+
+/** Who goes, Google Flights' passenger count: adults, children 3 to 9 and under 3, starting from who usually goes. */
+function PeoplePicker({ view }: { view: ExplorerView }) {
+  const bands: [string, string, number][] = [
+    ['adults', 'Adults', view.people.adults],
+    ['kids', 'Children, 3 to 9', view.people.children],
+    ['under3', 'Under 3', view.people.infants],
+  ]
+  return (
+    <details className="relative">
+      <summary className={field + ' cursor-pointer list-none'}>{partyCountWords(view.people)} ▾</summary>
+      <div className={menu + ' p-4'}>
+        {bands.map(([name, words, n]) => (
+          <label key={name} className="flex items-center justify-between gap-3 py-1 text-sm">
+            {words}
+            <input name={name} type="number" min={name === 'adults' ? 1 : 0} max={PARTY_BAND_MAX} defaultValue={n} className={field + ' mt-0 w-20'} />
+          </label>
+        ))}
+        <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
+          Who usually goes: {partyCountWords(view.usualPeople)}, under{' '}
+          <Link href="/trips/preferences#usual-party" className="underline">
+            Preferences
+          </Link>
+          . Press Search to price these people.
+        </p>
+      </div>
+    </details>
+  )
+}
+
+/** The search bar: dates, park days, people and Search, with the ceiling and Definite tucked under More. */
 export function FindSearch({ view }: { view: ExplorerView }) {
   const { search } = view
   const days = search.parkDays.min === search.parkDays.max ? `${search.parkDays.min}` : `${search.parkDays.min}-${search.parkDays.max}`
   const more = search.underCents !== null || search.definiteOnly
   return (
     <form action="/trips#explorer" method="get">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_8rem_auto]">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_8rem_12rem_auto]">
         <label className="block text-xs text-[var(--color-ink-soft)]">
           Leave on or after
           <input name="from" type="date" defaultValue={search.from} className={field} />
@@ -76,6 +131,10 @@ export function FindSearch({ view }: { view: ExplorerView }) {
           Park days
           <input name="days" defaultValue={days} placeholder="3-4" inputMode="numeric" className={field} />
         </label>
+        <div className="block text-xs text-[var(--color-ink-soft)]">
+          People
+          <PeoplePicker view={view} />
+        </div>
         <div className="flex items-end">
           <button type="submit" className="w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)]">
             Search
@@ -95,14 +154,21 @@ export function FindSearch({ view }: { view: ExplorerView }) {
           </label>
         </div>
       </details>
-      {explorerExtraParams(search).map(([name, value]) => (
-        <input key={name} type="hidden" name={name} value={value} />
-      ))}
+      <Kept view={view} drop={SEARCH_BAR_FIELDS} />
     </form>
   )
 }
 
-/** Area, Tier and Way to the parks as dropdowns, each choice with what it costs against the cheapest now. */
+/** The keys the search bar sets itself. */
+const SEARCH_BAR_FIELDS: readonly string[] = ['from', 'to', 'days', 'under', 'definite', 'adults', 'kids', 'under3']
+
+const applyButton = 'mt-2 w-full rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-[var(--color-on-fill)]'
+
+/**
+ * Area, Tier and Way to the parks as dropdowns of ticks, Google Flights'
+ * airlines: tick Deluxe and Moderate, press Apply, and every price follows.
+ * Each choice shows the cheapest trip with it alone in its row.
+ */
 export function NarrowingMenus({ view }: { view: ExplorerView }) {
   return (
     <>
@@ -110,27 +176,83 @@ export function NarrowingMenus({ view }: { view: ExplorerView }) {
         const chips = view.chips.filter((c) => c.dimension === row)
         if (chips.length === 0) return null
         const narrowed = explorerRowOn(view.search, row)
-        const current = chips.find((c) => c.on)
+        const picked = chips.filter((c) => c.on).map((c) => c.words)
         return (
           <details key={row} className="relative">
             <summary className={`${chip} ${narrowed ? chipOn : chipOff} cursor-pointer list-none`}>
-              {CHIP_ROW_WORDS[row]}: {current ? current.words : 'Any'} ▾
+              {CHIP_ROW_WORDS[row]}: {picked.length > 0 ? picked.join(', ') : 'Any'} ▾
             </summary>
-            <div className={menu}>
-              <Link href={explorerRowOffHref(view.search, row)} aria-current={narrowed ? undefined : 'true'} className={menuItem}>
-                <span className={narrowed ? '' : 'font-medium'}>Any</span>
-              </Link>
+            <form action={formAction(view)} method="get" className={menu}>
               {chips.map((c) => (
-                <Link key={c.value} href={c.href} aria-current={c.on ? 'true' : undefined} className={menuItem}>
-                  <span className={c.on ? 'font-medium' : ''}>{c.words}</span>
-                  <span className="text-xs text-[var(--color-ink-soft)]">{c.deltaCents === null ? (c.on ? 'on' : '') : deltaWords(c.deltaCents)}</span>
-                </Link>
+                <label key={c.value} className={menuItem + ' cursor-pointer'}>
+                  <span className="flex items-center gap-2">
+                    <input type="checkbox" name={CHIP_ROW_PARAM[row]} value={c.value} defaultChecked={c.on} />
+                    {c.words}
+                  </span>
+                  <span className="text-xs text-[var(--color-ink-soft)]">{c.fromCents === null ? 'no price yet' : `from ${gridCents(c.fromCents)}`}</span>
+                </label>
               ))}
-            </div>
+              <Kept view={view} drop={[CHIP_ROW_PARAM[row]]} />
+              <button type="submit" className={applyButton}>
+                Apply
+              </button>
+              {narrowed ? (
+                <Link href={explorerRowOffHref(view.search, row)} className="mt-2 block text-center text-xs underline">
+                  Clear {CHIP_ROW_WORDS[row].toLowerCase()}
+                </Link>
+              ) : null}
+            </form>
           </details>
         )
       })}
     </>
+  )
+}
+
+/** Only these parks, Google Flights' "only these airports": park days, Lightning Lane and how busy follow. */
+export function ParksMenu({ view }: { view: ExplorerView }) {
+  const { search } = view
+  const on = search.parks !== null && search.parks.length < ADD_ON_PARKS.length
+  return (
+    <details className="relative">
+      <summary className={`${chip} ${on ? chipOn : chipOff} cursor-pointer list-none`}>Parks: {parksWords(search.parks)} ▾</summary>
+      <form action={formAction(view)} method="get" className={menu}>
+        {ADD_ON_PARKS.map((p) => (
+          <label key={p} className={menuItem + ' cursor-pointer'}>
+            <span className="flex items-center gap-2">
+              <input type="checkbox" name="parks" value={PARK_CODES[p]} defaultChecked={search.parks === null || search.parks.includes(p)} />
+              {PARK_LABELS[p]}
+            </span>
+          </label>
+        ))}
+        <Kept view={view} drop={['parks']} />
+        <button type="submit" className={applyButton}>
+          Apply
+        </button>
+        <p className="mt-2 text-xs text-[var(--color-ink-soft)]">Lightning Lane is priced at these parks only, and Best reads how busy they alone are.</p>
+      </form>
+    </details>
+  )
+}
+
+/** How to drive: the family's usual, straight through, a night on the way down, or one each way. */
+export function DriveMenu({ view }: { view: ExplorerView }) {
+  const { search } = view
+  const options: [DriveChoice | null, string][] = [[null, 'Our usual'], ...DRIVE_CHOICES.map((d): [DriveChoice, string] => [d, DRIVE_CHOICE_WORDS[d]])]
+  return (
+    <details className="relative">
+      <summary className={`${chip} ${search.drive ? chipOn : chipOff} cursor-pointer list-none`}>
+        Drive: {search.drive ? DRIVE_CHOICE_WORDS[search.drive] : 'our usual'} ▾
+      </summary>
+      <div className={menu}>
+        {options.map(([d, words]) => (
+          <Link key={words} href={explorerHref(search, { drive: d })} aria-current={search.drive === d ? 'true' : undefined} className={menuItem}>
+            <span className={search.drive === d ? 'font-medium' : ''}>{words}</span>
+          </Link>
+        ))}
+        <p className="px-3 pt-1 text-xs text-[var(--color-ink-soft)]">A night on the road adds a hotel night and a travel day; the date grid moves with it.</p>
+      </div>
+    </details>
   )
 }
 
@@ -227,7 +349,9 @@ export function FindChips({ view }: { view: ExplorerView }) {
           </Link>
         ))}
       </nav>
+      <ParksMenu view={view} />
       <NarrowingMenus view={view} />
+      <DriveMenu view={view} />
       <details className="relative">
         <summary className={`${chip} ${addOnsChanged(search.addOns) ? chipOn : chipOff} cursor-pointer list-none`}>
           Lightning Lane and extras: {addOnsChanged(search.addOns) ? 'changed' : 'usual'} ▾
@@ -237,6 +361,66 @@ export function FindChips({ view }: { view: ExplorerView }) {
         </div>
       </details>
     </div>
+  )
+}
+
+const LEVEL_CLASS: Record<StartLevel, string> = {
+  low: 'bg-[var(--color-ahead-soft)] text-[var(--color-ahead)] font-medium',
+  typical: '',
+  high: 'text-[var(--color-ink-soft)]',
+}
+
+/**
+ * Google Flights' date grid: each day you could leave, with the cheapest
+ * trip leaving that day under every pick above. The low third is shaded;
+ * a tap opens those dates.
+ */
+export function StartGrid({ view }: { view: ExplorerView }) {
+  const { search } = view
+  if (Object.keys(view.byStart).length === 0) return null
+  const months = startMonths(view.byStart, search.from, search.to)
+  return (
+    <details className="mt-4" open>
+      <summary className="cursor-pointer text-sm font-medium">Prices by the day you leave</summary>
+      <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+        The cheapest whole trip leaving each day, for {partyCountWords(view.people)}, with these chips. Green is the cheapest third.
+      </p>
+      <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {months.map((m) => (
+          <div key={m.month}>
+            <p className="text-sm font-medium">{m.words}</p>
+            <div className="mt-1 grid grid-cols-7 gap-0.5 text-center text-[0.65rem] text-[var(--color-ink-soft)]">
+              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+                <span key={i}>{d}</span>
+              ))}
+            </div>
+            {m.weeks.map((week, wi) => (
+              <div key={wi} className="grid grid-cols-7 gap-0.5">
+                {week.map((cell, ci) =>
+                  cell === null ? (
+                    <span key={ci} />
+                  ) : cell.price === null ? (
+                    <span key={ci} className="rounded py-1 text-center text-xs text-[var(--color-ink-soft)] opacity-50">
+                      {cell.day}
+                    </span>
+                  ) : (
+                    <Link
+                      key={ci}
+                      href={explorerHref(search, { focus: cell.price.window })}
+                      title={`Leave ${shortDate(cell.date)}: from ${formatCents(cell.price.cents)}`}
+                      className={`rounded py-1 text-center text-xs leading-tight hover:bg-[var(--color-accent-soft)] ${cell.level === null ? '' : LEVEL_CLASS[cell.level]}`}
+                    >
+                      <span className="block">{cell.day}</span>
+                      <span className="block text-[0.6rem]">{gridCents(cell.price.cents)}</span>
+                    </Link>
+                  ),
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }
 

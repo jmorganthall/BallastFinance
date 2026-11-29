@@ -735,6 +735,20 @@ principles, and they are non-negotiable.
   ones (`withAddOns`) for that search only; nothing is saved, and the
   usual stays under Preferences. Best times to go left Find; the Calendar
   keeps its own ranking.
+- **Every pick on Find narrows what the prices mean** (D71 proposed; Josh,
+  Nov 29: "the possibilities refine and the price shown on that day ... no
+  longer reflects every possibility but the possibilities based on your
+  selections"). Area, tier and way take several ticks and an Apply (a
+  form sends the key once per tick, so pages read the address through
+  `flatParams`); each choice shows the cheapest trip with it alone in its
+  row (`fromCents`). People (`adults`, `kids`, `under3`, Google Flights'
+  passenger count) prices `partyFor`: the usual party band by band, or two
+  adults when it is empty. Parks (`parks=mk,ep`) prices Lightning Lane at
+  those parks only and reads how busy at them alone (`measureWindows`).
+  Drive (`stop=straight|up|both`) sets both legs over the family's shape
+  (`driveLegs`, `shapeWindow`'s `legs`). The date grid (`byStart`,
+  `startMonths`) is each day you could leave with the cheapest trip under
+  every pick, the low third shaded.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

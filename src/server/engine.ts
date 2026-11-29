@@ -111,6 +111,8 @@ import {
   narrowingChips,
   headCount,
   withAddOns,
+  partyCount,
+  partyFor,
   type ExplorerView,
   validateTripShape,
   validateUsualParty,
@@ -4959,11 +4961,13 @@ export class Engine {
       })
     const vehicle = explorerVehicle(trips, vehicles)
     const searchAddOns = withAddOns(addOns, search.addOns)
+    // Google Flights' passenger count: the usual party, or the count the search says.
+    const priced = partyFor(search.people, party)
     const result = exploreOptions({
       search,
       stays,
       roadNightCents: prices.find((p) => p.key === 'midway_hotel_per_night')?.amountCents ?? 0,
-      costs: { party, addOns: searchAddOns, referencePrices: prices, drive, gasPrice: gas, economy: explorerEconomy(vehicle) },
+      costs: { party: priced, addOns: searchAddOns, referencePrices: prices, drive, gasPrice: gas, economy: explorerEconomy(vehicle) },
       stretchMinutes: easyStretchMinutes(shape),
       splitWhenFree: shape.splitWhenFree,
       driveMinutes: drive?.minutes ?? null,
@@ -4985,8 +4989,10 @@ export class Engine {
       usualAddOns: addOns,
       addOns: searchAddOns,
       lightningLanePerDay: { none: 0, multi_pass: perDay('ll_multi_pass_per_person_per_day'), premier: perDay('ll_premier_per_person_per_day') },
-      guests: headCount(party).guests,
+      guests: headCount(priced).guests,
       drive,
+      people: partyCount(priced),
+      usualPeople: partyCount(party),
     }
   }
 

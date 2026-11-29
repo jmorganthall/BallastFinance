@@ -31,7 +31,8 @@ import type { Cents } from './money'
 import { priceWords, type WindowPrice } from './night-cost'
 import { busynessFor, type BusynessSources } from './park-data'
 import type { BlackoutRange } from './trip-plan'
-import { shapeSchoolDaysMissed, shapeWindow, shapeWords, type ShapedWindow } from './trip-shape'
+import type { ThemePark } from './park-day-plan'
+import { shapeSchoolDaysMissed, shapeWindow, shapeWords, type DriveLegs, type ShapedWindow } from './trip-shape'
 import {
   BEST_WEEKS_SHOWN,
   crowdReason,
@@ -62,6 +63,10 @@ export interface ExploreInput {
   limit?: number
   /** What a window costs, when anything is known (D55 (5)); absent or null is no price yet. */
   priceOf?: (window: ShapedWindow) => WindowPrice | null
+  /** Only these parks (D68, proposed): how busy is read at them alone. Absent is resort-wide. */
+  parks?: readonly ThemePark[] | null
+  /** A search's own say on the drive, over the family's shape. */
+  legs?: DriveLegs | null
 }
 
 export interface ExploreWindow extends ShapedWindow {
@@ -136,6 +141,13 @@ export function measureWindows(input: MeasureInput): MeasuredWindow[] {
 
   // One look per date, not per window: a year of windows reads the same days many times.
   const level = new Map<CivilDate, number | null>()
+  const parks = input.parks && input.parks.length > 0 ? input.parks : null
+  // At the parks picked, the mean of those with a level; resort-wide otherwise.
+  const levelOn = (d: CivilDate): number | null => {
+    if (!parks) return busynessFor({ ...input.busyness, date: d, park: 'other' })?.level ?? null
+    const known = parks.map((park) => busynessFor({ ...input.busyness, date: d, park })?.level ?? null).filter((l): l is number => l !== null)
+    return known.length > 0 ? Math.round((known.reduce((a, b) => a + b, 0) / known.length) * 10) / 10 : null
+  }
   const school = new Map<CivilDate, boolean>()
   const yearDays = input.schoolYearDays ?? []
   const spans = schoolYearSpans(input.daysOff, yearDays)
@@ -143,7 +155,7 @@ export function measureWindows(input: MeasureInput): MeasuredWindow[] {
   for (const h of holidays) offName.set(h.date, h.name)
   for (const d of input.daysOff) if (!offName.has(d.date)) offName.set(d.date, d.label)
   for (let d = addDays(horizonFrom, -2); compareDates(d, lastDay) <= 0; d = addDays(d, 1)) {
-    level.set(d, busynessFor({ ...input.busyness, date: d, park: 'other' })?.level ?? null)
+    level.set(d, levelOn(d))
     school.set(d, isSchoolDay(d, input.daysOff, holidays, yearDays, spans))
   }
   const isSchool = (d: CivilDate) => school.get(d) ?? isSchoolDay(d, input.daysOff, holidays, yearDays, spans)
@@ -159,6 +171,7 @@ export function measureWindows(input: MeasureInput): MeasuredWindow[] {
         driveMinutes: input.driveMinutes,
         stretchMinutes: input.stretchMinutes,
         splitWhenFree: input.splitWhenFree,
+        legs: input.legs ?? null,
         isSchoolDay: isSchool,
         isCantGo,
       })
