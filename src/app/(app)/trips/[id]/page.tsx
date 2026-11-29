@@ -216,7 +216,7 @@ export default async function TripPage({
       />
 
       <p className="-mt-4 mb-4 text-sm">
-        <Link href="/trips" className="text-[var(--color-accent)] underline underline-offset-4">
+        <Link href="/trips/ours" className="text-[var(--color-accent)] underline underline-offset-4">
           All trips
         </Link>
       </p>
@@ -473,7 +473,7 @@ export default async function TripPage({
             {plan.bestWeeks.horizonTo.slice(0, 4)}: every {nights}-night window, and every long weekend a holiday or a day
             off school makes. {weightsSentence(plan.weekWeights)}
             {plan.bestWeeks.excludedByBlackout > 0 ? ` ${plan.bestWeeks.excludedByBlackout} left out for weeks you cannot go.` : ''}
-            {plan.bestWeeks.daysOffKnown ? '' : ' No school calendar yet, so every weekday counts as school; add one under Trips.'}
+            {plan.bestWeeks.daysOffKnown ? '' : ' No school calendar yet, so every weekday counts as school; add one under Trips, Settings.'}
           </p>
           {plan.bestWeeks.top.length === 0 ? (
             <p className="mb-4 text-sm text-[var(--color-ink-soft)]">Every window ahead runs into a week you cannot go.</p>
@@ -580,7 +580,7 @@ export default async function TripPage({
           <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
             &ldquo;Use this week&rdquo; and &ldquo;Use these dates&rdquo; move the whole trip, days and unconfirmed reservations
             with it; a long weekend of another length sets the first and last day afresh. Weeks you cannot go, the school
-            calendar and how the best weeks are picked are set under Trips.
+            calendar and how the best weeks are picked are set under Trips, Settings and Preferences.
           </p>
         </Section>
 

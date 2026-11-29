@@ -653,7 +653,7 @@ export function deltaWords(cents: Cents): string {
 /** What "Make this a trip" starts: the dates laid out, named for the month and the resort. */
 export function optionTripHref(o: Pick<TripOption, 'window' | 'resort'>): string {
   const name = `${exploreTripName(o.window)}, ${o.resort.resort.name.replace(/^Disney's\s+/, '')}`
-  return `/trips?start=${o.window.startDate}&end=${o.window.endDate}&layout=${shapeCode(o.window)}&name=${encodeURIComponent(name)}#new-trip`
+  return `/trips/new?start=${o.window.startDate}&end=${o.window.endDate}&layout=${shapeCode(o.window)}&name=${encodeURIComponent(name)}#new-trip`
 }
 
 /** The search with one row of chips off, for its "Any" chip. */

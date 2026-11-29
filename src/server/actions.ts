@@ -1186,7 +1186,7 @@ export async function createTripAction(formData: FormData): Promise<void> {
   })
   if (made.message !== null) {
     afterWrite()
-    redirect(`/trips?error=${encodeURIComponent(made.message)}`)
+    redirect(`/trips/new?error=${encodeURIComponent(made.message)}`)
   }
   afterWrite()
   redirect(`/trips/${made.value.id}`)
@@ -1210,7 +1210,7 @@ export async function retireTripAction(formData: FormData): Promise<void> {
   const done = await tripRefusalOf(() => engine.retireTrip(tripId))
   if (done.message !== null) backToTrip(tripId, done.message)
   afterWrite()
-  redirect('/trips')
+  redirect('/trips/ours')
 }
 
 function variantChoices(formData: FormData) {
@@ -1470,7 +1470,7 @@ export async function checkHomeDriveAction(): Promise<void> {
   const { homeIsLocated } = await import('@/domain')
   if (!tripFetchEnabled()) backToTrips('Looking things up is switched off on this machine (TRIP_FETCH=off). Type the hours instead.', '', '#explore')
   const home = await engine.homeLocation()
-  if (!home) backToTrips('Set where home is first, under Where home is.', '', '#explore')
+  if (!home) backToTrips('Set where home is first, under Settings.', '', '#explore')
   if (!homeIsLocated(home)) backToTrips('Home has not been found on the map yet, so the drive cannot be looked up. Save the address again.', '', '#explore')
   let drive: Awaited<ReturnType<typeof fetchDrive>> = null
   try {
@@ -1568,7 +1568,7 @@ export async function saveReferencePricesAction(formData: FormData): Promise<voi
     await engine.setReferencePrices(next)
   })
   afterWrite()
-  redirect(done.message ? `/trips?error=${encodeURIComponent(done.message)}` : '/trips?saved=1')
+  redirect(done.message ? `/trips/settings?error=${encodeURIComponent(done.message)}#figures` : '/trips/settings?saved=1#figures')
 }
 
 /**
@@ -1582,7 +1582,7 @@ export async function saveHomeAddressAction(formData: FormData): Promise<void> {
   const address = String(formData.get('address') ?? '').trim()
   const backToTrips = (message: string | null, query: string = 'saved=1'): never => {
     afterWrite()
-    redirect(message ? `/trips?error=${encodeURIComponent(message)}` : `/trips?${query}`)
+    redirect(message ? `/trips/settings?error=${encodeURIComponent(message)}#home` : `/trips/settings?${query}#home`)
   }
   if (!address) backToTrips('Type the address home is at.')
   let geocode: Awaited<ReturnType<typeof geocodeAddress>> = null
@@ -1619,7 +1619,7 @@ export async function saveBlackoutDatesAction(formData: FormData): Promise<void>
     await engine.setBlackoutDates(ranges.map((r) => ({ ...r, to: r.to || r.from })))
   })
   afterWrite()
-  redirect(done.message ? `/trips?error=${encodeURIComponent(done.message)}` : '/trips?saved=1')
+  redirect(done.message ? `/trips/preferences?error=${encodeURIComponent(done.message)}#blackout` : '/trips/preferences?saved=1#blackout')
 }
 
 /** Where the park data comes from: the crowd outlook's address and the wait feed's park names. */
@@ -1630,7 +1630,7 @@ export async function saveParkDataSourcesAction(formData: FormData): Promise<voi
   for (const park of parks) waitParkNames[park] = String(formData.get(`wait_name_${park}`) ?? '')
   const done = await tripRefusalOf(() => engine.setParkDataSources({ outlookUrl: String(formData.get('outlook_url') ?? ''), waitParkNames }))
   afterWrite()
-  redirect(done.message ? `/trips?error=${encodeURIComponent(done.message)}#sources` : '/trips?saved=1#sources')
+  redirect(done.message ? `/trips/data?error=${encodeURIComponent(done.message)}#sources` : '/trips/data?saved=1#sources')
 }
 
 // -- planning a trip (D22, D23)
@@ -1883,10 +1883,25 @@ export async function rebuildTimelineAction(formData: FormData): Promise<void> {
 
 // -- when to go (D25-D27): the school calendar, the best weeks, what DVC brokers have
 
-/** Back to the Trips page, with a message when something was refused, and an anchor to land on. */
+/** Which Trips page each section lives on (D69): the anchor names the section, and the page is the tab that holds it. */
+const TRIPS_PAGE_OF: Record<string, string> = {
+  '#night-cost': '/trips/data',
+  '#sources': '/trips/data',
+  '#park-data': '/trips/data',
+  '#school': '/trips/settings',
+  '#home': '/trips/settings',
+  '#figures': '/trips/settings',
+  '#best-weeks': '/trips/preferences',
+  '#usual-party': '/trips/preferences',
+  '#blackout': '/trips/preferences',
+}
+
+/** Back to the Trips page that holds the section, with a message when something was refused, and an anchor to land on. The calendar's park-data pulls are kept and refreshed on Data collection. */
 function backToTrips(message: string | null, query: string = 'saved=1', anchor: string = ''): never {
   afterWrite()
-  redirect(message ? `/trips?error=${encodeURIComponent(message)}${anchor}` : `/trips?${query}${anchor}`)
+  const landing = anchor === '#calendar' ? '#park-data' : anchor
+  const page = TRIPS_PAGE_OF[landing] ?? '/trips'
+  redirect(message ? `${page}?error=${encodeURIComponent(message)}${landing}` : `${page}?${query}${landing}`)
 }
 
 export async function addSchoolDayOffAction(formData: FormData): Promise<void> {

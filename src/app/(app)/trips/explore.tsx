@@ -159,7 +159,7 @@ export function ExploreSection({
                 </span>
               </div>
               <Link
-                href={`/trips?start=${w.startDate}&end=${w.endDate}&layout=${shapeCode(w)}&name=${encodeURIComponent(exploreTripName(w))}#new-trip`}
+                href={`/trips/new?start=${w.startDate}&end=${w.endDate}&layout=${shapeCode(w)}&name=${encodeURIComponent(exploreTripName(w))}#new-trip`}
                 className={smallButton + ' shrink-0'}
               >
                 Plan this
