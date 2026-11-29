@@ -21,6 +21,7 @@ import {
 } from '@/server/digest'
 import { sendNotification } from '@/server/notifications'
 import { Engine } from '@/server/engine'
+import { runDvcPull } from '@/server/dvc-pull-runner'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
 import { tripFetchEnabled } from '@/server/trip-fetch'
@@ -78,12 +79,14 @@ const LODGING_PRICES_CRON = process.env.LODGING_PRICES_CRON ?? '30 4 * * 1'
  */
 const POINTS_CHARTS_CRON = process.env.POINTS_CHARTS_CRON ?? '15 4 1 * *'
 /**
- * The DVC availability calendar (D72, proposed): once a week, Monday at 5
- * AM, after the resortings.com read at 4:30, and only while the household
- * has the weekly pull switched on under Data collection. Seven nights at a
- * time for the next 26 weeks, one request at a time a few seconds apart,
- * skipping a week already kept in the last six days; the first refusal
- * stops it, and Data collection says why.
+ * The DVC availability calendar (D72, D74 proposed): once a week, Monday at
+ * 5 AM, after the resortings.com read at 4:30, and only while the household
+ * has the pull switched on under Data collection. It covers the household's
+ * Trips horizon, a month at a time when a month-wide answer lists each
+ * night and a week at a time otherwise, one request at a time 3 or 5
+ * seconds apart, skipping a block already kept in the last six days; the
+ * first refusal stops it, and Data collection says why. It runs through
+ * dvc-pull-runner.ts, so it never overlaps a "Pull now".
  */
 const DVC_AVAILABILITY_CRON = process.env.DVC_AVAILABILITY_CRON ?? '0 5 * * 1'
 
@@ -211,11 +214,18 @@ async function pullPointsCharts(): Promise<void> {
 }
 
 async function pullDvcAvailability(): Promise<void> {
-  const engine = await referenceEngine()
-  if (!engine || !(await engine.dvcAvailabilityPullOn())) return
-  const run = await engine.pullDvcAvailabilityWeeks()
+  // The reference household, as referenceEngine picks it; its id keys the guard against a "Pull now" running.
+  const [household] = await db.select().from(households).limit(1)
+  if (!household) return
+  const engine = new Engine({ householdId: household.id, actorUserId: null, timezone: household.timezone })
+  if (!(await engine.dvcAvailabilityPullOn())) return
+  const run = await runDvcPull(household.id, engine)
+  if (run === null) {
+    console.log('[cron:dvc-availability] a pull is already running; this one was not started')
+    return
+  }
   if (run.stoppedBecause) console.error(`[cron:dvc-availability] ${run.stoppedBecause}`)
-  console.log(`[cron:dvc-availability] asked ${run.asked} of ${run.blocks} weeks: ${run.kept} kept, ${run.unchanged} unchanged, ${run.skipped} already fresh`)
+  console.log(`[cron:dvc-availability] asked ${run.asked} of ${run.blocks} ${run.shape === 'month' ? 'months' : 'weeks'}: ${run.kept} kept, ${run.unchanged} unchanged, ${run.skipped} already fresh`)
 }
 
 export function startScheduler(): void {

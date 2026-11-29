@@ -799,13 +799,11 @@ principles, and they are non-negotiable.
   Both are Predicted, set after ranking (`TripOption.dvc`), never in a
   total or a rank; a night with no chart points shows no rental. API codes
   meet catalogue resorts only through `DVC_CODE_RESORT`; a code without an
-  entry is skipped. The weekly pull (setting `dvc_availability_weekly_pull`,
+  entry is skipped. The pull (setting `dvc_availability_weekly_pull`,
   off by default, switched in the DVC section of Data collection;
-  `DVC_AVAILABILITY_CRON`, Monday 5 AM; `TRIP_FETCH=off` still stops it)
-  asks 7-night blocks for the next 26 weeks from the coming Sunday
-  (`dvcPullBlocks`), one request at a time at least 3 seconds apart,
-  skips a block kept in the last 6 days, stops at the first refusal and
-  keeps what it did and why in `dvc_availability_last_run`.
+  `DVC_AVAILABILITY_CRON`, Monday 5 AM, or "Pull now"; `TRIP_FETCH=off`
+  still stops it) is D74's: its shape, horizon and background run are
+  there.
 - **A person is first-class** (D73 proposed; Josh, Nov 29, migration
   0037). `people` is the household's people: a typed name, a ticket band,
   Driver (an adult ticket only, held by a check), Park Hopper, an optional
@@ -827,6 +825,43 @@ principles, and they are non-negotiable.
   on a trip is the nth person called Gran), and a name with no person became
   one. `trips.travelers` and the `trip_party` setting are the pre-Person raw
   copy, kept untouched and never read. Code: `src/domain/person.ts`.
+- **The DVC pull covers the Trips horizon, a month at a time only if a
+  month says each night** (D74 proposed; Josh, Nov 29: "pull wide
+  swatches, a month at a time, covering the next 6 to 12 months in a few
+  minutes, gently throttled"). A month-wide ask answers one
+  availabilityLevel per room for the whole month unless the answer also
+  lists the nights, which nobody had checked. So:
+  (1) `dvcNightDetail` (dvc-availability.ts) walks a kept answer's `data`
+  (bounded depth and size) for keys that are dates or arrays of entries
+  naming a night (date, night, day, checkIn ...) beside a level or price,
+  and says whether it lists nights, how many dates and where (SKUs and
+  dates shortened to <SKU> and <date>). Detection only; it reads no level.
+  Always run on the raw body at view time (`latestDvcAvailability`'s
+  `nightDetail`, `Engine.dvcMonthWideNightDetail`), never stored.
+  (2) "Test a month" on Data collection asks the 31 nights from the first
+  of next month (`dvcMonthTestQuery`), kept raw like the test, and the card
+  says "Lists each night: yes (N dates, at ...)" or "no, one level per room
+  for the whole stay".
+  (3) `dvcPullPlan(today, horizonMonths, listsNights)` covers the Trips
+  horizon (`trip_horizon_months`, 12 when unset) from the coming Sunday.
+  When the newest kept answer of 28 nights or more (by when it was kept)
+  lists each night, it asks calendar months, consecutive, the first from
+  that Sunday to its month's end, 5 seconds apart; otherwise 7-night blocks
+  across the whole horizon (53 for 12 months), 3 seconds apart. Never more
+  than 60 requests. One at a time, a block kept in the last 6 days skipped,
+  the first refusal stops it; `DvcPullRun` keeps its `shape` and
+  `finishedAt` (a run kept before D74 reads as a week run with no time).
+  (4) "Pull now", shown while the switch is on, starts the same pull in the
+  background (`src/server/dvc-pull-runner.ts`: the action answers at once;
+  an in-memory guard per household, also used by Monday's schedule, means
+  never two at once; a restart forgets it, as the pull stopped with the
+  process). The card says a pull is running, and once done when it finished
+  and what it did, or why it could not finish.
+  (5) Find's hint: an answer that asked nights outside the window (a month
+  read for a week) gives one level for all its nights, so a "partial" room
+  is said apart ("2 more free only some nights of the 31 asked") and never
+  counted open; only a room open for the whole stay asked counts. This
+  holds even when the answer lists nights, until a later change reads them.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

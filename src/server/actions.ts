@@ -12,6 +12,7 @@ import {
   INTAKE_CONTRACT_VERSION,
   assertCivilDate,
   describeRecurrence,
+  dvcMonthTestQuery,
   recurrenceOf,
   type CivilDate,
   type Recurrence,
@@ -23,6 +24,7 @@ import {
 } from '@/domain'
 import type { Engine } from '@/server/engine'
 import { checkForUpdatesNow, runningBuild } from '@/server/version'
+import { startDvcPull } from '@/server/dvc-pull-runner'
 import {
   callWatchtower,
   selfUpdateConfig,
@@ -1448,6 +1450,31 @@ export async function testDvcApiAction(formData: FormData): Promise<void> {
     return engine.testDvcApi({ firstNight, lastNight, occupancy: guests === '' ? undefined : Number(guests) })
   })
   backToTrips(done.message, 'saved=1', '#dvc-api')
+}
+
+/** "Test a month" on Data collection (D74, proposed): the 31 nights from the first of next month, kept raw like the test, to see whether a month-wide answer lists each night. */
+export async function testDvcApiMonthAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  const done = await tripRefusalOf(() => engine.testDvcApi(dvcMonthTestQuery(engine.today())))
+  backToTrips(done.message, 'saved=1', '#dvc-api')
+}
+
+/**
+ * "Pull now" on Data collection (D74, proposed): the same pull as Monday's,
+ * started in the background so the page answers at once; the card says it
+ * is running and, once done, what it did. Never two at once.
+ */
+export async function pullDvcNowAction(): Promise<void> {
+  const { engine, viewer } = await requireEngine()
+  const { tripFetchEnabled } = await import('@/server/trip-fetch')
+  const message = !tripFetchEnabled()
+    ? 'Looking things up is switched off on this machine (TRIP_FETCH=off).'
+    : !(await engine.dvcAvailabilityPullOn())
+    ? 'Switch on asking the DVC API first.'
+    : startDvcPull(viewer.householdId, engine)
+      ? null
+      : 'A pull is already running. It carries on; this press started nothing new.'
+  backToTrips(message, 'saved=1', '#dvc-api')
 }
 
 export async function keepPointsPullAction(): Promise<void> {
