@@ -23,6 +23,7 @@ import { INTAKE_CONTRACT_VERSION, type PackageIntake } from './intake'
 import { isValidMpg, mpgWords, type Asset } from './equity'
 import type { Id } from './types'
 import type { WayLodging } from './night-cost'
+import type { TripTraveler } from './person'
 
 export class TripDataError extends Error {}
 
@@ -39,11 +40,6 @@ export interface Traveler {
    * The drivers ticked set the easy stretch of driving: two hours each.
    */
   driver: boolean
-}
-
-/** A stored traveller read back: a row from before drivers were ticked drives no one, never a guess. */
-export function travelerFrom(stored: { name: string; band: TravelerBand; driver?: boolean }): Traveler {
-  return { name: stored.name, band: stored.band, driver: stored.band === 'adult' && stored.driver === true }
 }
 
 /** How many of these people drive. */
@@ -223,7 +219,8 @@ export interface Trip {
   destination: TripDestination
   startDate: CivilDate
   endDate: CivilDate
-  travelers: Traveler[]
+  /** Who is going (D73, proposed): the household's people, each with the band and Driver box on this trip, in order. */
+  travelers: TripTraveler[]
   /** Copied from the household setting when the trip is made, so a move later does not rewrite an old trip. */
   home: HomeLocation | null
   car: TripCar | null

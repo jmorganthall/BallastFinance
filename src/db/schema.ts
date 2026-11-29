@@ -505,7 +505,12 @@ export const trips = pgTable(
     destination: text('destination').notNull().default('wdw'),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
-    /** [{name, band: 'adult'|'child'|'infant'}] */
+    /**
+     * [{name, band: 'adult'|'child'|'infant', driver?}]: the pre-Person raw
+     * copy (D73, proposed; migration 0037). Who is on a trip is trip_people
+     * now; this is kept exactly as it was written and never read or written
+     * again. A trip made after 0037 holds [].
+     */
     travelers: jsonb('travelers').notNull().default(sql`'[]'::jsonb`),
     /** {label, latitude, longitude}: copied from the household setting when the trip is made. */
     home: jsonb('home'),
@@ -536,6 +541,80 @@ export const trips = pgTable(
     ),
     check('trips_car_typed_mpg_in_range', sql`${t.carTypedMpg} is null or ${t.carTypedMpg} between 1 and 200`),
     check('trips_car_seats_in_range', sql`${t.carSeats} is null or ${t.carSeats} between 1 and 15`),
+  ],
+)
+
+/**
+ * One of the household's people (D73, proposed; migration 0037): who goes on
+ * trips, with or without an account. A person linked to a signed-in member
+ * is shown by the account's first name, as Income names a member; the typed
+ * name is kept as the fallback. A child with no account is normal. Who
+ * usually goes is the people with a usual position, in that order. A person
+ * is never deleted once on a trip; `retired_at` puts them away instead.
+ */
+export const people = pgTable(
+  'people',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    /** The name as typed. Empty only while linked to an account, whose first name is shown. */
+    name: text('name').notNull().default(''),
+    /** Disney's band today: 'adult' from 10, 'child' 3 to 9, 'infant' under 3. A trip keeps its own. */
+    band: text('band').notNull(),
+    /** Usually takes a turn at the wheel. Only an adult ticket can. */
+    driver: boolean('driver').notNull().default(false),
+    /** Park Hopper on this person's ticket when the usual party's choice is person by person (D68). */
+    parkHopper: boolean('park_hopper').notNull().default(false),
+    /**
+     * The signed-in member this person is. null means: no account (a child,
+     * a grandparent), shown by the typed name. One person per account per household.
+     */
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'restrict' }),
+    /** Place in who usually goes, from 0. null means: not one of who usually goes. */
+    usualPosition: integer('usual_position'),
+    /** null means: still one of the household's people; a date, put away on it and kept for the trips they were on. */
+    retiredAt: date('retired_at'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('people_household_idx').on(t.householdId),
+    uniqueIndex('people_household_user_idx').on(t.householdId, t.userId),
+    check('people_band', sql`${t.band} in ('adult', 'child', 'infant')`),
+    check('people_driver_is_adult', sql`not ${t.driver} or ${t.band} = 'adult'`),
+    check('people_hopper_has_ticket', sql`not ${t.parkHopper} or ${t.band} <> 'infant'`),
+    check('people_named', sql`${t.userId} is not null or btrim(${t.name}) <> ''`),
+    check('people_usual_position', sql`${t.usualPosition} is null or ${t.usualPosition} >= 0`),
+    check('people_retired_not_usual', sql`${t.retiredAt} is null or ${t.usualPosition} is null`),
+  ],
+)
+
+/**
+ * Who is on one trip (D73, proposed): a person, with the ticket band and the
+ * Driver box as they are on this trip, so a child moving to an adult ticket
+ * later never changes an old trip. In the order the trip lists them.
+ */
+export const tripPeople = pgTable(
+  'trip_people',
+  {
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      // No action, not restrict: checked once a household's whole cascade is done.
+      .references(() => people.id),
+    band: text('band').notNull(),
+    driver: boolean('driver').notNull().default(false),
+    position: integer('position').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tripId, t.personId] }),
+    index('trip_people_person_idx').on(t.personId),
+    check('trip_people_band', sql`${t.band} in ('adult', 'child', 'infant')`),
+    check('trip_people_driver_is_adult', sql`not ${t.driver} or ${t.band} = 'adult'`),
+    check('trip_people_position', sql`${t.position} >= 0`),
   ],
 )
 

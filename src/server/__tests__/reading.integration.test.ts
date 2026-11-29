@@ -91,6 +91,7 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
         'lodging_quotes',
         'members',
         'packages',
+        'people',
         'recurring_expenses',
         'reserve_accounts',
         'school_days_off',
@@ -98,6 +99,7 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
         'settings',
         'trip_days',
         'trip_lines',
+        'trip_people',
         'trip_reservations',
         'trip_tasks',
         'trip_variants',
@@ -108,6 +110,9 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
     expect(out.debts).toHaveLength(1)
     expect(out.trips).toEqual([expect.objectContaining({ id: trip.id })])
     expect(out.trip_days!.length).toBeGreaterThan(0)
+    // Who goes is the household's people (D73), and each trip lists its own.
+    expect(out.people).toEqual([expect.objectContaining({ name: 'Bo', band: 'adult' })])
+    expect(out.trip_people).toEqual([expect.objectContaining({ tripId: trip.id, position: 0 })])
     // The log comes in the order it was recorded, the account's creation first.
     expect((out.events![0] as { kind: string }).kind).toBe('account_added')
   })

@@ -1157,15 +1157,17 @@ async function tripRefusalOf<T>(run: () => Promise<T>): Promise<{ value: T; mess
   }
 }
 
-function tripFacts(formData: FormData) {
+/** The trip's facts as the form sends them. Who is going is read by the domain (D73): one of our people, or a name. */
+async function tripFacts(formData: FormData) {
   const field = (name: string) => String(formData.get(name) ?? '').trim()
-  const names = formData.getAll('traveler_name').map(String)
-  const bands = formData.getAll('traveler_band').map(String)
-  // A Driver box sends its row number, so an unticked box (never sent) still lines up with its name.
-  const drives = new Set(formData.getAll('traveler_driver').map((r) => Number(r)))
-  const travelers = names
-    .map((name, i) => ({ name: name.trim(), band: (bands[i] ?? 'adult') as 'adult' | 'child' | 'infant', driver: drives.has(i) }))
-    .filter((t) => t.name !== '')
+  const { tripPicksFromFields } = await import('@/domain')
+  // A Driver box sends its row number, so an unticked box (never sent) still lines up with its row.
+  const travelers = tripPicksFromFields({
+    personIds: formData.getAll('traveler_person').map(String),
+    names: formData.getAll('traveler_name').map(String),
+    bands: formData.getAll('traveler_band').map(String),
+    driverRows: formData.getAll('traveler_driver').map(String),
+  })
   return { name: field('name'), startDate: field('start_date'), endDate: field('end_date'), travelers }
 }
 
@@ -1177,9 +1179,9 @@ async function tripCarChoiceOf(formData: FormData) {
 
 export async function createTripAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const facts = tripFacts(formData)
   const { layoutFromCode } = await import('@/domain')
   const made = await tripRefusalOf(async () => {
+    const facts = await tripFacts(formData)
     assertCivilDate(facts.startDate)
     assertCivilDate(facts.endDate)
     const car = await tripCarChoiceOf(formData)
@@ -1197,8 +1199,8 @@ export async function createTripAction(formData: FormData): Promise<void> {
 export async function updateTripAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const tripId = String(formData.get('trip_id'))
-  const facts = tripFacts(formData)
   const done = await tripRefusalOf(async () => {
+    const facts = await tripFacts(formData)
     assertCivilDate(facts.startDate)
     assertCivilDate(facts.endDate)
     await engine.updateTrip(tripId, { ...facts, car: await tripCarChoiceOf(formData) })
@@ -2054,21 +2056,27 @@ export async function saveWeekSettingsAction(formData: FormData): Promise<void> 
 }
 
 /**
- * Who usually goes and what they usually add (D68, proposed): each
- * person's name and ticket band, Park Hopper for the party (or person by
+ * Who usually goes and what they usually add (D68, proposed; D73 for the
+ * people): each person's name, ticket band, Driver box and account, Park Hopper for the party (or person by
  * person), Memory Maker, and Lightning Lane park by park. The domain reads the form and refuses what is not a
  * party.
  */
 export async function saveUsualPartyAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { usualPartyFromFields, tripAddOnsFromFields } = await import('@/domain')
+  const { usualPeopleFromFields, tripAddOnsFromFields } = await import('@/domain')
   const done = await tripRefusalOf(async () => {
-    const party = usualPartyFromFields({
-      names: formData.getAll('party_name').map(String),
-      bands: formData.getAll('party_band').map(String),
-      hopperRows: formData.getAll('party_hopper').map(String),
-      driverRows: formData.getAll('party_driver').map(String),
-    })
+    // Each row is one of our people (D73): its id (empty for someone new), name, ticket and account.
+    const party = usualPeopleFromFields(
+      {
+        personIds: formData.getAll('party_person').map(String),
+        names: formData.getAll('party_name').map(String),
+        bands: formData.getAll('party_band').map(String),
+        accounts: formData.getAll('party_account').map(String),
+        hopperRows: formData.getAll('party_hopper').map(String),
+        driverRows: formData.getAll('party_driver').map(String),
+      },
+      await engine.householdMembers(),
+    )
     const addOns = tripAddOnsFromFields({
       memoryMaker: formData.get('memory_maker') === 'on',
       parkHopper: String(formData.get('park_hopper') ?? ''),

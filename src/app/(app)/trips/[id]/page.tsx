@@ -99,6 +99,7 @@ import {
   weightsSentence,
   tripCarFormValues,
   tripCarSentence,
+  peopleToPick,
 } from '@/domain'
 import { TravelerFields } from '../traveler-fields'
 import { CarFields } from '../car-fields'
@@ -165,7 +166,7 @@ export default async function TripPage({
   const { error, saved, drive: pendingDrive, gas: pendingGas, month: monthParam, day: dayParam, refreshed } = await searchParams
   const { engine } = await requireEngine()
   // Three reads that do not wait on each other; the calendar below needs the trip's dates, so it comes after.
-  const [view, planView, accounts] = await Promise.all([engine.tripView(id), engine.tripPlanView(id), engine.reserveAccountsForViewer()])
+  const [view, planView, accounts, people] = await Promise.all([engine.tripView(id), engine.tripPlanView(id), engine.reserveAccountsForViewer(), engine.people()])
   if (!view || !planView) notFound()
   const plan = planView
   const today = engine.today()
@@ -400,7 +401,7 @@ export default async function TripPage({
                     <input name="end_date" type="date" required defaultValue={trip.endDate} className={input} />
                   </label>
                 </div>
-                <TravelerFields initial={trip.travelers} />
+                <TravelerFields initial={trip.travelers} people={peopleToPick(people)} />
                 <CarFields options={view.carOptions} {...tripCarFormValues(trip.car)} />
                 <p className="text-xs text-[var(--color-ink-soft)]">
                   Changing who is going or the dates re-counts every part. Figures you typed stay as you typed them; days

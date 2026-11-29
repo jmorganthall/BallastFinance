@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card } from '@/components/ui'
 import { createTripAction } from '@/server/actions'
-import { homeIsLocated, layoutFromCode, travelersFromParty } from '@/domain'
+import { homeIsLocated, layoutFromCode, peopleToPick, tripTravelersOf } from '@/domain'
 import { TravelerFields } from '../traveler-fields'
 import { CarFields } from '../car-fields'
 import { input, primaryButton, sectionTitle, TripsHeader } from '../shared'
@@ -27,7 +27,7 @@ export default async function TripsNewPage({
 }) {
   const { error, saved, start: startParam, end: endParam, name: nameParam, layout: layoutParam } = await searchParams
   const { engine } = await requireEngine()
-  const [home, carOptions, usualParty] = await Promise.all([engine.homeLocation(), engine.newTripCarOptions(), engine.usualParty()])
+  const [home, carOptions, people] = await Promise.all([engine.homeLocation(), engine.newTripCarOptions(), engine.people()])
   const isDate = (d: string | undefined): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d)
   const newTripStart = isDate(startParam) ? startParam : ''
   const newTripEnd = isDate(endParam) ? endParam : ''
@@ -62,7 +62,7 @@ export default async function TripsNewPage({
               the usual days are used instead.
             </p>
           ) : null}
-          <TravelerFields initial={travelersFromParty(usualParty)} />
+          <TravelerFields initial={tripTravelersOf(people)} people={peopleToPick(people)} />
           <CarFields options={carOptions} car="" seats="" />
           <p className="text-xs text-[var(--color-ink-soft)]">
             The car is only for pricing the drive. Pick no car if you would fly.

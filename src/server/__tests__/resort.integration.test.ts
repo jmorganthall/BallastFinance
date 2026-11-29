@@ -126,9 +126,9 @@ describeDb('resorts and raw pulls', () => {
   it('prices every kept resort for the searched dates, whole trip by car, cheapest sleep first (D68, proposed)', async () => {
     await engine.setBlackoutDates([])
     await engine.setUsualParty([
-      { name: 'Adult one', band: 'adult', parkHopper: false, driver: false },
-      { name: 'Adult two', band: 'adult', parkHopper: false, driver: false },
-      { name: 'Child', band: 'child', parkHopper: false, driver: false },
+      { personId: null, name: 'Adult one', band: 'adult', parkHopper: false, driver: false, userId: null },
+      { personId: null, name: 'Adult two', band: 'adult', parkHopper: false, driver: false, userId: null },
+      { personId: null, name: 'Child', band: 'child', parkHopper: false, driver: false, userId: null },
     ])
     await engine.setTripAddOns({ memoryMaker: true, parkHopper: 'everyone', lightningLane: { magic_kingdom: 'multi_pass', epcot: 'none', hollywood_studios: 'none', animal_kingdom: 'none' } })
     await engine.recordLodgingRates([
