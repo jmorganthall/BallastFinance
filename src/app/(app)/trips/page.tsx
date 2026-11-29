@@ -9,7 +9,7 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card, Problem } from '@/components/ui'
-import { flatParams, partyCountWords, weightsSentence, shortDate, TripDataError } from '@/domain'
+import { explorerDatesFrom, findMonths, flatParams, partyCountWords, weightsSentence, shortDate, TripDataError } from '@/domain'
 import { DriveNotice } from './explore'
 import { ChipMenus } from './chip-menus'
 import { FindChips, FindSearch, StartGrid, WindowList } from './explorer'
@@ -20,15 +20,22 @@ export const dynamic = 'force-dynamic'
 export default async function TripsFindPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { error, saved, drive: driveParam, ...params } = flatParams(await searchParams)
   const { engine } = await requireEngine()
+  const today = engine.today()
   // Find lists dates; opened dates live on their own page, so a focus in the address is dropped here.
-  const [explorer, homeDrive, weekWeights] = await Promise.all([
+  // The date grid's three months of the park calendar (how busy, school, days we cannot go) load beside the search,
+  // read from the address alone; an address that is not a search shows its words from exploreOptions instead.
+  const [explorer, homeDrive, weekWeights, calendars] = await Promise.all([
     engine.exploreOptions({ ...params, park: undefined, pd: undefined }).catch((e: unknown) => (e instanceof TripDataError ? e.message : Promise.reject(e))),
     engine.homeDrive(),
     engine.weekWeights(),
+    engine
+      .horizonMonths()
+      .then((horizonMonths) => Promise.all(findMonths(explorerDatesFrom(params, { today, horizonMonths })).months.map((m) => engine.calendarMonth(m))))
+      .catch((e: unknown) => (e instanceof TripDataError ? [] : Promise.reject(e))),
   ])
   const lookedUp = /^\d+:\d+$/.test(driveParam || '') ? { miles: Number(driveParam!.split(':')[0]), minutes: Number(driveParam!.split(':')[1]) } : null
 
-  // data-wide: Find takes the screen beside the sidebar, so the price grid can show more months, bigger.
+  // data-wide: Find takes the screen beside the sidebar, so the date grid's three months sit side by side on a laptop.
   return (
     <div data-wide="" data-find="">
       <Suspense fallback={null}>
@@ -50,7 +57,7 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
           <>
             <FindSearch view={explorer} />
             <FindChips view={explorer} />
-            <StartGrid view={explorer} />
+            <StartGrid view={explorer} calendars={calendars} />
             <WindowList view={explorer} />
             <p className="mt-3 max-w-[70ch] text-xs leading-snug text-[var(--color-ink-soft)]">
               Every trip fits between {shortDate(explorer.search.from)} and {shortDate(explorer.search.to)}, {explorer.search.to.slice(0, 4)}, travel days included:{' '}

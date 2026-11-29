@@ -38,16 +38,21 @@ import {
   parksWords,
   PARTY_BAND_MAX,
   partyCountWords,
+  findGrid,
+  findMonths,
+  findMonthsWords,
   shortDate,
-  startMonths,
   weekdayName,
+  type CalendarMonth,
   type CostPart,
   type DriveChoice,
   type ExplorerView,
+  type FindDay,
   type LightningLaneChoice,
   type ParkHopperChoice,
   type StartLevel,
 } from '@/domain'
+import { BusyBar, CANT_GO, NO_SCHOOL } from './park-calendar'
 
 /** A pill about 30px tall, with a 44px tap area around it (the one-handed rule, PRD §9) that does not change its look. */
 const chip = 'relative rounded-full border px-3 py-1 text-sm before:absolute before:inset-x-0 before:-inset-y-[7px]'
@@ -177,8 +182,8 @@ export function FindSearch({ view }: { view: ExplorerView }) {
   )
 }
 
-/** The keys the search bar sets itself. */
-const SEARCH_BAR_FIELDS: readonly string[] = ['from', 'to', 'days', 'under', 'definite', 'adults', 'kids', 'under3']
+/** The keys the search bar sets itself; a new search also starts its date grid at its own first month. */
+const SEARCH_BAR_FIELDS: readonly string[] = ['from', 'to', 'days', 'under', 'definite', 'adults', 'kids', 'under3', 'month']
 
 const applyButton = 'mt-2 w-full rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-[var(--color-on-fill)]'
 
@@ -389,71 +394,113 @@ export function FindChips({ view }: { view: ExplorerView }) {
   )
 }
 
-/** A priced day in the grid, said in full for a screen reader and a hover: the shading is never the only sign of a cheap day. */
-function dayWords(date: string, cents: number, level: StartLevel | null): string {
-  return `Leave ${weekdayName(date)} ${shortDate(date)}, from ${formatCents(cents)}${level === 'low' ? ', among the cheapest' : ''}`
-}
-
+/** The cheapest third in bold and the on-track green, since a day's background now says whether there is school. */
 const LEVEL_CLASS: Record<StartLevel, string> = {
-  low: 'bg-[var(--color-ahead-soft)] text-[var(--color-ahead)] font-medium',
-  typical: '',
+  low: 'font-bold text-[var(--color-ahead)]',
+  typical: 'font-medium',
   high: 'text-[var(--color-ink-soft)]',
 }
 
+const pager = 'inline-flex min-h-11 items-center rounded-lg border border-[var(--color-line)] px-3 text-sm hover:bg-[var(--color-accent-soft)]'
+
 /**
- * Google Flights' date grid: each day you could leave, with the cheapest
- * trip leaving that day under every pick above. The low third is shaded;
- * a tap opens those dates.
+ * One day on the grid, drawn the park calendar's way (D48): no school is
+ * the background, black stripes are days we cannot go, and the bar is how
+ * busy with its number beside it. A day with a price adds the cheapest
+ * trip leaving it, and a tap opens those dates.
  */
-export function StartGrid({ view }: { view: ExplorerView }) {
+function FindDayCell({ day, href }: { day: FindDay; href: string | null }) {
+  const { cell, price, level } = day
+  const body = (
+    <>
+      <span className={`inline-block min-w-[1.5em] rounded-full text-center text-xs font-semibold sm:text-sm ${cell.today ? 'ring-2 ring-[var(--color-accent)]' : ''}`}>{cell.day}</span>
+      {price ? (
+        <span className={`block whitespace-nowrap text-[11px] leading-tight tracking-tight tabular-nums sm:text-sm ${level === null ? '' : LEVEL_CLASS[level]}`}>{gridCents(price.cents)}</span>
+      ) : null}
+      {cell.busyness ? (
+        <span className="absolute inset-x-0.5 bottom-1 sm:inset-x-1.5 sm:bottom-1.5">
+          <BusyBar level={cell.busyness.level} />
+        </span>
+      ) : null}
+      {cell.blackouts.length > 0 ? <span className="pointer-events-none absolute inset-0" style={CANT_GO} /> : null}
+    </>
+  )
+  const box = 'absolute inset-0 block px-0.5 pt-0.5 text-left sm:px-1.5 sm:pt-1'
+  if (href !== null) {
+    return (
+      <Link href={href} prefetch={false} aria-label={day.words} title={day.words} className={`${box} hover:ring-2 hover:ring-inset hover:ring-[var(--color-accent)]`}>
+        {body}
+      </Link>
+    )
+  }
+  return (
+    <div title={day.words} className={`${box} ${day.inSearch ? '' : 'opacity-50'}`}>
+      <span className="sr-only">{day.words}</span>
+      <span aria-hidden="true">{body}</span>
+    </div>
+  )
+}
+
+/**
+ * Google Flights' date grid on the park calendar (D48): three months at a
+ * time, each day with the cheapest trip leaving it, how busy and whether
+ * there is school. Earlier and Later page the months; the search stays.
+ */
+export function StartGrid({ view, calendars }: { view: ExplorerView; calendars: readonly CalendarMonth[] }) {
   const { search } = view
-  if (Object.keys(view.byStart).length === 0) return null
-  const months = startMonths(view.byStart, search.from, search.to)
+  if (Object.keys(view.byStart).length === 0 || calendars.length === 0) return null
+  const shown = findMonths(search)
+  const months = findGrid(view.byStart, search, calendars)
   return (
     <details className={`mt-4 ${loading}`} open>
       <summary className="cursor-pointer text-sm font-medium">Prices by the day you leave</summary>
-      <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
-        The cheapest whole trip leaving each day, for {partyCountWords(view.people)}, with these chips. Green is the cheapest third.
+      <p className="mt-1 max-w-[70ch] text-xs text-[var(--color-ink-soft)]">
+        Each day shows the cheapest whole trip leaving it for {partyCountWords(view.people)} with these chips, and how busy the parks are, from 1 quiet to 10 packed. Shaded days
+        have no school, striped days we cannot go, and the cheapest third of the prices are in bold green.
       </p>
-      {/*
-        As many months to a row as fit at 17rem or more each: one on a phone, two on a small tablet, three on a
-        laptop, five on a 1920 screen. Each month is a container, so its days and prices grow with the month's
-        own width, not the window's.
-      */}
-      <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-x-6 gap-y-5">
+      <nav aria-label="Months shown" className="mt-3 flex items-center justify-between gap-2">
+        {shown.earlier ? (
+          <Link href={explorerHref(search, { month: shown.earlier })} scroll={false} prefetch={false} className={pager}>
+            ‹ Earlier
+          </Link>
+        ) : (
+          <span />
+        )}
+        <p className="text-center text-sm font-medium">{findMonthsWords(shown.months)}</p>
+        {shown.later ? (
+          <Link href={explorerHref(search, { month: shown.later })} scroll={false} prefetch={false} className={pager}>
+            Later ›
+          </Link>
+        ) : (
+          <span />
+        )}
+      </nav>
+      {/* One month to a row on a phone and a tablet, two on a small laptop, three from a laptop's width on. */}
+      <div className="mt-3 grid gap-x-6 gap-y-5 lg:grid-cols-2 xl:grid-cols-3">
         {months.map((m) => (
-          <div key={m.month} className="@container">
-            <p className="text-sm font-medium @[22rem]:text-base">{m.words}</p>
-            <div className="mt-1 grid grid-cols-7 gap-0.5 text-center text-[0.65rem] text-[var(--color-ink-soft)] @[17rem]:text-xs">
+          <div key={m.month} className="min-w-0">
+            <p className="text-sm font-medium sm:text-base">{m.words}</p>
+            <div className="mt-1 grid grid-cols-7 text-center text-xs text-[var(--color-ink-soft)]" aria-hidden="true">
               {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
                 <span key={i}>{d}</span>
               ))}
             </div>
-            {m.weeks.map((week, wi) => (
-              <div key={wi} className="mt-0.5 grid grid-cols-7 gap-0.5">
-                {week.map((cell, ci) =>
-                  cell === null ? (
-                    <span key={ci} />
-                  ) : cell.price === null ? (
-                    <span key={ci} className="rounded py-1.5 text-center text-xs text-[var(--color-ink-soft)] opacity-50 @[17rem]:text-sm @[22rem]:py-2">
-                      {cell.day}
-                    </span>
-                  ) : (
-                    <Link
-                      key={ci}
-                      href={explorerHref(search, { focus: cell.price.window })}
-                      prefetch={false}
-                      aria-label={dayWords(cell.date, cell.price.cents, cell.level)}
-                      title={dayWords(cell.date, cell.price.cents, cell.level)}
-                      className={`flex min-h-11 flex-col justify-center rounded py-1 text-center text-xs leading-tight tabular-nums hover:bg-[var(--color-accent-soft)] @[17rem]:text-sm @[22rem]:py-2 ${cell.level === null ? '' : LEVEL_CLASS[cell.level]}`}
-                    >
-                      <span className="block">{cell.day}</span>
-                      <span className="block whitespace-nowrap text-[0.65rem] tracking-tight @[17rem]:text-xs @[22rem]:text-sm">{gridCents(cell.price.cents)}</span>
-                    </Link>
-                  ),
-                )}
-              </div>
-            ))}
+            {/* The 1px gap over the line colour draws the borders between days. */}
+            <div className="mt-0.5 grid grid-cols-7 gap-px overflow-hidden rounded-lg border border-[var(--color-line)] bg-[var(--color-line)]">
+              {m.weeks.flat().map((d, i) =>
+                d === null ? (
+                  <span key={i} className="bg-[var(--color-card)]" />
+                ) : (
+                  <div
+                    key={d.cell.date}
+                    className="relative h-16 overflow-hidden bg-[var(--color-card)] tabular-nums sm:h-20 2xl:h-24"
+                    style={d.cell.noSchool ? NO_SCHOOL : undefined}
+                  >
+                    <FindDayCell day={d} href={d.price === null ? null : explorerHref(search, { focus: d.price.window })} />
+                  </div>
+                ),
+              )}
+            </div>
           </div>
         ))}
       </div>

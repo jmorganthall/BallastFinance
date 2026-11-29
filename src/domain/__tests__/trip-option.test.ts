@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../dates'
+import { calendarMonth } from '../park-data'
 import { pointsIndex, type NightCost, type NightGrid, type NightPoints } from '../night-cost'
 import type { PlacedResort, Resort } from '../resort'
 import { DEFAULT_REFERENCE_PRICES, TripDataError, type ReferencePrice, type TripVehicle } from '../trip'
@@ -37,7 +38,12 @@ import {
   explorerParamsWithout,
   DEFAULT_PARTY_COUNT,
   gridCents,
-  startMonths,
+  explorerDatesFrom,
+  findDayWords,
+  findGrid,
+  findMonths,
+  findMonthsWords,
+  startLevels,
   type ExplorerInput,
   type ExplorerSearch,
 } from '../trip-option'
@@ -71,6 +77,7 @@ describe('the search, from the address', () => {
       people: null,
       parks: null,
       drive: null,
+      month: null,
     })
   })
 
@@ -190,7 +197,7 @@ describe('the options, ranked', () => {
     costOf: (date): NightCost => ({ date, winner: { level: certainty, cents, asOf: TODAY, source: 'test', basis: null }, stale: false, disagrees: null }),
   })
   const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
-    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null, people: null, parks: null, drive: null },
+    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null, people: null, parks: null, drive: null, month: null },
     stays: [
       { resort: resort('dear', 'Dear Resort'), grid: grid('Dear Resort', 600_00) },
       { resort: resort('cheap', 'Cheap Resort'), grid: grid('Cheap Resort', 200_00) },
@@ -356,6 +363,7 @@ describe('the options, ranked', () => {
         people: null,
         parks: null,
         drive: null,
+        month: null,
       }
       expect(explorerHref(s)).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&way=skyliner&under=6000&definite=1#explorer')
       expect(explorerRowOffHref(s, 'way')).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&under=6000&definite=1#explorer')
@@ -521,23 +529,87 @@ describe('Find follows every pick', () => {
 })
 
 describe('the date grid', () => {
-  it('lays each day you could leave out by month, Sunday first, with the low third marked', () => {
-    const w = (d: string) => ({ firstParkDate: d, parkDays: 3 })
+  const w = (d: string) => ({ firstParkDate: d, parkDays: 3 })
+  const search = { from: '2026-11-02', to: '2027-01-20', month: null }
+
+  it('shows three months from the month of the first day, and pages three at a time inside the dates searched', () => {
+    const wide = { from: '2026-11-02', to: '2027-10-31', month: null }
+    expect(findMonths(wide)).toEqual({ months: ['2026-11', '2026-12', '2027-01'], earlier: null, later: '2027-02' })
+    expect(findMonths({ ...wide, month: '2027-02' })).toEqual({ months: ['2027-02', '2027-03', '2027-04'], earlier: '2026-11', later: '2027-05' })
+    // The last page ends on the month of the last day, and Earlier comes back to the first month, never before it.
+    expect(findMonths({ ...wide, month: '2027-08' })).toEqual({ months: ['2027-08', '2027-09', '2027-10'], earlier: '2027-05', later: null })
+    expect(findMonths({ ...wide, month: '2027-07' }).later).toBe('2027-08')
+    expect(findMonths({ ...wide, month: '2026-12' }).earlier).toBe('2026-11')
+    // A month outside the dates is moved back in, so an old address still shows the search.
+    expect(findMonths({ ...wide, month: '2026-01' }).months[0]).toBe('2026-11')
+    expect(findMonths({ ...wide, month: '2029-01' }).months[0]).toBe('2027-08')
+    // Dates shorter than three months still show three, from the first, with nowhere to page.
+    expect(findMonths({ from: '2027-03-05', to: '2027-03-20', month: null })).toEqual({ months: ['2027-03', '2027-04', '2027-05'], earlier: null, later: null })
+  })
+
+  it('reads the month from the address, writes it back, and refuses one that is not a month', () => {
+    expect(explorerDatesFrom({ from: '2026-11-02', month: '2027-02' }, DEFAULTS)).toEqual({ from: '2026-11-02', to: '2027-10-31', month: '2027-02' })
+    const s = explorerSearchFrom({ from: '2026-11-02', to: '2027-06-30', days: '3', month: '2027-02' }, DEFAULTS)
+    expect(s.month).toBe('2027-02')
+    expect(explorerHref(s)).toBe('/trips?from=2026-11-02&to=2027-06-30&days=3&month=2027-02#explorer')
+    expect(explorerHref(s, { month: '2027-05' })).toContain('month=2027-05')
+    expect(explorerSearchFrom(Object.fromEntries(explorerParamsWithout(s, [])), DEFAULTS)).toEqual(s)
+    // Paging keeps the dates searched.
+    expect(explorerSearchFrom(Object.fromEntries(new URLSearchParams(explorerHref(s, { month: '2027-05' }).split('?')[1]!.replace(/#.*$/, ''))), DEFAULTS)).toMatchObject({ from: s.from, to: s.to, month: '2027-05' })
+    expect(() => explorerSearchFrom({ month: 'March' }, DEFAULTS)).toThrow(/like 2027-03/)
+    expect(() => explorerSearchFrom({ month: '2027-13' }, DEFAULTS)).toThrow(TripDataError)
+  })
+
+  it('says the months shown in words', () => {
+    expect(findMonthsWords(['2027-03', '2027-04', '2027-05'])).toBe('March to May 2027')
+    expect(findMonthsWords(['2026-12', '2027-01', '2027-02'])).toBe('December 2026 to February 2027')
+  })
+
+  it('marks the low third of every price the search found, not only the months on screen', () => {
+    const levelOf = startLevels({
+      '2026-11-02': { cents: 300_000, window: w('2026-11-03') },
+      '2026-11-03': { cents: 400_000, window: w('2026-11-04') },
+      '2027-04-04': { cents: 500_000, window: w('2027-04-05') },
+    })
+    expect([300_000, 400_000, 500_000].map(levelOf)).toEqual(['low', 'typical', 'high'])
+    expect(startLevels({ '2026-11-02': { cents: 300_000, window: w('2026-11-03') } })(300_000)).toBe('typical')
+  })
+
+  it('lays each month out as the park calendar does, with the cheapest trip on the days inside the search, how busy and school in words', () => {
     const byStart = {
       '2026-11-02': { cents: 300_000, window: w('2026-11-03') },
       '2026-11-03': { cents: 400_000, window: w('2026-11-04') },
       '2026-11-04': { cents: 500_000, window: w('2026-11-05') },
     }
-    const months = startMonths(byStart, '2026-10-30', '2026-11-04')
-    expect(months.map((m) => m.words)).toEqual(['October 2026', 'November 2026'])
-    // Oct 1 2026 is a Thursday: four blanks, then Oct 1 to 29 outside the search.
-    const oct = months[0]!.weeks.flat()
-    expect(oct.length % 7).toBe(0)
-    expect(oct.filter((c) => c !== null).map((c) => c!.date)).toEqual(['2026-10-30', '2026-10-31'])
-    const nov = months[1]!.weeks.flat().filter((c) => c !== null)
-    expect(nov.map((c) => c!.level)).toEqual([null, 'low', 'typical', 'high'])
-    expect(months[1]!.weeks[0]![0]!.date).toBe('2026-11-01')
-    expect(nov[1]!.price!.window.firstParkDate).toBe('2026-11-03')
+    const nov = calendarMonth({
+      month: '2026-11',
+      weather: [],
+      hours: [],
+      busyness: { crowdLevels: [{ destination: 'wdw', date: '2026-11-02', park: 'other', level: 7, source: 'ropedrop', fetchedOn: '2026-10-20' }] },
+      daysOff: [{ date: '2026-11-03', label: 'Election Day' }],
+      schoolYearDays: [
+        { schoolYear: '2026-27', which: 'first', date: '2026-08-12' },
+        { schoolYear: '2026-27', which: 'last', date: '2027-05-28' },
+      ],
+      holidays: [],
+      blackouts: [{ from: '2026-11-04', to: '2026-11-04', label: 'Work trip' }],
+      today: TODAY,
+    })
+    const [month] = findGrid(byStart, search, [nov])
+    expect(month!.words).toBe('November 2026')
+    const days = month!.weeks.flat().filter((d) => d !== null)
+    // November 1st, 2026 is a Sunday: no padding, and the first is before the search.
+    expect(month!.weeks[0]![0]!.cell.date).toBe('2026-11-01')
+    expect(days[0]!).toMatchObject({ inSearch: false, price: null, level: null })
+    expect(days[0]!.words).toBe('Sunday Nov 1, outside the dates searched · how busy not known yet · no school, a weekend')
+    expect(days.slice(1, 4).map((d) => d.level)).toEqual(['low', 'typical', 'high'])
+    expect(days[1]!.price!.window.firstParkDate).toBe('2026-11-03')
+    expect(days[1]!.words).toBe('Leave Monday Nov 2, from $3,000.00, among the cheapest · how busy 7, busy · a school day')
+    expect(days[2]!.words).toBe('Leave Tuesday Nov 3, from $4,000.00 · how busy not known yet · no school: Election Day')
+    expect(days[3]!.words).toContain('cannot go: Work trip')
+    expect(days[4]!).toMatchObject({ inSearch: true, price: null })
+    expect(days[4]!.words).toBe('Thursday Nov 5, no trip priced leaving this day · how busy not known yet · a school day')
+    expect(findDayWords({ cell: days[4]!.cell, price: null, level: null, inSearch: true })).toBe(days[4]!.words)
   })
 
   it('writes a price small enough for a cell', () => {
