@@ -101,6 +101,8 @@ import {
   DEFAULT_TRIP_SHAPE,
   type LaidOutDay,
   easyStretchMinutes,
+  usualDrivers,
+  travelerFrom,
   explore,
   exploreOptions,
   explorerSearchFrom,
@@ -3801,7 +3803,7 @@ export class Engine {
     layout?: readonly LaidOutDay[] | null
   }): Promise<Trip> {
     const name = input.name.trim()
-    const travelers = input.travelers.map((t) => ({ name: t.name.trim(), band: t.band }))
+    const travelers = input.travelers.map((t) => ({ name: t.name.trim(), band: t.band, driver: t.driver }))
     const car = tripCarFromChoice(input.car, null)
     validateTripInputs({ ...input, name, travelers, car })
     const today = this.today()
@@ -3858,7 +3860,7 @@ export class Engine {
         ...rest,
         car: carChoice ? tripCarFromChoice(carChoice, before.car) : before.car,
         name: (patch.name ?? before.name).trim(),
-        travelers: (patch.travelers ?? before.travelers).map((t) => ({ name: t.name.trim(), band: t.band })),
+        travelers: (patch.travelers ?? before.travelers).map((t) => ({ name: t.name.trim(), band: t.band, driver: t.driver })),
       }
       validateTripInputs(after)
       if (after.car?.source === 'vehicle') await this.vehicleFor(tx, after.car.vehicleId)
@@ -4884,7 +4886,7 @@ export class Engine {
     destination: TripDestination = 'wdw',
   ): Promise<Explore & { shape: TripShape; stay: string }> {
     const today = this.today()
-    const [shape, horizonMonths, weights, daysOff, schoolYearDays, blackoutDates, home, prices] = await Promise.all([
+    const [shape, horizonMonths, weights, daysOff, schoolYearDays, blackoutDates, home, prices, party] = await Promise.all([
       this.tripShape(),
       this.horizonMonths(),
       this.weekWeights(),
@@ -4893,6 +4895,7 @@ export class Engine {
       this.blackoutDates(),
       this.homeLocation(),
       this.referencePrices(),
+      this.usualParty(),
     ])
     const parkDays = search.parkDays ?? { min: shape.parkDaysMin, max: shape.parkDaysMax }
     const stay = search.stay?.trim() || stayKey(shape.stay)
@@ -4915,7 +4918,7 @@ export class Engine {
       today,
       horizonMonths,
       parkDays,
-      stretchMinutes: easyStretchMinutes(shape),
+      stretchMinutes: easyStretchMinutes(shape, usualDrivers(shape, party).count),
       splitWhenFree: shape.splitWhenFree,
       driveMinutes: drive?.minutes ?? null,
       busyness,
@@ -4989,7 +4992,7 @@ export class Engine {
       stays,
       roadNightCents: prices.find((p) => p.key === 'midway_hotel_per_night')?.amountCents ?? 0,
       costs: { party: priced, addOns: searchAddOns, referencePrices: prices, drive, gasPrice: gas, economy: explorerEconomy(vehicle) },
-      stretchMinutes: easyStretchMinutes(shape),
+      stretchMinutes: easyStretchMinutes(shape, usualDrivers(shape, party).count),
       splitWhenFree: shape.splitWhenFree,
       driveMinutes: drive?.minutes ?? null,
       busyness,
@@ -7443,7 +7446,7 @@ function toTrip(r: typeof tripsTable.$inferSelect): Trip {
     destination: r.destination as TripDestination,
     startDate: r.startDate as CivilDate,
     endDate: r.endDate as CivilDate,
-    travelers: (r.travelers as Traveler[]) ?? [],
+    travelers: ((r.travelers as Parameters<typeof travelerFrom>[0][] | null) ?? []).map(travelerFrom),
     home: (r.home as HomeLocation | null) ?? null,
     car: tripCarOf(r),
     chosenVariantId: r.chosenVariantId,

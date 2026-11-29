@@ -83,7 +83,7 @@ describeDb('explore', () => {
   it('"Plan this" makes a trip whose days come laid out, the evening we leave a travel day and a quick day noted', async () => {
     const best = (await engine.explore({ parkDays: { min: 3, max: 3 } })).top[0]!
     const layout = layoutFromCode(best.startDate, best.endDate, shapeCode(best))!
-    const trip = await engine.createTrip({ name: 'Disney, Nov 2026', startDate: best.startDate, endDate: best.endDate, travelers: [{ name: 'Josh', band: 'adult' }], car: { pick: 'none' }, layout })
+    const trip = await engine.createTrip({ name: 'Disney, Nov 2026', startDate: best.startDate, endDate: best.endDate, travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' }, layout })
     const days = await engine.listTripDays(trip.id)
     expect(days.map((d) => d.park)).toEqual(layout.map((l) => l.park))
     expect(days.map((d) => d.plan.notes)).toEqual(layout.map((l) => l.notes))
@@ -181,7 +181,7 @@ describeDb('what a night costs', () => {
       name: 'Room check',
       startDate: '2027-01-12',
       endDate: '2027-01-15',
-      travelers: [{ name: 'Josh', band: 'adult' }],
+      travelers: [{ name: 'Josh', band: 'adult', driver: false }],
       car: { pick: 'none' },
     })
     await engine.addVariant(trip.id, { name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 2 } })

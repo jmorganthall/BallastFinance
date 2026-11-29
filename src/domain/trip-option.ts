@@ -150,7 +150,7 @@ export function driveLegs(choice: DriveChoice | null): DriveLegs | null {
 
 /** The count of a party, by band. */
 export function partyCount(party: readonly Pick<UsualTraveler, 'band'>[]): PartyCount {
-  const h = headCount(party.map((t) => ({ name: '', band: t.band })))
+  const h = headCount(party)
   return { adults: h.adults, children: h.children, infants: h.infants }
 }
 
@@ -171,7 +171,7 @@ export function partyFor(count: PartyCount | null, usual: readonly UsualTraveler
   ]
   for (const [band, n, word] of bands) {
     const theirs = usual.filter((t) => t.band === band)
-    for (let i = 0; i < n; i++) out.push(theirs[i] ?? { name: `${word} ${i + 1}`, band, parkHopper: false })
+    for (let i = 0; i < n; i++) out.push(theirs[i] ?? { name: `${word} ${i + 1}`, band, driver: false, parkHopper: false })
   }
   return out
 }

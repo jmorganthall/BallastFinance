@@ -9,7 +9,9 @@ import { Card } from '@/components/ui'
 import { saveBlackoutDatesAction, saveWeekSettingsAction, saveUsualPartyAction } from '@/server/actions'
 import {
 
+  driversWords,
   easyStretchField,
+  usualDrivers,
   importanceOf,
   IMPORTANCES,
   IMPORTANCE_WORDS,
@@ -55,6 +57,7 @@ export default async function TripsPreferencesPage({
     engine.tripAddOns(),
     engine.referencePrices(),
   ])
+  const drivers = usualDrivers(shape, usualParty)
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
 
   return (
@@ -121,19 +124,18 @@ export default async function TripsPreferencesPage({
                 <input name="park_days_max" inputMode="numeric" defaultValue={shape.parkDaysMax} className={input} />
               </label>
               <label className="block text-xs text-[var(--color-ink-soft)]">
-                Adult drivers
-                <input name="adult_drivers" inputMode="numeric" defaultValue={shape.adultDrivers} className={input} />
-              </label>
-              <label className="block text-xs text-[var(--color-ink-soft)]">
                 Easy stretch, hours
                 <input
                   name="easy_stretch_hours"
                   inputMode="decimal"
-                  defaultValue={easyStretchField(shape).typed}
-                  placeholder={easyStretchField(shape).usual}
+                  defaultValue={easyStretchField(shape, drivers.count).typed}
+                  placeholder={easyStretchField(shape, drivers.count).usual}
                   className={input}
                 />
               </label>
+              <p className="col-span-2 text-xs text-[var(--color-ink-soft)] sm:col-span-4">
+                {driversWords(drivers)}
+              </p>
               <label className="col-span-2 flex items-center gap-2 text-sm sm:col-span-4">
                 <input type="checkbox" name="split_when_free" defaultChecked={shape.splitWhenFree} />
                 Split a long drive whenever it costs nothing

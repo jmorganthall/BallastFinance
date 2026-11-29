@@ -33,6 +33,27 @@ export type TravelerBand = 'adult' | 'child' | 'infant'
 export interface Traveler {
   name: string
   band: TravelerBand
+  /**
+   * Takes a turn at the wheel on the drive (Nov 29, 2026: "a 'Driver' option
+   * on people", in place of a separate count). Only an adult ticket can drive.
+   * The drivers ticked set the easy stretch of driving: two hours each.
+   */
+  driver: boolean
+}
+
+/** A stored traveller read back: a row from before drivers were ticked drives no one, never a guess. */
+export function travelerFrom(stored: { name: string; band: TravelerBand; driver?: boolean }): Traveler {
+  return { name: stored.name, band: stored.band, driver: stored.band === 'adult' && stored.driver === true }
+}
+
+/** How many of these people drive. */
+export function driverCount(travelers: readonly Pick<Traveler, 'driver'>[]): number {
+  return travelers.filter((t) => t.driver).length
+}
+
+/** The drivers' names, in order, for the screen. */
+export function driverNames(travelers: readonly Pick<Traveler, 'name' | 'driver'>[]): string[] {
+  return travelers.filter((t) => t.driver).map((t) => t.name)
 }
 
 /**
@@ -444,6 +465,8 @@ export function validateTripInputs(input: {
   for (const t of input.travelers) {
     if (!t.name.trim()) throw new TripDataError('Every traveler needs a name.')
     if (!['adult', 'child', 'infant'].includes(t.band)) throw new TripDataError(`"${t.name}" needs an age band.`)
+    if (typeof t.driver !== 'boolean') throw new TripDataError(`Say whether "${t.name}" drives.`)
+    if (t.driver && t.band !== 'adult') throw new TripDataError(`"${t.name}" is on a child's ticket, so cannot be a driver.`)
   }
   if (input.car) {
     if (input.car.source === 'typed' && !isValidMpg(input.car.mpg)) throw new TripDataError('The car needs miles per gallon, like 28.')
@@ -511,7 +534,7 @@ export interface HeadCount {
   everyone: number
 }
 
-export function headCount(travelers: readonly Traveler[]): HeadCount {
+export function headCount(travelers: readonly Pick<Traveler, 'band'>[]): HeadCount {
   const adults = travelers.filter((t) => t.band === 'adult').length
   const children = travelers.filter((t) => t.band === 'child').length
   const infants = travelers.filter((t) => t.band === 'infant').length

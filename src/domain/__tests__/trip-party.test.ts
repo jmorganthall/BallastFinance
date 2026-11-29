@@ -25,33 +25,45 @@ describe('the usual party', () => {
       names: ['Josh', ' Shelby ', '', 'Ian'],
       bands: ['adult', 'adult', 'adult', 'child'],
       hopperRows: ['0', '3'],
+      driverRows: [],
     })
     expect(party).toEqual([
-      { name: 'Josh', band: 'adult', parkHopper: true },
-      { name: 'Shelby', band: 'adult', parkHopper: false },
-      { name: 'Ian', band: 'child', parkHopper: true },
+      { name: 'Josh', band: 'adult', parkHopper: true, driver: false },
+      { name: 'Shelby', band: 'adult', parkHopper: false, driver: false },
+      { name: 'Ian', band: 'child', parkHopper: true, driver: false },
     ])
     expect(travelersFromParty(party)).toEqual([
-      { name: 'Josh', band: 'adult' },
-      { name: 'Shelby', band: 'adult' },
-      { name: 'Ian', band: 'child' },
+      { name: 'Josh', band: 'adult', driver: false },
+      { name: 'Shelby', band: 'adult', driver: false },
+      { name: 'Ian', band: 'child', driver: false },
     ])
+  })
+
+  it('reads Driver boxes by row number, and refuses a driver on a child ticket', () => {
+    const party = usualPartyFromFields({ names: ['Josh', 'Shelby', 'Madison'], bands: ['adult', 'adult', 'child'], hopperRows: [], driverRows: ['0', '1'] })
+    expect(party.map((t) => t.driver)).toEqual([true, true, false])
+    expect(travelersFromParty(party).map((t) => t.driver)).toEqual([true, true, false])
+    expect(() => usualPartyFromFields({ names: ['Madison'], bands: ['child'], hopperRows: [], driverRows: ['0'] })).toThrow(/cannot be a driver/)
+  })
+
+  it('reads a party saved before Driver boxes as nobody driving', () => {
+    expect(usualPartyFrom([{ name: 'Shelby', band: 'adult' }])).toEqual([{ name: 'Shelby', band: 'adult', driver: false, parkHopper: false }])
   })
 
   it('gives no Park Hopper to someone under 3, who has no ticket', () => {
-    expect(usualPartyFromFields({ names: ['Baby'], bands: ['infant'], hopperRows: ['0'] })).toEqual([{ name: 'Baby', band: 'infant', parkHopper: false }])
-    expect(() => validateUsualParty([{ name: 'Baby', band: 'infant', parkHopper: true }])).toThrow(TripDataError)
+    expect(usualPartyFromFields({ names: ['Baby'], bands: ['infant'], hopperRows: ['0'], driverRows: [] })).toEqual([{ name: 'Baby', band: 'infant', parkHopper: false, driver: false }])
+    expect(() => validateUsualParty([{ name: 'Baby', band: 'infant', parkHopper: true, driver: false }])).toThrow(TripDataError)
   })
 
   it('refuses a band it does not know and a name twice, and allows nobody yet', () => {
-    expect(() => usualPartyFromFields({ names: ['Josh'], bands: ['senior'], hopperRows: [] })).toThrow(TripDataError)
-    expect(() => validateUsualParty([{ name: 'Josh', band: 'adult', parkHopper: false }, { name: 'josh', band: 'adult', parkHopper: false }])).toThrow(TripDataError)
+    expect(() => usualPartyFromFields({ names: ['Josh'], bands: ['senior'], hopperRows: [], driverRows: [] })).toThrow(TripDataError)
+    expect(() => validateUsualParty([{ name: 'Josh', band: 'adult', parkHopper: false, driver: false }, { name: 'josh', band: 'adult', parkHopper: false, driver: false }])).toThrow(TripDataError)
     expect(() => validateUsualParty([])).not.toThrow()
   })
 
   it('reads an older stored party with Park Hopper off, never guessed', () => {
     expect(usualPartyFrom(null)).toEqual([])
-    expect(usualPartyFrom([{ name: 'Josh', band: 'adult' }])).toEqual([{ name: 'Josh', band: 'adult', parkHopper: false }])
+    expect(usualPartyFrom([{ name: 'Josh', band: 'adult', driver: false }])).toEqual([{ name: 'Josh', band: 'adult', parkHopper: false, driver: false }])
   })
 })
 
@@ -88,9 +100,9 @@ describe('the usual extras', () => {
 
 describe('Park Hopper for the party', () => {
   const party = [
-    { name: 'Josh', band: 'adult' as const, parkHopper: true },
-    { name: 'Ian', band: 'child' as const, parkHopper: false },
-    { name: 'Baby', band: 'infant' as const, parkHopper: false },
+    { name: 'Josh', band: 'adult' as const, parkHopper: true, driver: false },
+    { name: 'Ian', band: 'child' as const, parkHopper: false, driver: false },
+    { name: 'Baby', band: 'infant' as const, parkHopper: false, driver: false },
   ]
 
   it('is nobody unless the household says, and an unknown stored choice reads as nobody', () => {

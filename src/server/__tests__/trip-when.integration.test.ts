@@ -30,8 +30,8 @@ describeDb('when to go', () => {
   let tripId: string
   const TODAY = '2026-09-25'
   const travelers: Traveler[] = [
-    { name: 'Josh', band: 'adult' },
-    { name: 'Ada', band: 'child' },
+    { name: 'Josh', band: 'adult', driver: false },
+    { name: 'Ada', band: 'child', driver: false },
   ]
   const readerEnv = { READER_API_KEY: 'k', READER_MODEL: 'test/model' }
 

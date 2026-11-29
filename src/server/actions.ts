@@ -1161,8 +1161,10 @@ function tripFacts(formData: FormData) {
   const field = (name: string) => String(formData.get(name) ?? '').trim()
   const names = formData.getAll('traveler_name').map(String)
   const bands = formData.getAll('traveler_band').map(String)
+  // A Driver box sends its row number, so an unticked box (never sent) still lines up with its name.
+  const drives = new Set(formData.getAll('traveler_driver').map((r) => Number(r)))
   const travelers = names
-    .map((name, i) => ({ name: name.trim(), band: (bands[i] ?? 'adult') as 'adult' | 'child' | 'infant' }))
+    .map((name, i) => ({ name: name.trim(), band: (bands[i] ?? 'adult') as 'adult' | 'child' | 'infant', driver: drives.has(i) }))
     .filter((t) => t.name !== '')
   return { name: field('name'), startDate: field('start_date'), endDate: field('end_date'), travelers }
 }
@@ -2028,7 +2030,7 @@ export async function saveWeekSettingsAction(formData: FormData): Promise<void> 
     await engine.setHorizonMonths(number('horizon_months'))
     await engine.setWeekWeights({ busy: number('weight_busy'), price: number('weight_price'), school: number('weight_school') })
     if (formData.has('park_days_min')) {
-      // The family's usual shape (D55 (2)); a blank easy stretch is two hours a driver.
+      // The family's usual shape (D55 (2)); a blank easy stretch is two hours a driver. Drivers are ticked on each person now, so the old count stays as saved.
       const whole = (name: string, words: string) => {
         const n = Number(String(formData.get(name) ?? '').trim())
         if (!Number.isInteger(n)) throw new TripPlanError(words)
@@ -2042,7 +2044,6 @@ export async function saveWeekSettingsAction(formData: FormData): Promise<void> 
         ...shape,
         parkDaysMin: whole('park_days_min', 'Park days are whole numbers.'),
         parkDaysMax: whole('park_days_max', 'Park days are whole numbers.'),
-        adultDrivers: whole('adult_drivers', 'Adult drivers is a whole number.'),
         easyStretchMinutes: stretch === '' ? null : Math.round(hours * 60),
         splitWhenFree: formData.get('split_when_free') === 'on',
         stay: formData.has('stay') ? stayFromKey(String(formData.get('stay'))) : shape.stay,
@@ -2066,6 +2067,7 @@ export async function saveUsualPartyAction(formData: FormData): Promise<void> {
       names: formData.getAll('party_name').map(String),
       bands: formData.getAll('party_band').map(String),
       hopperRows: formData.getAll('party_hopper').map(String),
+      driverRows: formData.getAll('party_driver').map(String),
     })
     const addOns = tripAddOnsFromFields({
       memoryMaker: formData.get('memory_maker') === 'on',

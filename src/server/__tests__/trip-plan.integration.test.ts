@@ -30,9 +30,9 @@ describeDb('planning a trip', () => {
   let variantId: string
   const TODAY = '2026-09-25'
   const travelers: Traveler[] = [
-    { name: 'Josh', band: 'adult' },
-    { name: 'Sam', band: 'adult' },
-    { name: 'Ada', band: 'child' },
+    { name: 'Josh', band: 'adult', driver: false },
+    { name: 'Sam', band: 'adult', driver: false },
+    { name: 'Ada', band: 'child', driver: false },
   ]
 
   const events = (kind: 'trip_changed') =>

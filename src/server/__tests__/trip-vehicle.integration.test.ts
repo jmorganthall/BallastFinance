@@ -26,8 +26,8 @@ describeDb('the trip drives a vehicle', () => {
   let other: Engine
   const TODAY = '2026-11-28'
   const travelers: Traveler[] = [
-    { name: 'Josh', band: 'adult' },
-    { name: 'Ada', band: 'child' },
+    { name: 'Josh', band: 'adult', driver: false },
+    { name: 'Ada', band: 'child', driver: false },
   ]
   const drive = { travel: 'drive', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 4 } as const
 

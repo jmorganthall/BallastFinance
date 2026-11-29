@@ -7,6 +7,10 @@
  * row number, so an unticked box (which a form never sends) still lines up
  * with its name; the boxes stay in the form while hidden, so switching back
  * keeps what was ticked. Someone under 3 has no ticket, so no box.
+ *
+ * Driver, on each person (Nov 29, 2026): who takes a turn at the wheel. The
+ * easy stretch of driving is two hours for each person ticked. Only an adult
+ * ticket can be ticked; its value is its row number too.
  */
 
 import { useState } from 'react'
@@ -32,7 +36,7 @@ function hopperOf(value: string): ParkHopperChoice {
 }
 
 export function PartyFields({ initial, initialHopper }: { initial: UsualTraveler[]; initialHopper: ParkHopperChoice }) {
-  const [rows, setRows] = useState<UsualTraveler[]>(initial.length > 0 ? initial : [{ name: '', band: 'adult', parkHopper: false }])
+  const [rows, setRows] = useState<UsualTraveler[]>(initial.length > 0 ? initial : [{ name: '', band: 'adult', driver: false, parkHopper: false }])
   const [hopper, setHopper] = useState<ParkHopperChoice>(initialHopper)
   const change = (i: number, next: Partial<UsualTraveler>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...next } : r)))
 
@@ -53,7 +57,7 @@ export function PartyFields({ initial, initialHopper }: { initial: UsualTraveler
                 value={row.band}
                 onChange={(e) => {
                   const band = bandOf(e.target.value)
-                  change(i, { band, parkHopper: band === 'infant' ? false : row.parkHopper })
+                  change(i, { band, parkHopper: band === 'infant' ? false : row.parkHopper, driver: band === 'adult' ? row.driver : false })
                 }}
                 className={input}
               >
@@ -63,6 +67,17 @@ export function PartyFields({ initial, initialHopper }: { initial: UsualTraveler
                   </option>
                 ))}
               </select>
+            </label>
+            <label className={`mb-2 flex items-center gap-1 text-sm ${row.band === 'adult' ? '' : 'opacity-50'}`}>
+              <input
+                type="checkbox"
+                name="party_driver"
+                value={i}
+                checked={row.driver}
+                disabled={row.band !== 'adult'}
+                onChange={(e) => change(i, { driver: e.target.checked })}
+              />
+              Driver
             </label>
             <label className={hopper === 'per_person' ? 'mb-2 flex items-center gap-1 text-sm' : 'hidden'}>
               <input
@@ -88,7 +103,7 @@ export function PartyFields({ initial, initialHopper }: { initial: UsualTraveler
       </div>
       <button
         type="button"
-        onClick={() => setRows([...rows, { name: '', band: 'child', parkHopper: false }])}
+        onClick={() => setRows([...rows, { name: '', band: 'child', driver: false, parkHopper: false }])}
         className="mt-2 text-sm text-[var(--color-accent)] underline underline-offset-4"
       >
         Add someone
