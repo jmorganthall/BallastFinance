@@ -8,6 +8,7 @@
  * windowChoices, narrowingChips); this file lays them out.
  */
 
+import Form from 'next/form'
 import Link from 'next/link'
 import {
   ADD_ON_PARKS,
@@ -52,7 +53,9 @@ const chip = 'rounded-full border px-3 py-1 text-sm'
 const chipOn = 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium'
 const chipOff = 'border-[var(--color-line)]'
 const field = 'mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]'
-const menu = 'absolute left-0 z-20 mt-2 w-72 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-2 shadow-lg'
+const menu = 'absolute left-0 z-20 mt-2 w-72 max-w-[calc(100vw-1rem)] rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-2 shadow-lg'
+/** Dims the results while a new search loads (see chip-menus.tsx). */
+const loading = 'transition-opacity duration-150 [[data-find-busy]_&]:opacity-50'
 const menuItem = 'flex justify-between gap-3 rounded-lg px-3 py-2 text-sm hover:bg-[var(--color-accent-soft)]'
 
 const LL_CHOICES: readonly LightningLaneChoice[] = ['none', 'multi_pass', 'premier']
@@ -70,7 +73,7 @@ export function resortWords(name: string): string {
 
 /** Where a chip's form goes: the opened dates stay opened, Find stays on Find. */
 function formAction(view: ExplorerView): string {
-  return view.search.focus ? '/trips/window' : '/trips#explorer'
+  return view.search.focus ? '/trips/window' : '/trips'
 }
 
 /** The rest of the search as hidden fields, for a form that sets `drop` itself. */
@@ -92,7 +95,7 @@ function PeoplePicker({ view }: { view: ExplorerView }) {
     ['under3', 'Under 3', view.people.infants],
   ]
   return (
-    <details className="relative">
+    <details data-chip-menu="" className="relative">
       <summary className={field + ' cursor-pointer list-none truncate'}>{partyCountWords(view.people)} ▾</summary>
       <div className={menu + ' p-4'}>
         {bands.map(([name, words, n]) => (
@@ -119,7 +122,7 @@ export function FindSearch({ view }: { view: ExplorerView }) {
   const days = search.parkDays.min === search.parkDays.max ? `${search.parkDays.min}` : `${search.parkDays.min}-${search.parkDays.max}`
   const more = search.underCents !== null || search.definiteOnly
   return (
-    <form action="/trips#explorer" method="get">
+    <Form key={explorerHref(search)} action="/trips" scroll={false}>
       {/* Two to a row on a phone and a tablet, one row from xl; capped so the fields never stretch across a wide screen. */}
       <div className="grid max-w-5xl grid-cols-2 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,8rem)_minmax(0,14rem)_auto]">
         <label className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
@@ -158,7 +161,7 @@ export function FindSearch({ view }: { view: ExplorerView }) {
         </div>
       </details>
       <Kept view={view} drop={SEARCH_BAR_FIELDS} />
-    </form>
+    </Form>
   )
 }
 
@@ -181,11 +184,11 @@ export function NarrowingMenus({ view }: { view: ExplorerView }) {
         const narrowed = explorerRowOn(view.search, row)
         const picked = chips.filter((c) => c.on).map((c) => c.words)
         return (
-          <details key={row} className="relative">
+          <details key={row} data-chip-menu="" className="relative">
             <summary className={`${chip} ${narrowed ? chipOn : chipOff} cursor-pointer list-none`}>
               {CHIP_ROW_WORDS[row]}: {picked.length > 0 ? picked.join(', ') : 'Any'} ▾
             </summary>
-            <form action={formAction(view)} method="get" className={menu}>
+            <Form key={explorerHref(view.search)} action={formAction(view)} scroll={false} className={menu}>
               {chips.map((c) => (
                 <label key={c.value} className={menuItem + ' cursor-pointer'}>
                   <span className="flex items-center gap-2">
@@ -200,11 +203,11 @@ export function NarrowingMenus({ view }: { view: ExplorerView }) {
                 Apply
               </button>
               {narrowed ? (
-                <Link href={explorerRowOffHref(view.search, row)} className="mt-2 block text-center text-xs underline">
+                <Link href={explorerRowOffHref(view.search, row)} scroll={false} className="mt-2 block text-center text-xs underline">
                   Clear {CHIP_ROW_WORDS[row].toLowerCase()}
                 </Link>
               ) : null}
-            </form>
+            </Form>
           </details>
         )
       })}
@@ -217,9 +220,9 @@ export function ParksMenu({ view }: { view: ExplorerView }) {
   const { search } = view
   const on = search.parks !== null && search.parks.length < ADD_ON_PARKS.length
   return (
-    <details className="relative">
+    <details data-chip-menu="" className="relative">
       <summary className={`${chip} ${on ? chipOn : chipOff} cursor-pointer list-none`}>Parks: {parksWords(search.parks)} ▾</summary>
-      <form action={formAction(view)} method="get" className={menu}>
+      <Form key={explorerHref(search)} action={formAction(view)} scroll={false} className={menu}>
         {ADD_ON_PARKS.map((p) => (
           <label key={p} className={menuItem + ' cursor-pointer'}>
             <span className="flex items-center gap-2">
@@ -233,7 +236,7 @@ export function ParksMenu({ view }: { view: ExplorerView }) {
           Apply
         </button>
         <p className="mt-2 text-xs text-[var(--color-ink-soft)]">Lightning Lane is priced at these parks only, and Best reads how busy they alone are.</p>
-      </form>
+      </Form>
     </details>
   )
 }
@@ -243,13 +246,13 @@ export function DriveMenu({ view }: { view: ExplorerView }) {
   const { search } = view
   const options: [DriveChoice | null, string][] = [[null, 'Our usual'], ...DRIVE_CHOICES.map((d): [DriveChoice, string] => [d, DRIVE_CHOICE_WORDS[d]])]
   return (
-    <details className="relative">
+    <details data-chip-menu="" className="relative">
       <summary className={`${chip} ${search.drive ? chipOn : chipOff} cursor-pointer list-none`}>
         Drive: {search.drive ? DRIVE_CHOICE_WORDS[search.drive] : 'our usual'} ▾
       </summary>
       <div className={menu}>
         {options.map(([d, words]) => (
-          <Link key={words} href={explorerHref(search, { drive: d })} aria-current={search.drive === d ? 'true' : undefined} className={menuItem}>
+          <Link key={words} href={explorerHref(search, { drive: d })} scroll={false} aria-current={search.drive === d ? 'true' : undefined} className={menuItem}>
             <span className={search.drive === d ? 'font-medium' : ''}>{words}</span>
           </Link>
         ))}
@@ -278,7 +281,7 @@ export function AddOnPicker({ view }: { view: ExplorerView }) {
               {LL_CHOICES.map((c) => {
                 const on = addOns.lightningLane[park] === c
                 return (
-                  <Link key={c} href={href({ park, lightningLane: c })} aria-current={on ? 'true' : undefined} className={`${chip} ${on ? chipOn : chipOff}`}>
+                  <Link key={c} href={href({ park, lightningLane: c })} scroll={false} aria-current={on ? 'true' : undefined} className={`${chip} ${on ? chipOn : chipOff}`}>
                     {LIGHTNING_LANE_WORDS[c]}
                     {usual.lightningLane[park] === c ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">usual</span> : null}
                   </Link>
@@ -296,7 +299,7 @@ export function AddOnPicker({ view }: { view: ExplorerView }) {
         {HOPPER_CHOICES.map((c) => {
           const on = addOns.parkHopper === c
           return (
-            <Link key={c} href={href({ parkHopper: c })} aria-current={on ? 'true' : undefined} className={`${chip} ${on ? chipOn : chipOff}`}>
+            <Link key={c} href={href({ parkHopper: c })} scroll={false} aria-current={on ? 'true' : undefined} className={`${chip} ${on ? chipOn : chipOff}`}>
               {PARK_HOPPER_WORDS[c]}
               {usual.parkHopper === c ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">usual</span> : null}
             </Link>
@@ -308,7 +311,7 @@ export function AddOnPicker({ view }: { view: ExplorerView }) {
         {[true, false].map((v) => {
           const on = addOns.memoryMaker === v
           return (
-            <Link key={`${v}`} href={href({ memoryMaker: v })} aria-current={on ? 'true' : undefined} className={`${chip} ${on ? chipOn : chipOff}`}>
+            <Link key={`${v}`} href={href({ memoryMaker: v })} scroll={false} aria-current={on ? 'true' : undefined} className={`${chip} ${on ? chipOn : chipOff}`}>
               {v ? 'On' : 'Off'}
               {usual.memoryMaker === v ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">usual</span> : null}
             </Link>
@@ -319,7 +322,7 @@ export function AddOnPicker({ view }: { view: ExplorerView }) {
         {addOnsChanged(search.addOns) ? (
           <>
             Changed for this search only.{' '}
-            <Link href={explorerHref(search, { addOns: NO_ADD_ON_CHANGE })} className="underline">
+            <Link href={explorerHref(search, { addOns: NO_ADD_ON_CHANGE })} scroll={false} className="underline">
               Back to our usual
             </Link>
             .{' '}
@@ -345,6 +348,7 @@ export function FindChips({ view }: { view: ExplorerView }) {
           <Link
             key={s}
             href={explorerHref(search, { sort: s })}
+            scroll={false}
             aria-current={search.sort === s ? 'true' : undefined}
             className={`rounded-full px-3 py-1 text-sm ${search.sort === s ? 'bg-[var(--color-accent)] font-medium text-[var(--color-on-fill)]' : ''}`}
           >
@@ -355,11 +359,11 @@ export function FindChips({ view }: { view: ExplorerView }) {
       <ParksMenu view={view} />
       <NarrowingMenus view={view} />
       <DriveMenu view={view} />
-      <details className="relative">
+      <details data-chip-menu="" className="relative">
         <summary className={`${chip} ${addOnsChanged(search.addOns) ? chipOn : chipOff} cursor-pointer list-none`}>
           Lightning Lane and extras: {addOnsChanged(search.addOns) ? 'changed' : 'usual'} ▾
         </summary>
-        <div className={menu + ' w-[min(36rem,90vw)] p-4'}>
+        <div data-keep-open="" className={menu + ' w-[min(36rem,calc(100vw-1rem))] p-4'}>
           <AddOnPicker view={view} />
         </div>
       </details>
@@ -383,7 +387,7 @@ export function StartGrid({ view }: { view: ExplorerView }) {
   if (Object.keys(view.byStart).length === 0) return null
   const months = startMonths(view.byStart, search.from, search.to)
   return (
-    <details className="mt-4" open>
+    <details className={`mt-4 ${loading}`} open>
       <summary className="cursor-pointer text-sm font-medium">Prices by the day you leave</summary>
       <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
         The cheapest whole trip leaving each day, for {partyCountWords(view.people)}, with these chips. Green is the cheapest third.
@@ -448,7 +452,7 @@ export function WindowList({ view }: { view: ExplorerView }) {
   }
   return (
     // One column, two side by side on a wide screen (read across, best first); the 1px gap over the line colour draws the dividers, and an odd last one spans both.
-    <ol className="mt-4 grid gap-px overflow-hidden rounded-xl border border-[var(--color-line)] bg-[var(--color-line)] 2xl:grid-cols-2 2xl:[&>li:last-child:nth-child(odd)]:col-span-2">
+    <ol className={`${loading} mt-4 grid gap-px overflow-hidden rounded-xl border border-[var(--color-line)] bg-[var(--color-line)] 2xl:grid-cols-2 2xl:[&>li:last-child:nth-child(odd)]:col-span-2`}>
       {view.choices.map((c) => {
         const o = c.cheapest
         return (
