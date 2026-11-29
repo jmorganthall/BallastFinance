@@ -25,7 +25,7 @@ import {
   typeLodgingQuoteAction,
   testDvcApiAction,
 } from '@/server/actions'
-import { addDays, DVC_QUERY_MAX_DAYS, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { addDays, DVC_QUERY_MAX_DAYS, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -59,6 +59,9 @@ export default async function TripsDataPage({
     engine.pendingLodgingSwings(),
     engine.latestDvcAvailability(),
   ])
+  const dvcRate = dvcRatePerPointCents(prices)
+  const dvcRows = dvcLatest && dvcLatest.read ? dvcPointCostRows(dvcLatest.read, dvcRate) : []
+  const dvcSpread = dvcPerPointSpread(dvcRows)
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
 
   return (
@@ -405,7 +408,7 @@ export default async function TripsDataPage({
                           {dvcLatest.summary.unknown.length} {dvcLatest.summary.unknown.length === 1 ? 'room Ballast could not read' : 'rooms Ballast could not read'}:
                         </p>
                         <ul>
-                          {dvcLatest.summary.unknown.slice(0, 12).map((u) => (
+                          {dvcLatest.summary.unknown.map((u) => (
                             <li key={u.sku}>
                               {u.sku}: {u.why}
                             </li>
@@ -413,6 +416,51 @@ export default async function TripsDataPage({
                         </ul>
                       </div>
                     ) : null}
+                    <div id="dvc-points" className="mt-3">
+                      <p className="font-semibold">Points against price</p>
+                      <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+                        Each room&apos;s rental price divided by its points, beside its points at your rate of <Money cents={dvcRate} /> a point
+                        (DVC rental, per point, on <Link href="/trips/settings#figures" className="underline">Settings</Link>).
+                        {dvcSpread ? (
+                          <>
+                            {' '}
+                            Across {dvcSpread.rooms} rooms a point costs <Money cents={dvcSpread.lowCents} /> to <Money cents={dvcSpread.highCents} />, typically{' '}
+                            <Money cents={dvcSpread.medianCents} />.
+                          </>
+                        ) : null}
+                      </p>
+                      <div className="mt-2 overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="text-[var(--color-ink-soft)]">
+                              <th className="py-1 pr-2 font-medium">Resort</th>
+                              <th className="py-1 pr-2 font-medium">Room</th>
+                              <th className="py-1 pr-2 font-medium">Code</th>
+                              <th className="py-1 pr-2 text-right font-medium">Points</th>
+                              <th className="py-1 pr-2 text-right font-medium">Rental</th>
+                              <th className="py-1 pr-2 text-right font-medium">A point</th>
+                              <th className="py-1 text-right font-medium">At your rate</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--color-line)]">
+                            {dvcRows.map((r) => (
+                              <tr key={r.sku} className={r.available ? '' : 'text-[var(--color-ink-soft)]'}>
+                                <td className="py-1 pr-2">{r.resortName}</td>
+                                <td className="py-1 pr-2">
+                                  {r.roomWords}
+                                  {r.available ? '' : ' (none free)'}
+                                </td>
+                                <td className="py-1 pr-2">{r.sku}</td>
+                                <td className="py-1 pr-2 text-right">{r.points === null ? '' : r.points}</td>
+                                <td className="py-1 pr-2 text-right">{r.rentalCents === null ? '' : <Money cents={r.rentalCents} />}</td>
+                                <td className="py-1 pr-2 text-right">{r.perPointCents === null ? '' : <Money cents={r.perPointCents} />}</td>
+                                <td className="py-1 text-right">{r.atRateCents === null ? '' : <Money cents={r.atRateCents} />}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <p className="mt-1 text-xs text-[var(--color-caution)]">The kept answer could not be read: {dvcLatest.problem}</p>
