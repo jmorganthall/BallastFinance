@@ -17,6 +17,7 @@ import {
   nightCosts,
   nightGrid,
   quotesAgainstList,
+  rateSwings,
   yearOnYearChange,
   parseResortingsPrices,
   priceFactsFor,
@@ -405,5 +406,25 @@ describe('every night priced once (D68, proposed)', () => {
     expect(grid.costOf('2027-02-15')).toBe(grid.costOf('2027-02-15'))
     expect(grid.costOf('2027-04-20').winner).toMatchObject({ level: 'predicted' })
     expect(grid.costOf('2027-03-11').winner).toMatchObject({ level: 'typed', cents: 345_00 })
+  })
+})
+
+describe('rateSwings (D70 proposed)', () => {
+  const rate = (stay: string, periodStart: string, nightlyCents: number) => ({ stay, period: 'month' as const, periodStart, nightlyCents })
+
+  it('flags only rates that moved more than a fifth from the kept one', () => {
+    const kept = [rate('tier:value', '2027-03-01', 200_00), rate('tier:deluxe', '2027-03-01', 600_00)]
+    const pulled = [rate('tier:value', '2027-03-01', 241_00), rate('tier:deluxe', '2027-03-01', 660_00)]
+    expect(rateSwings(pulled, kept)).toEqual([{ stay: 'tier:value', period: 'month', periodStart: '2027-03-01', fromCents: 200_00, toCents: 241_00 }])
+  })
+
+  it('treats a drop the same as a rise, and exactly a fifth as no swing', () => {
+    const kept = [rate('all', '2027-04-01', 100_00), rate('all', '2027-05-01', 100_00)]
+    const pulled = [rate('all', '2027-04-01', 79_00), rate('all', '2027-05-01', 120_00)]
+    expect(rateSwings(pulled, kept).map((s) => s.periodStart)).toEqual(['2027-04-01'])
+  })
+
+  it('keeps a first pull: a rate with nothing kept before is new, not a swing', () => {
+    expect(rateSwings([rate('all', '2027-06-01', 500_00)], [])).toEqual([])
   })
 })

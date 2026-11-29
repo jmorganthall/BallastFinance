@@ -1,13 +1,13 @@
 /**
  * Trips, Data collection: where Ballast's trip figures come from and what
  * is waiting to be kept. Park data (weather, hours, crowds, D28-D29, D42),
- * what a night costs (D55 (5)) and the park data sources.
+ * what a night costs (D55 (5)) and the park data sources. Most of it runs on
+ * its own (D70 proposed); only a big move in a price waits here.
  */
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card, humanDate, Money } from '@/components/ui'
 import {
-
   discardCrowdPullAction,
   keepCrowdPullAction,
   refreshParkDataAction,
@@ -24,9 +24,7 @@ import {
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
 } from '@/server/actions'
-
 import { crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
-
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -45,7 +43,7 @@ export default async function TripsDataPage({
   const { engine } = await requireEngine()
   const today = engine.today()
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
-  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames] = await Promise.all([
+  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings] = await Promise.all([
     engine.pendingCrowdPull(),
     engine.tripShape(),
     engine.lodgingStays(),
@@ -57,13 +55,42 @@ export default async function TripsDataPage({
     engine.referencePrices(),
     engine.outlookUrl(),
     engine.waitParkNames(),
+    engine.pendingLodgingSwings(),
   ])
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
 
   return (
     <>
       <TripsHeader current="data" error={error} saved={saved} />
-      <h2 id="park-data" className={sectionTitle + ' mt-0'}>
+      <h2 id="on-its-own" className={sectionTitle + ' mt-0'}>
+        What Ballast collects on its own
+      </h2>
+      <Card>
+        <ul className="space-y-1 text-sm">
+          <li>
+            <span className="font-medium">Every night:</span> the weather and its outlook, the crowd outlook, and the four parks&apos; hours six months out.
+          </li>
+          <li>
+            <span className="font-medium">Every Sunday:</span> the crowd calendars, park by park, for the next twelve months, kept as they arrive.
+          </li>
+          <li>
+            <span className="font-medium">Every Monday:</span> Disney&apos;s rates from resortings.com, while that read is on below. A rate that moved
+            more than a fifth waits here for you.
+          </li>
+          <li>
+            <span className="font-medium">The first of each month:</span> Disney&apos;s points charts, while that read is on below.
+          </li>
+          <li>
+            <span className="font-medium">Every half hour while parks are open:</span> posted waits, only to learn how busy a day usually is. Ballast never
+            shows a live wait.
+          </li>
+        </ul>
+        <p className="mt-3 text-xs text-[var(--color-ink-soft)]">
+          Everything read is stored as it arrived, so a figure kept by mistake can be read again. A level you typed yourself always wins.
+        </p>
+      </Card>
+
+      <h2 id="park-data" className={sectionTitle}>
         Park data
       </h2>
       <Card>
@@ -114,7 +141,7 @@ export default async function TripsDataPage({
           </Link>
         </form>
         <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
-          The weather, the four parks&apos; hours and the crowd outlook, and the crowd calendars for the month and the next, held above until you keep them.
+          Now, rather than overnight: the weather, the four parks&apos; hours and the crowd outlook, and the crowd calendars for the month and the next, held above until you keep them.
         </p>
       </Card>
 
@@ -131,7 +158,7 @@ export default async function TripsDataPage({
                 resortings.com
               </a>
               {lodgingPullOn ? (
-                <>: Ballast reads its prices-by-month page every Monday, and holds it here when the prices moved. It is shown before it is kept.</>
+                <>: Ballast reads its prices-by-month page every Monday and keeps it, unless a rate moved more than a fifth; then it waits here for you.</>
               ) : (
                 <>: open its prices-by-month page, copy the whole page and paste it here, or switch on the weekly read below. It is shown before it is kept.</>
               )}
@@ -165,6 +192,20 @@ export default async function TripsDataPage({
                   )
                 })()}
                 {lodgingPull.basis ? <p className="mt-1 text-xs text-[var(--color-ink-soft)]">{lodgingPull.basis}.</p> : null}
+                {swings.length > 0 ? (
+                  <div className="mt-2">
+                    <p>These moved more than a fifth from what is kept:</p>
+                    <ul className="mt-1 text-xs">
+                      {swings.slice(0, 8).map((w) => (
+                        <li key={`${w.stay}|${w.period}|${w.periodStart}`}>
+                          {stayWords(w.stay)}, {w.period === 'week' ? 'week of' : 'month of'} {shortDate(w.periodStart)} {w.periodStart.slice(0, 4)}:{' '}
+                          <Money cents={w.fromCents} /> to <Money cents={w.toCents} /> a night
+                        </li>
+                      ))}
+                      {swings.length > 8 ? <li>and {swings.length - 8} more</li> : null}
+                    </ul>
+                  </div>
+                ) : null}
                 <div className="mt-4 flex gap-2">
                   <form action={keepLodgingPullAction} className="flex-1">
                     <button type="submit" className={secondaryButton}>
@@ -187,7 +228,7 @@ export default async function TripsDataPage({
                 </a>{' '}
                 say which nights cost more (Fridays, Saturdays, holiday weeks), and Ballast uses them to price each night; a night priced this way is
                 Predicted.
-                {pointsPullOn ? ' Ballast reads them on the first of each month and holds any new chart here before it is kept.' : ' Switch on the monthly read to fetch them.'}
+                {pointsPullOn ? ' Ballast reads them on the first of each month and keeps any new chart.' : ' Switch on the monthly read to fetch them.'}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <form action={setPointsPullAction} className="flex items-center gap-2">

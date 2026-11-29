@@ -729,6 +729,18 @@ principles, and they are non-negotiable.
   usual figures) and Data collection (park data and its held pulls, night
   cost, sources). Server actions land back on the tab that holds the form
   through `TRIPS_PAGE_OF` in `actions.ts`, keyed by the section's anchor.
+- **Trip data runs itself; only a big price move waits** (D70 proposed).
+  Overnight: weather, outlook and hours. Weekly (`CROWD_CALENDAR_CRON`,
+  Sunday 4 AM): `Engine.pullAndKeepCrowds` reads the crowd calendars for
+  the next twelve months a month at a time and keeps them with no hold,
+  stopping at the first month no source has. Weekly resortings.com
+  (`pullAndKeepLodging`) keeps itself unless `rateSwings` finds a rate
+  more than `RATE_SWING_LIMIT` (a fifth) from the kept one; then the pull
+  waits on Data collection with the swings listed. Monthly points charts
+  keep themselves. Raw pages are always kept (D64 (1)), so any of it can be
+  read again. Waits are never shown live (Ballast is for booking):
+  `WAIT_POLL_CRON` reads them every half hour from 7 AM to 11 PM only to
+  build the history behind how busy a day usually is.
 - **A night's price comes from the most trusted fact that covers it,
   never an average** (PRD D55 (5)). `nightCosts` in
   `src/domain/night-cost.ts`: a quote we typed for those nights

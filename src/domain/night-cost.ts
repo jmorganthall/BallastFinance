@@ -183,6 +183,42 @@ export function validateLodgingRate(r: LodgingRate): void {
   if (r.period === 'month' && !r.periodStart.endsWith('-01')) throw new TripPlanError("A month's rate starts on the first.")
 }
 
+/** How far a nightly rate may move from the one already kept before a weekly pull waits for a person (D70 proposed): a fifth. */
+export const RATE_SWING_LIMIT = 0.2
+
+/** A rate that moved more than the limit from the one kept for the same stay and period. */
+export interface RateSwing {
+  stay: string
+  period: 'week' | 'month'
+  periodStart: CivilDate
+  fromCents: Cents
+  toCents: Cents
+}
+
+/**
+ * The rates in a pull that moved more than `limit` (a fraction) from the
+ * kept rate for the same stay, period and start (D70 proposed). A rate with
+ * nothing kept to compare against is new, not a swing, so a first pull keeps
+ * itself. Ordered by stay, then start, so the list reads the same each time.
+ */
+export function rateSwings(
+  pulled: readonly Pick<LodgingRate, 'stay' | 'period' | 'periodStart' | 'nightlyCents'>[],
+  kept: readonly Pick<LodgingRate, 'stay' | 'period' | 'periodStart' | 'nightlyCents'>[],
+  limit: number = RATE_SWING_LIMIT,
+): RateSwing[] {
+  const keyOf = (r: Pick<LodgingRate, 'stay' | 'period' | 'periodStart'>) => `${r.stay}|${r.period}|${r.periodStart}`
+  const known = new Map(kept.map((r) => [keyOf(r), r.nightlyCents]))
+  const swings: RateSwing[] = []
+  for (const r of pulled) {
+    const before = known.get(keyOf(r))
+    if (before === undefined || before <= 0) continue
+    if (Math.abs(r.nightlyCents - before) / before > limit) {
+      swings.push({ stay: r.stay, period: r.period, periodStart: r.periodStart, fromCents: before, toCents: r.nightlyCents })
+    }
+  }
+  return swings.sort((a, b) => (a.stay === b.stay ? compareDates(a.periodStart, b.periodStart) : a.stay < b.stay ? -1 : 1))
+}
+
 // ---------------------------------------------------------------- the ladder
 
 export interface NightFigure {

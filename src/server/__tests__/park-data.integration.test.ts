@@ -14,7 +14,7 @@ import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine, EngineError } from '@/server/engine'
 import type { readStructured } from '@/server/reader'
-import { summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
+import { shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
 
 const url = process.env.DATABASE_URL
 const describeDb = url ? describe : describe.skip
@@ -220,6 +220,29 @@ describeDb('park data', () => {
     const pending = (await engine.pendingCrowdPull())!
     expect(pending).toMatchObject({ source: 'read:test/model', label: 'Thrill Data' })
     expect(pending.levels.map((l) => l.date)).toEqual(['2026-10-20', '2026-11-20'])
+    await engine.stashCrowdPull(null)
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
+  })
+
+  it('the weekly crowd run keeps each month as it comes, stops at the first month no source has, and leaves a held pull alone (D70 proposed)', async () => {
+    const published = new Set([TODAY.slice(0, 7), shiftMonth(TODAY.slice(0, 7), 1)])
+    const source: CrowdSource = {
+      key: 'undercover_tourist',
+      label: 'Undercover Tourist',
+      url: (_destination, month) => `https://weekly.test/${month}`,
+      parse: (_text, month) => (published.has(month) ? { levels: [{ date: `${month}-28`, park: 'hollywood_studios', level: 4 }], reason: null } : { levels: [], reason: 'Not published yet.' }),
+    }
+    const fake = (async () => new Response('<html></html>')) as unknown as typeof fetch
+    const held = { source: 'manual', label: 'Held', destination: 'wdw' as const, months: ['2030-01'], fetchedOn: TODAY, levels: [], notes: [] }
+    await engine.stashCrowdPull(held)
+
+    const done = await engine.pullAndKeepCrowds({ fetchImpl: fake, sources: [source], months: 12 })
+    expect(done.months).toEqual([...published])
+    expect(done.kept).toBe(2)
+    expect(done.notes).toEqual([`${shiftMonth(TODAY.slice(0, 7), 2)}: Undercover Tourist: Not published yet.`])
+    const first = `${TODAY.slice(0, 7)}-28`
+    expect((await engine.crowdLevels('wdw', first, first)).filter((l) => l.source === 'undercover_tourist').map((l) => `${l.park} ${l.level}`)).toEqual(['hollywood_studios 4'])
+    expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'manual' })
     await engine.stashCrowdPull(null)
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
   })
