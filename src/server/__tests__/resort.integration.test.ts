@@ -151,6 +151,19 @@ describeDb('resorts and raw pulls', () => {
     expect(best.notIncluded).toContain('Tolls, each way')
     expect(best.totalCents).toBe(best.parts.reduce((s, p) => s + (p.cents ?? 0), 0))
 
+    // Find lists the dates first, each with its cheapest resort; opening one lists every resort for it.
+    const choice = r.choices[0]!
+    expect(choice.cheapest.resort.resort.id).toBe('wdw-pop-century')
+    expect(choice.resorts).toBe(2)
+    const opened = await engine.exploreOptions({ ...search, park: choice.window.firstParkDate, pd: `${choice.window.parkDays}` })
+    expect(opened.focused.map((o) => o.resort.resort.id)).toEqual(['wdw-pop-century', 'wdw-art-of-animation'])
+    expect(opened.focused[0]!.totalCents).toBe(choice.cheapest.totalCents)
+    // A search's own Lightning Lane prices the whole search with it, leaving the usual alone.
+    const premier = await engine.exploreOptions({ ...search, park: choice.window.firstParkDate, pd: '3', ll: 'mk-premier' })
+    expect(premier.addOns.lightningLane.magic_kingdom).toBe('premier')
+    expect(premier.usualAddOns.lightningLane.magic_kingdom).toBe('multi_pass')
+    expect(premier.focused[0]!.parts.find((p) => p.key === 'lightning_lane')!.cents).toBe(3 * premier.lightningLanePerDay.premier!)
+
     // Universal waits on its park data, so a search for it alone keeps nothing and says why.
     const universal = await engine.exploreOptions({ ...search, resort: undefined, brand: 'universal' })
     expect(universal.top).toEqual([])

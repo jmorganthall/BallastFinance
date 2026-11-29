@@ -72,7 +72,14 @@ import {
   type TripFuelEconomy,
   type TripVehicle,
 } from './trip'
-import { ADD_ON_PARKS, hopsFor, LIGHTNING_LANE_WORDS, type TripAddOns, type UsualTraveler } from './trip-party'
+import {
+  ADD_ON_PARKS,
+  hopsFor,
+  LIGHTNING_LANE_WORDS,
+  type ParkHopperChoice,
+  type TripAddOns,
+  type UsualTraveler,
+} from './trip-party'
 import { exploreTripName, parseParkDays, shapeCode, shapeWords, type TripShape } from './trip-shape'
 import { BEST_WEEKS_SHOWN, scoresOf, type WeekWeights } from './trip-when'
 
@@ -96,6 +103,89 @@ export interface ExplorerSearch {
   underCents: Cents | null
   /** Only options whose every resort night is Definite. */
   definiteOnly: boolean
+  /** Best weighs how busy, school and sleeping, as Explore does; Cheapest is the whole trip's total. */
+  sort: ExplorerSort
+  /** This search's own Lightning Lane, Park Hopper and Memory Maker, over the usual ones. */
+  addOns: AddOnChange
+  /** One set of dates to open, by its first park day and park days; null on Find. */
+  focus: WindowKey | null
+}
+
+export type ExplorerSort = 'best' | 'cheapest'
+export const EXPLORER_SORTS: readonly ExplorerSort[] = ['best', 'cheapest']
+export const EXPLORER_SORT_WORDS: Record<ExplorerSort, string> = { best: 'Best', cheapest: 'Cheapest' }
+
+/** One set of dates: a first park day and how many park days give exactly one shape. */
+export interface WindowKey {
+  firstParkDate: CivilDate
+  parkDays: number
+}
+
+/** A search's add-on choices over the household's usual ones; an empty entry is the usual. */
+export interface AddOnChange {
+  lightningLane: Partial<Record<ThemePark, LightningLaneChoice>>
+  parkHopper: ParkHopperChoice | null
+  memoryMaker: boolean | null
+}
+
+export const NO_ADD_ON_CHANGE: AddOnChange = { lightningLane: {}, parkHopper: null, memoryMaker: null }
+
+/** Short codes for the address: `ll=mk-premier,ep-multi`. */
+export const PARK_CODES: Record<ThemePark, string> = { magic_kingdom: 'mk', epcot: 'ep', hollywood_studios: 'hs', animal_kingdom: 'ak' }
+const LL_CODES: Record<LightningLaneChoice, string> = { none: 'none', multi_pass: 'multi', premier: 'premier' }
+const LL_CHOICES: readonly LightningLaneChoice[] = ['none', 'multi_pass', 'premier']
+const HOPPER_CHOICES: readonly ParkHopperChoice[] = ['everyone', 'nobody', 'per_person']
+
+/** The usual add-ons with a search's changes laid over them. */
+export function withAddOns(usual: TripAddOns, change: AddOnChange): TripAddOns {
+  const lightningLane = { ...usual.lightningLane }
+  for (const park of ADD_ON_PARKS) {
+    const c = change.lightningLane[park]
+    if (c !== undefined) lightningLane[park] = c
+  }
+  return { memoryMaker: change.memoryMaker ?? usual.memoryMaker, parkHopper: change.parkHopper ?? usual.parkHopper, lightningLane }
+}
+
+/** The change that sets one add-on to `value`, dropping it where that is the usual. */
+export function changeAddOn(
+  change: AddOnChange,
+  usual: TripAddOns,
+  set: { park: ThemePark; lightningLane: LightningLaneChoice } | { parkHopper: ParkHopperChoice } | { memoryMaker: boolean },
+): AddOnChange {
+  const out: AddOnChange = { lightningLane: { ...change.lightningLane }, parkHopper: change.parkHopper, memoryMaker: change.memoryMaker }
+  if ('park' in set) {
+    if (usual.lightningLane[set.park] === set.lightningLane) delete out.lightningLane[set.park]
+    else out.lightningLane[set.park] = set.lightningLane
+  } else if ('parkHopper' in set) out.parkHopper = usual.parkHopper === set.parkHopper ? null : set.parkHopper
+  else out.memoryMaker = usual.memoryMaker === set.memoryMaker ? null : set.memoryMaker
+  return out
+}
+
+/** Whether a search changes any add-on from the usual. */
+export function addOnsChanged(change: AddOnChange): boolean {
+  return Object.keys(change.lightningLane).length > 0 || change.parkHopper !== null || change.memoryMaker !== null
+}
+
+function addOnChangeFrom(params: Readonly<Record<string, string | undefined>>): AddOnChange {
+  const lightningLane: Partial<Record<ThemePark, LightningLaneChoice>> = {}
+  for (const part of (params.ll ?? '').split(',').map((p) => p.trim()).filter((p) => p !== '')) {
+    const [code, choiceCode] = part.split('-')
+    const park = ADD_ON_PARKS.find((pk) => PARK_CODES[pk] === code)
+    const choice = LL_CHOICES.find((c) => LL_CODES[c] === choiceCode)
+    if (!park || !choice) throw new TripDataError(`"${part}" is not a Lightning Lane choice, like mk-premier.`)
+    lightningLane[park] = choice
+  }
+  let parkHopper: ParkHopperChoice | null = null
+  if (params.hop?.trim()) {
+    parkHopper = HOPPER_CHOICES.find((c) => c === params.hop!.trim()) ?? null
+    if (parkHopper === null) throw new TripDataError('Park Hopper is everyone, nobody or per_person.')
+  }
+  let memoryMaker: boolean | null = null
+  if (params.mm?.trim()) {
+    if (params.mm.trim() !== 'on' && params.mm.trim() !== 'off') throw new TripDataError('Memory Maker is on or off.')
+    memoryMaker = params.mm.trim() === 'on'
+  }
+  return { lightningLane, parkHopper, memoryMaker }
 }
 
 function listOf<T extends string>(raw: string | undefined, allowed: readonly T[], what: string): T[] | undefined {
@@ -155,7 +245,23 @@ export function explorerSearchFrom(
     if (!Number.isInteger(dollars) || dollars <= 0 || dollars > 200_000) throw new TripDataError('"Under" is a whole number of dollars.')
     underCents = dollars * 100
   }
-  return { from, to, parkDays, narrowing, underCents, definiteOnly: params.definite === '1' }
+  const sort: ExplorerSort = params.sort === 'cheapest' ? 'cheapest' : 'best'
+
+  let focus: WindowKey | null = null
+  if (params.park?.trim() || params.pd?.trim()) {
+    const firstParkDate = params.park?.trim() ?? ''
+    const n = Number(params.pd)
+    try {
+      assertCivilDate(firstParkDate)
+    } catch {
+      throw new TripDataError('Those dates are not a trip Ballast can open.')
+    }
+    if (!Number.isInteger(n) || n < 1 || n > 14) throw new TripDataError('Those dates are not a trip Ballast can open.')
+    if (compareDates(firstParkDate, tomorrow) < 0) throw new TripDataError('Those dates have passed.')
+    if (compareDates(firstParkDate, addMonths(defaults.today, EXPLORER_MAX_MONTHS)) > 0) throw new TripDataError(`The search reaches ${EXPLORER_MAX_MONTHS} months out at most.`)
+    focus = { firstParkDate, parkDays: n }
+  }
+  return { from, to, parkDays, narrowing, underCents, definiteOnly: params.definite === '1', sort, addOns: addOnChangeFrom(params), focus }
 }
 
 // ---------------------------------------------------------------- the parts
@@ -396,6 +502,63 @@ export interface ExplorerResult {
   bestByResort: Record<string, Cents>
   /** The cheapest whole trip among the resorts kept; null when none is priced. */
   bestCents: Cents | null
+  /** Find's list: the best sets of dates, each with its cheapest resort, in the search's order. */
+  choices: WindowChoice[]
+  /** When the search opens one set of dates: every resort kept for it, cheapest first. */
+  focused: TripOption[]
+}
+
+/**
+ * One set of dates on Find, Google Flights style: the dates first, with
+ * the cheapest resort that fits them, and every resort behind a tap.
+ */
+export interface WindowChoice {
+  window: Omit<MeasuredWindow, 'blackedOut'>
+  /** The cheapest whole trip in these dates among the resorts kept; the best ranked when none has a price. */
+  cheapest: TripOption
+  /** Resorts kept that fit these dates. */
+  resorts: number
+  /** The dates' best score at any resort; lower is better. */
+  score: number
+  /** How busy, school and the drive, without the price, which the row shows on its own. */
+  reasons: string[]
+  words: string
+}
+
+const byTotal = (a: Pick<TripOption, 'totalCents'>, b: Pick<TripOption, 'totalCents'>) =>
+  (a.totalCents ?? Number.MAX_SAFE_INTEGER) - (b.totalCents ?? Number.MAX_SAFE_INTEGER)
+
+/** The options grouped by their dates, one choice each, in the search's order, spread so no two overlap. */
+export function windowChoices(options: readonly TripOption[], sort: ExplorerSort, limit: number): WindowChoice[] {
+  const groups = new Map<string, TripOption[]>()
+  for (const o of options) {
+    const key = `${o.window.firstParkDate}|${o.window.parkDays}`
+    const g = groups.get(key)
+    if (g) g.push(o)
+    else groups.set(key, [o])
+  }
+  const choices: WindowChoice[] = [...groups.values()].map((g) => {
+    const cheapest = [...g].sort((a, b) => byTotal(a, b) || a.score - b.score || a.resort.resort.name.localeCompare(b.resort.resort.name))[0]!
+    const w = cheapest.window
+    return {
+      window: w,
+      cheapest,
+      resorts: g.length,
+      score: Math.min(...g.map((o) => o.score)),
+      reasons: windowReasons({ ...w, blackedOut: false }, '').filter((r) => r !== ''),
+      words: cheapest.words,
+    }
+  })
+  choices.sort(
+    (a, b) =>
+      (sort === 'cheapest' ? byTotal(a.cheapest, b.cheapest) || a.score - b.score : a.score - b.score || byTotal(a.cheapest, b.cheapest)) ||
+      compareDates(a.window.startDate, b.window.startDate) ||
+      a.window.parkDays - b.window.parkDays,
+  )
+  return pickTop(
+    choices.map((c) => ({ ...c, startDate: c.window.startDate, endDate: c.window.endDate })),
+    limit,
+  ).map(({ startDate: _s, endDate: _e, ...c }) => c)
 }
 
 /**
@@ -408,7 +571,8 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   const keptIds = new Set(narrowResorts(input.stays.map((s) => s.resort), search.narrowing).map((r) => r.resort.id))
   const kept = input.stays.filter((s) => keptIds.has(s.resort.resort.id)).length
   const measured = input.stays.length === 0 ? [] : measureWindowsInRange(input)
-  const inDates = measured.filter((m) => compareDates(m.endDate, search.to) <= 0)
+  // Opened dates are the dates Find showed, so they are not held to the search's last day again.
+  const inDates = search.focus ? measured : measured.filter((m) => compareDates(m.endDate, search.to) <= 0)
   const eligible = inDates.filter((m) => !m.blackedOut)
 
   const travel = travelCost(input.costs)
@@ -484,6 +648,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   ).map(({ startDate: _s, endDate: _e, ...o }) => o)
 
   const priced = options.filter((o) => o.totalCents !== null).map((o) => o.totalCents!)
+  const focused = search.focus ? [...scored].sort((a, b) => byTotal(a, b) || a.resort.resort.name.localeCompare(b.resort.resort.name)) : []
   return {
     top,
     windows: inDates.length,
@@ -494,11 +659,20 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     resorts: kept,
     bestByResort,
     bestCents: priced.length > 0 ? Math.min(...priced) : null,
+    choices: search.focus ? [] : windowChoices(scored, search.sort, input.limit ?? BEST_WEEKS_SHOWN),
+    focused,
   }
 }
 
 /** Windows that start in the dates; whether each ends in them is checked after shaping. */
 function measureWindowsInRange(input: ExplorerInput): MeasuredWindow[] {
+  const f = input.search.focus
+  if (f) {
+    // A trip starts on its first park day or up to two days before it.
+    return measureWindows({ ...input, parkDays: { min: f.parkDays, max: f.parkDays }, from: addDays(f.firstParkDate, -3), lastStart: f.firstParkDate }).filter(
+      (m) => m.firstParkDate === f.firstParkDate && m.parkDays === f.parkDays,
+    )
+  }
   return measureWindows({ ...input, parkDays: input.search.parkDays, from: input.search.from, lastStart: input.search.to })
 }
 
@@ -537,20 +711,50 @@ export function explorerEconomy(vehicle: TripVehicle | null): TripFuelEconomy {
 
 // ---------------------------------------------------------------- narrowing
 
-/** Where a search goes: the address that asks for it, on the Trips page. */
-export function explorerHref(search: ExplorerSearch, narrowing: ResortNarrowing = search.narrowing): string {
+/** What a search puts in the address, beyond the dates and park days the form asks for. */
+export function explorerExtraParams(search: ExplorerSearch): [string, string][] {
+  const out: [string, string][] = []
+  const n = search.narrowing
+  if (n.brands) out.push(['brand', n.brands.join(',')])
+  if (n.areas) out.push(['area', n.areas.join(',')])
+  if (n.tiers) out.push(['tier', n.tiers.join(',')])
+  if (n.modes) out.push(['way', n.modes.join(',')])
+  if (n.resortIds) out.push(['resort', n.resortIds.join(',')])
+  return [...out, ...laterParams(search)]
+}
+
+/** Sort, add-ons and the opened dates: after the ceiling in the address, so older addresses read the same. */
+function laterParams(search: ExplorerSearch): [string, string][] {
+  const out: [string, string][] = []
+  if (search.sort !== 'best') out.push(['sort', search.sort])
+  const ll = ADD_ON_PARKS.filter((p) => search.addOns.lightningLane[p] !== undefined).map((p) => `${PARK_CODES[p]}-${LL_CODES[search.addOns.lightningLane[p]!]}`)
+  if (ll.length > 0) out.push(['ll', ll.join(',')])
+  if (search.addOns.parkHopper !== null) out.push(['hop', search.addOns.parkHopper])
+  if (search.addOns.memoryMaker !== null) out.push(['mm', search.addOns.memoryMaker ? 'on' : 'off'])
+  if (search.focus) {
+    out.push(['park', search.focus.firstParkDate])
+    out.push(['pd', `${search.focus.parkDays}`])
+  }
+  return out
+}
+
+/**
+ * Where a search goes: Find (`/trips`) for the list of dates, or one set of
+ * dates opened (`/trips/window`) when the search has a focus. Anything not
+ * changed carries over, so a chip keeps the rest of the search.
+ */
+export function explorerHref(search: ExplorerSearch, change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus'>> = {}): string {
+  const s: ExplorerSearch = { ...search, ...change }
   const q = new URLSearchParams()
-  q.set('from', search.from)
-  q.set('to', search.to)
-  q.set('days', search.parkDays.min === search.parkDays.max ? `${search.parkDays.min}` : `${search.parkDays.min}-${search.parkDays.max}`)
-  if (narrowing.brands) q.set('brand', narrowing.brands.join(','))
-  if (narrowing.areas) q.set('area', narrowing.areas.join(','))
-  if (narrowing.tiers) q.set('tier', narrowing.tiers.join(','))
-  if (narrowing.modes) q.set('way', narrowing.modes.join(','))
-  if (narrowing.resortIds) q.set('resort', narrowing.resortIds.join(','))
-  if (search.underCents !== null) q.set('under', `${search.underCents / 100}`)
-  if (search.definiteOnly) q.set('definite', '1')
-  return `/trips?${q.toString()}#explorer`
+  q.set('from', s.from)
+  q.set('to', s.to)
+  q.set('days', s.parkDays.min === s.parkDays.max ? `${s.parkDays.min}` : `${s.parkDays.min}-${s.parkDays.max}`)
+  const later = laterParams(s)
+  for (const [k, v] of explorerExtraParams(s).slice(0, explorerExtraParams(s).length - later.length)) q.set(k, v)
+  if (s.underCents !== null) q.set('under', `${s.underCents / 100}`)
+  if (s.definiteOnly) q.set('definite', '1')
+  for (const [k, v] of later) q.set(k, v)
+  return s.focus ? `/trips/window?${q.toString()}` : `/trips?${q.toString()}#explorer`
 }
 
 export type ChipDimension = 'area' | 'tier' | 'way'
@@ -626,7 +830,7 @@ export function narrowingChips(
         on,
         resorts: theirs.resorts,
         deltaCents: on || theirs.cents === null || now === null ? null : theirs.cents - now,
-        href: explorerHref(search, on ? without : withIt),
+        href: explorerHref(search, { narrowing: on ? without : withIt }),
       })
     }
   }
@@ -642,6 +846,14 @@ export interface ExplorerView extends ExplorerResult {
   /** The car the drive is priced in; null when none is clear. */
   vehicle: TripVehicle | null
   chips: NarrowingChip[]
+  /** The household's usual add-ons, and what this search prices with its changes laid over them. */
+  usualAddOns: TripAddOns
+  addOns: TripAddOns
+  /** Lightning Lane per guest per day by choice, from the usual figures; null where there is none. */
+  lightningLanePerDay: Record<LightningLaneChoice, Cents | null>
+  /** Guests who need a ticket: everyone but under 3. */
+  guests: number
+  drive: DriveEstimate | null
 }
 
 /** "+$412", "−$80" or "same", for a chip. */
@@ -658,7 +870,7 @@ export function optionTripHref(o: Pick<TripOption, 'window' | 'resort'>): string
 
 /** The search with one row of chips off, for its "Any" chip. */
 export function explorerRowOffHref(search: ExplorerSearch, dimension: ChipDimension): string {
-  return explorerHref(search, withRow(search.narrowing, dimension, null))
+  return explorerHref(search, { narrowing: withRow(search.narrowing, dimension, null) })
 }
 
 /** Whether a row of chips is narrowing the search now. */

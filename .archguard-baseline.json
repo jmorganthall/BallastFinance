@@ -5,7 +5,7 @@
   "untyped-json-column": 12,
   "nullable-without-meaning": 18,
   "runtime-ddl": 1,
-  "defensive-read-in-ui": 261,
+  "defensive-read-in-ui": 257,
   "db-import-outside-server": 0,
   "io-in-domain": 1
 }

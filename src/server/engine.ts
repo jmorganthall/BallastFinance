@@ -109,6 +109,8 @@ import {
   narrowResorts,
   BRAND_OF_DESTINATION,
   narrowingChips,
+  headCount,
+  withAddOns,
   type ExplorerView,
   validateTripShape,
   validateUsualParty,
@@ -4919,7 +4921,10 @@ export class Engine {
     const today = this.today()
     const [shape, horizonMonths] = await Promise.all([this.tripShape(), this.horizonMonths()])
     const search = explorerSearchFrom(params, { today, horizonMonths, parkDays: { min: shape.parkDaysMin, max: shape.parkDaysMax } })
-    const until = addDays(search.to, 7)
+    // Opened dates may end past the search's last day; read far enough for them too.
+    const focusEnd = search.focus ? addDays(search.focus.firstParkDate, search.focus.parkDays + 3) : search.to
+    const until = addDays(compareDates(focusEnd, search.to) > 0 ? focusEnd : search.to, 7)
+    const priceFrom = search.focus ? addDays(search.focus.firstParkDate, -3) : search.from
     const [weights, daysOff, schoolYearDays, blackoutDates, home, prices, party, addOns, gas, trips, vehicles, placed] = await Promise.all([
       this.weekWeights(),
       this.schoolDaysOff(),
@@ -4938,10 +4943,10 @@ export class Engine {
       this.busynessSources({ from: today, to: until }, destination),
       this.driveEstimate({ home, destination }),
       // Two years back: a prediction reads Disney's rate a year before each night, and the year-on-year change reads the year before that (D64 (6)).
-      this.lodgingRates({ from: addMonths(search.from, -24), to: until }),
+      this.lodgingRates({ from: addMonths(priceFrom, -24), to: until }),
       this.lodgingQuotes(),
       this.resortCatalogue(),
-      this.resortNightPoints({ from: addDays(search.from, -400), to: until }),
+      this.resortNightPoints({ from: addDays(priceFrom, -400), to: until }),
     ])
     const brand = BRAND_OF_DESTINATION[destination]
     const points = pointsIndex(nightPoints, catalogue.resorts)
@@ -4953,11 +4958,12 @@ export class Engine {
         return { resort, grid: nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points }) }
       })
     const vehicle = explorerVehicle(trips, vehicles)
+    const searchAddOns = withAddOns(addOns, search.addOns)
     const result = exploreOptions({
       search,
       stays,
       roadNightCents: prices.find((p) => p.key === 'midway_hotel_per_night')?.amountCents ?? 0,
-      costs: { party, addOns, referencePrices: prices, drive, gasPrice: gas, economy: explorerEconomy(vehicle) },
+      costs: { party, addOns: searchAddOns, referencePrices: prices, drive, gasPrice: gas, economy: explorerEconomy(vehicle) },
       stretchMinutes: easyStretchMinutes(shape),
       splitWhenFree: shape.splitWhenFree,
       driveMinutes: drive?.minutes ?? null,
@@ -4968,7 +4974,20 @@ export class Engine {
       weights,
     })
     const chips = narrowingChips(search, ofBrand, result.bestByResort)
-    return { ...result, search, shape, universalLeftOut: narrowResorts(placed, search.narrowing).some((r) => r.resort.brand !== brand), vehicle, chips }
+    const perDay = (key: string) => prices.find((p) => p.key === key)?.amountCents ?? null
+    return {
+      ...result,
+      search,
+      shape,
+      universalLeftOut: narrowResorts(placed, search.narrowing).some((r) => r.resort.brand !== brand),
+      vehicle,
+      chips,
+      usualAddOns: addOns,
+      addOns: searchAddOns,
+      lightningLanePerDay: { none: 0, multi_pass: perDay('ll_multi_pass_per_person_per_day'), premier: perDay('ll_premier_per_person_per_day') },
+      guests: headCount(party).guests,
+      drive,
+    }
   }
 
   // -- resorts and the raw layer (D64, proposed)

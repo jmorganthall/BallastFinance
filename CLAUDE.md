@@ -720,10 +720,25 @@ principles, and they are non-negotiable.
   from those same figures. "Make this a trip" opens the New trip form with
   the dates, layout and a name that says the resort (`optionTripHref`);
   trips don't carry a resort yet.
+- **Find is dates first, then the details** (D71 proposed; Josh, Nov 29:
+  "find ideal trip windows and then drill down into details like resort,
+  lightning lane, travel"). `/trips` is Google Flights in form: one search
+  bar, Best or Cheapest (`sort`), dropdown chips for area, tier, way and
+  "Lightning Lane and extras", and `windowChoices`: one row per set of
+  dates (first park day and park days), with the cheapest resort that fits
+  and how many do. Best ranks by the dates' best score, Cheapest by the
+  whole trip. A row opens `/trips/window` (`focus`, `park` and `pd` in the
+  address), where `exploreOptions` measures only those dates and lists
+  every resort kept (`focused`), cheapest first, then Lightning Lane park
+  by park, Park Hopper and Memory Maker, the drive and the rest. A search's
+  add-ons (`ll`, `hop`, `mm`, `AddOnChange`) lay over the household's usual
+  ones (`withAddOns`) for that search only; nothing is saved, and the
+  usual stays under Preferences. Best times to go left Find; the Calendar
+  keeps its own ranking.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
-  per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer
-  and best times to go), Calendar, Our trips, New trip (`/trips/new`, the
+  per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,
+  and `/trips/window` for one set of dates), Calendar, Our trips, New trip (`/trips/new`, the
   form "Make this a trip" and a tapped day open), Preferences (who goes,
   how we like to go, weeks we cannot go), Settings (home, school calendar,
   usual figures) and Data collection (park data and its held pulls, night
