@@ -73,7 +73,7 @@ export function TravelerFields({ initial = [] }: { initial?: Traveler[] }) {
             </label>
             <button
               type="button"
-              aria-label="Take this person off"
+              aria-label={`Take ${row.name.trim() || 'this person'} off`}
               onClick={() => setRows(rows.filter((_, j) => j !== i))}
               className="mb-1 rounded-lg border border-[var(--color-line)] px-3 py-2 text-sm"
             >

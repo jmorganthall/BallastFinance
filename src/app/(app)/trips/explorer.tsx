@@ -49,7 +49,8 @@ import {
   type StartLevel,
 } from '@/domain'
 
-const chip = 'rounded-full border px-3 py-1 text-sm'
+/** A pill about 30px tall, with a 44px tap area around it (the one-handed rule, PRD §9) that does not change its look. */
+const chip = 'relative rounded-full border px-3 py-1 text-sm before:absolute before:inset-x-0 before:-inset-y-[7px]'
 const chipOn = 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-medium'
 const chipOff = 'border-[var(--color-line)]'
 const field = 'mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]'
@@ -96,7 +97,10 @@ function PeoplePicker({ view }: { view: ExplorerView }) {
   ]
   return (
     <details data-chip-menu="" className="relative">
-      <summary className={field + ' cursor-pointer list-none truncate'}>{partyCountWords(view.people)} ▾</summary>
+      <summary className={field + ' cursor-pointer list-none truncate'}>
+        {partyCountWords(view.people)}
+        <span aria-hidden="true"> ▾</span>
+      </summary>
       <div className={menu + ' p-4'}>
         {bands.map(([name, words, n]) => (
           <label key={name} className="flex items-center justify-between gap-3 py-1 text-sm">
@@ -142,8 +146,16 @@ export function FindSearch({ view }: { view: ExplorerView }) {
           <PeoplePicker view={view} />
         </div>
         <div className="col-span-2 flex items-end xl:col-span-1">
+          {/*
+            "Searching…" while a search loads. next/form sends a search as a navigation, not a form action, so
+            useFormStatus never reports it pending; chip-menus.tsx marks the page data-find-busy instead, for
+            this button and the dimmed results alike.
+          */}
           <button type="submit" className="w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)]">
-            Search
+            <span aria-live="polite">
+              <span className="[[data-find-busy]_&]:hidden">Search</span>
+              <span className="hidden [[data-find-busy]_&]:inline">Searching…</span>
+            </span>
           </button>
         </div>
       </div>
@@ -186,7 +198,8 @@ export function NarrowingMenus({ view }: { view: ExplorerView }) {
         return (
           <details key={row} data-chip-menu="" className="relative">
             <summary className={`${chip} ${narrowed ? chipOn : chipOff} cursor-pointer list-none`}>
-              {CHIP_ROW_WORDS[row]}: {picked.length > 0 ? picked.join(', ') : 'Any'} ▾
+              {CHIP_ROW_WORDS[row]}: {picked.length > 0 ? picked.join(', ') : 'Any'}
+              <span aria-hidden="true"> ▾</span>
             </summary>
             <Form key={explorerHref(view.search)} action={formAction(view)} scroll={false} className={menu}>
               {chips.map((c) => (
@@ -221,7 +234,10 @@ export function ParksMenu({ view }: { view: ExplorerView }) {
   const on = search.parks !== null && search.parks.length < ADD_ON_PARKS.length
   return (
     <details data-chip-menu="" className="relative">
-      <summary className={`${chip} ${on ? chipOn : chipOff} cursor-pointer list-none`}>Parks: {parksWords(search.parks)} ▾</summary>
+      <summary className={`${chip} ${on ? chipOn : chipOff} cursor-pointer list-none`}>
+        Parks: {parksWords(search.parks)}
+        <span aria-hidden="true"> ▾</span>
+      </summary>
       <Form key={explorerHref(search)} action={formAction(view)} scroll={false} className={menu}>
         {ADD_ON_PARKS.map((p) => (
           <label key={p} className={menuItem + ' cursor-pointer'}>
@@ -248,7 +264,8 @@ export function DriveMenu({ view }: { view: ExplorerView }) {
   return (
     <details data-chip-menu="" className="relative">
       <summary className={`${chip} ${search.drive ? chipOn : chipOff} cursor-pointer list-none`}>
-        Drive: {search.drive ? DRIVE_CHOICE_WORDS[search.drive] : 'our usual'} ▾
+        Drive: {search.drive ? DRIVE_CHOICE_WORDS[search.drive] : 'our usual'}
+        <span aria-hidden="true"> ▾</span>
       </summary>
       <div className={menu}>
         {options.map(([d, words]) => (
@@ -350,7 +367,7 @@ export function FindChips({ view }: { view: ExplorerView }) {
             href={explorerHref(search, { sort: s })}
             scroll={false}
             aria-current={search.sort === s ? 'true' : undefined}
-            className={`rounded-full px-3 py-1 text-sm ${search.sort === s ? 'bg-[var(--color-accent)] font-medium text-[var(--color-on-fill)]' : ''}`}
+            className={`relative rounded-full px-3 py-1 text-sm before:absolute before:inset-x-0 before:-inset-y-2 ${search.sort === s ? 'bg-[var(--color-accent)] font-medium text-[var(--color-on-fill)]' : ''}`}
           >
             {EXPLORER_SORT_WORDS[s]}
           </Link>
@@ -361,7 +378,8 @@ export function FindChips({ view }: { view: ExplorerView }) {
       <DriveMenu view={view} />
       <details data-chip-menu="" className="relative">
         <summary className={`${chip} ${addOnsChanged(search.addOns) ? chipOn : chipOff} cursor-pointer list-none`}>
-          Lightning Lane and extras: {addOnsChanged(search.addOns) ? 'changed' : 'usual'} ▾
+          Lightning Lane and extras: {addOnsChanged(search.addOns) ? 'changed' : 'usual'}
+          <span aria-hidden="true"> ▾</span>
         </summary>
         <div data-keep-open="" className={menu + ' w-[min(36rem,calc(100vw-1rem))] p-4'}>
           <AddOnPicker view={view} />
@@ -369,6 +387,11 @@ export function FindChips({ view }: { view: ExplorerView }) {
       </details>
     </div>
   )
+}
+
+/** A priced day in the grid, said in full for a screen reader and a hover: the shading is never the only sign of a cheap day. */
+function dayWords(date: string, cents: number, level: StartLevel | null): string {
+  return `Leave ${weekdayName(date)} ${shortDate(date)}, from ${formatCents(cents)}${level === 'low' ? ', among the cheapest' : ''}`
 }
 
 const LEVEL_CLASS: Record<StartLevel, string> = {
@@ -419,7 +442,9 @@ export function StartGrid({ view }: { view: ExplorerView }) {
                     <Link
                       key={ci}
                       href={explorerHref(search, { focus: cell.price.window })}
-                      title={`Leave ${shortDate(cell.date)}: from ${formatCents(cell.price.cents)}`}
+                      prefetch={false}
+                      aria-label={dayWords(cell.date, cell.price.cents, cell.level)}
+                      title={dayWords(cell.date, cell.price.cents, cell.level)}
                       className={`flex min-h-11 flex-col justify-center rounded py-1 text-center text-xs leading-tight tabular-nums hover:bg-[var(--color-accent-soft)] @[17rem]:text-sm @[22rem]:py-2 ${cell.level === null ? '' : LEVEL_CLASS[cell.level]}`}
                     >
                       <span className="block">{cell.day}</span>
@@ -459,6 +484,7 @@ export function WindowList({ view }: { view: ExplorerView }) {
           <li key={`${c.window.firstParkDate}|${c.window.parkDays}`} className="bg-[var(--color-card)]">
             <Link
               href={explorerHref(search, { focus: { firstParkDate: c.window.firstParkDate, parkDays: c.window.parkDays } })}
+              prefetch={false}
               className="flex flex-col gap-1 px-4 py-3 hover:bg-[var(--color-accent-soft)] sm:flex-row sm:items-start sm:justify-between sm:gap-4"
             >
               <span className="min-w-0 text-sm">
@@ -469,7 +495,7 @@ export function WindowList({ view }: { view: ExplorerView }) {
               <span className="sm:shrink-0 sm:text-right">
                 <span className="block text-lg font-semibold">{o.totalCents === null ? 'No price yet' : `from ${formatCents(o.totalCents)}`}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">
-                  {resortWords(o.resort.resort.name)}, {CERTAINTY_WORDS[o.certainty].toLowerCase()}
+                  {resortWords(o.resort.resort.name)} · {CERTAINTY_WORDS[o.certainty]}
                 </span>
                 {o.dvc && o.dvc.rental ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcRentalWords(o.dvc.rental)}</span> : null}
                 {o.dvc && o.dvc.availability ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcOpenWords(o.dvc.availability)}</span> : null}

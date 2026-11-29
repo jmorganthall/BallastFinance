@@ -108,9 +108,9 @@ export const dynamic = 'force-dynamic'
 
 const input =
   'mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]'
-const primaryButton = 'w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)]'
-const secondaryButton = 'w-full rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium'
-const smallButton = 'rounded-lg border border-[var(--color-line)] px-3 py-2 text-sm font-medium'
+const primaryButton = 'w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)] disabled:cursor-not-allowed disabled:opacity-40'
+const secondaryButton = 'w-full rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40'
+const smallButton = 'rounded-lg border border-[var(--color-line)] px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40'
 const quietButton = 'text-sm text-[var(--color-behind)] underline underline-offset-4'
 const subTitle = 'text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]'
 
@@ -164,10 +164,10 @@ export default async function TripPage({
   const { id } = await params
   const { error, saved, drive: pendingDrive, gas: pendingGas, month: monthParam, day: dayParam, refreshed } = await searchParams
   const { engine } = await requireEngine()
-  const view = await engine.tripView(id)
-  if (!view) notFound()
-  const plan = (await engine.tripPlanView(id))!
-  const accounts = await engine.reserveAccountsForViewer()
+  // Three reads that do not wait on each other; the calendar below needs the trip's dates, so it comes after.
+  const [view, planView, accounts] = await Promise.all([engine.tripView(id), engine.tripPlanView(id), engine.reserveAccountsForViewer()])
+  if (!view || !planView) notFound()
+  const plan = planView
   const today = engine.today()
   const { trip } = view
   const heads = headCount(trip.travelers)
@@ -410,12 +410,19 @@ export default async function TripPage({
                   Save the trip
                 </button>
               </form>
-              <form action={retireTripAction} className="mt-4">
-                <input type="hidden" name="trip_id" value={trip.id} />
-                <button type="submit" className={quietButton}>
-                  Put this trip away
-                </button>
-              </form>
+              {/* Asked twice: nothing brings a trip back once it is put away. */}
+              <details className="mt-4">
+                <summary className={quietButton + ' w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>Put this trip away</summary>
+                <form action={retireTripAction} className="mt-2 rounded-xl bg-[var(--color-behind-soft)] p-3">
+                  <input type="hidden" name="trip_id" value={trip.id} />
+                  <p className="text-sm">
+                    A trip put away cannot be brought back. It stays under Our trips to read, but nothing on it can be changed again.
+                  </p>
+                  <button type="submit" className={smallButton + ' mt-3'}>
+                    Yes, put it away
+                  </button>
+                </form>
+              </details>
             </details>
           ) : null}
         </Card>
@@ -637,13 +644,20 @@ export default async function TripPage({
                             Save the choices
                           </button>
                         </form>
-                        <form action={removeVariantAction} className="mt-4">
-                          <input type="hidden" name="trip_id" value={trip.id} />
-                          <input type="hidden" name="variant_id" value={variant.id} />
-                          <button type="submit" className={quietButton}>
-                            Take this way off
-                          </button>
-                        </form>
+                        {/* Asked twice: a way taken off cannot be brought back. */}
+                        <details className="mt-4">
+                          <summary className={quietButton + ' w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>Take this way off</summary>
+                          <form action={removeVariantAction} className="mt-2 rounded-xl bg-[var(--color-behind-soft)] p-3">
+                            <input type="hidden" name="trip_id" value={trip.id} />
+                            <input type="hidden" name="variant_id" value={variant.id} />
+                            <p className="text-sm">
+                              {`"${variant.name}" and its parts go, with any figures typed on them, and it cannot be brought back.`}
+                            </p>
+                            <button type="submit" className={smallButton + ' mt-3'}>
+                              Yes, take it off
+                            </button>
+                          </form>
+                        </details>
                       </details>
                     ) : null}
                   </li>
@@ -1104,7 +1118,7 @@ function TaskRow({
             <input type="hidden" name="done" value={task.doneOn ? '1' : '0'} />
             <button
               type="submit"
-              aria-label={task.doneOn ? 'Not done after all' : 'Done'}
+              aria-label={task.doneOn ? `${task.label}: not done after all` : `${task.label}: done`}
               // A 44px target around the 24px box, so the box looks the same and a thumb can hit it.
               className="-m-2.5 flex h-11 w-11 items-center justify-center"
             >

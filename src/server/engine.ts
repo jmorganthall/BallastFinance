@@ -6222,12 +6222,12 @@ export class Engine {
     if (cached && typeof cached === 'object' && cached.key === key && Array.isArray(cached.parks) && cached.parks.length > 0) return cached.parks
     const found = await fetchQueueTimesParks(names, group, fetchImpl)
     if (found.missing.length > 0) {
-      const line = `Live waits: the wait service did not list ${found.missing.join(', ')}.`
+      const line = `Posted waits: the wait service did not list ${found.missing.join(', ')}.`
       console.error(`[park-data] ${line}`)
       notes.push(line)
     }
     if (found.rows.length === 0) {
-      notes.push(`Live waits: ${found.reason ?? 'no parks found'}`)
+      notes.push(`Posted waits: ${found.reason ?? 'no parks found'}`)
       return []
     }
     if (found.missing.length === 0) await this.putSetting('park_wait_ids', { key, parks: found.rows })
