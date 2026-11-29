@@ -408,6 +408,7 @@ import {
 import {
   dvcAvailabilitySummary,
   dvcCalendarUrl,
+  dvcStayOfUrl,
   parseDvcAvailability,
   TripDataError,
   type DvcAvailabilitySummary,
@@ -5337,10 +5338,10 @@ export class Engine {
     if (!pull) return null
     try {
       const read = parseDvcAvailability(JSON.parse(pull.body))
-      return { pulledOn: pull.pulledOn, url: pull.url, summary: dvcAvailabilitySummary(read), read, problem: null }
+      return { pulledOn: pull.pulledOn, url: pull.url, stay: dvcStayOfUrl(pull.url), summary: dvcAvailabilitySummary(read), read, problem: null }
     } catch (error) {
       if (!(error instanceof TripDataError) && !(error instanceof SyntaxError)) throw error
-      return { pulledOn: pull.pulledOn, url: pull.url, summary: null, read: null, problem: error.message }
+      return { pulledOn: pull.pulledOn, url: pull.url, stay: dvcStayOfUrl(pull.url), summary: null, read: null, problem: error.message }
     }
   }
 

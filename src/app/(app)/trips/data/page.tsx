@@ -25,7 +25,7 @@ import {
   typeLodgingQuoteAction,
   testDvcApiAction,
 } from '@/server/actions'
-import { addDays, DVC_QUERY_MAX_DAYS, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { addDays, DVC_QUERY_MAX_NIGHTS, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -364,16 +364,16 @@ export default async function TripsDataPage({
             <p className="mb-3 text-xs leading-snug text-[var(--color-ink-soft)]">
               One request to the DVC availability calendar your PowerShell script uses, sent plainly: Ballast&apos;s own name, no borrowed headers.
               If it is refused, that shows here and nothing more is tried. A JSON answer is kept exactly as it arrived; nothing here prices a trip
-              yet. Up to {DVC_QUERY_MAX_DAYS} days at a time.
+              yet. Up to {DVC_QUERY_MAX_NIGHTS} nights at a time.
             </p>
             <form action={testDvcApiAction} className="flex flex-wrap items-end gap-2">
               <label className="text-xs text-[var(--color-ink-soft)]">
                 First night
-                <input type="date" name="start_date" defaultValue={addDays(today, 90)} className={input} required />
+                <input type="date" name="first_night" defaultValue={addDays(today, 90)} className={input} required />
               </label>
               <label className="text-xs text-[var(--color-ink-soft)]">
                 Last night
-                <input type="date" name="end_date" defaultValue={addDays(today, 97)} className={input} required />
+                <input type="date" name="last_night" defaultValue={addDays(today, 96)} className={input} required />
               </label>
               <label className="text-xs text-[var(--color-ink-soft)]">
                 Guests (optional)
@@ -386,6 +386,13 @@ export default async function TripsDataPage({
             {dvcLatest ? (
               <div className="mt-3 rounded-xl bg-[var(--color-accent-soft)] p-3 text-sm">
                 <p className="font-semibold">Last answer, kept {shortDate(dvcLatest.pulledOn)}</p>
+                {dvcLatest.stay ? (
+                  <p className="mt-1 text-xs">
+                    {dvcLatest.stay.nights === 0
+                      ? 'It asked for no nights, so it lists no rooms.'
+                      : `For ${dvcLatest.stay.nights} ${dvcLatest.stay.nights === 1 ? 'night' : 'nights'}, ${shortDate(dvcLatest.stay.firstNight)} to ${shortDate(dvcLatest.stay.lastNight)}, checking out ${shortDate(dvcLatest.stay.checkOut)}. Points and prices below are for the whole stay.`}
+                  </p>
+                ) : null}
                 {dvcLatest.summary ? (
                   <>
                     <p className="mt-1 text-xs">

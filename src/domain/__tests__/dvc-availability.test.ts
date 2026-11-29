@@ -9,6 +9,7 @@ import {
   dvcPerPointSpread,
   dvcPointCostRows,
   dvcRatePerPointCents,
+  dvcStayOfUrl,
   parseDvcAvailability,
   parseDvcSku,
 } from '@/domain'
@@ -50,21 +51,35 @@ describe('a DVC SKU', () => {
 })
 
 describe('the calendar question', () => {
-  it('asks for the range, and for resorts, rooms and guests only when given', () => {
-    expect(dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08' })).toBe(
+  it('asks for the nights slept, sending the check-out morning as the end date', () => {
+    expect(dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-07' })).toBe(
       'https://api.keyholdervacations.com/v2/dvc/availability/calendar?startDate=2027-06-01&endDate=2027-06-08',
     )
-    const url = new URL(dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08', resorts: ['BLT', 'RVA'], roomTypes: ['STU', '1BR'], occupancy: 4 }))
+    expect(dvcCalendarUrl({ firstNight: '2027-02-27', lastNight: '2027-02-27' })).toContain('startDate=2027-02-27&endDate=2027-02-28')
+    const url = new URL(dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-07', resorts: ['BLT', 'RVA'], roomTypes: ['STU', '1BR'], occupancy: 4 }))
     expect(url.searchParams.get('resorts')).toBe('BLT,RVA')
     expect(url.searchParams.get('roomTypes')).toBe('STU,1BR')
     expect(url.searchParams.get('occupancy')).toBe('4')
   })
 
-  it('refuses a backwards or long range, an unknown resort and a bad guest count', () => {
-    expect(() => dvcCalendarUrl({ startDate: '2027-06-08', endDate: '2027-06-01' })).toThrow(TripDataError)
-    expect(() => dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-08-01' })).toThrow(TripDataError)
-    expect(() => dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08', resorts: ['XYZ'] })).toThrow(TripDataError)
-    expect(() => dvcCalendarUrl({ startDate: '2027-06-01', endDate: '2027-06-08', occupancy: 0 })).toThrow(TripDataError)
+  it('refuses a backwards or long stay, an unknown resort and a bad guest count', () => {
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-08', lastNight: '2027-06-01' })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-07-01' })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-30' })).not.toThrow()
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-07', resorts: ['XYZ'] })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-07', occupancy: 0 })).toThrow(TripDataError)
+  })
+
+  it('reads back the nights an asked address covers, including addresses kept before this fix', () => {
+    expect(dvcStayOfUrl(dvcCalendarUrl({ firstNight: '2027-02-27', lastNight: '2027-03-05' }))).toEqual({
+      firstNight: '2027-02-27',
+      lastNight: '2027-03-05',
+      checkOut: '2027-03-06',
+      nights: 7,
+    })
+    expect(dvcStayOfUrl('https://api.keyholdervacations.com/v2/dvc/availability/calendar?startDate=2027-02-27&endDate=2027-02-27')).toMatchObject({ nights: 0 })
+    expect(dvcStayOfUrl('https://api.keyholdervacations.com/v2/dvc/availability/calendar')).toBeNull()
+    expect(dvcStayOfUrl('not an address')).toBeNull()
   })
 })
 

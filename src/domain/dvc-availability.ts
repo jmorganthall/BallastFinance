@@ -23,7 +23,7 @@
  */
 
 import { z } from 'zod'
-import { assertCivilDate, compareDates, toDayNumber, type CivilDate } from './dates'
+import { addDays, assertCivilDate, compareDates, toDayNumber, type CivilDate } from './dates'
 import type { Cents } from './money'
 import { DEFAULT_REFERENCE_PRICES, TripDataError, type ReferencePrice } from './trip'
 
@@ -130,22 +130,24 @@ export function parseDvcSku(sku: string): DvcSku {
 // -- the question
 
 export interface DvcCalendarQuery {
-  startDate: CivilDate
-  endDate: CivilDate
+  /** The first night slept, which is the API's startDate. */
+  firstNight: CivilDate
+  /** The last night slept. The API's endDate is the check-out day, the morning after (tested Nov 29: a startDate equal to its endDate lists no rooms, and a one-night ask prices one night). */
+  lastNight: CivilDate
   resorts?: readonly string[]
   roomTypes?: readonly DvcRoomType[]
   occupancy?: number
 }
 
-/** The longest range one test asks for. Ballast's own limit, so a test stays one small answer. */
-export const DVC_QUERY_MAX_DAYS = 31
+/** The most nights one test asks for. Ballast's own limit, so a test stays one small answer. */
+export const DVC_QUERY_MAX_NIGHTS = 31
 
 export function dvcCalendarUrl(q: DvcCalendarQuery, base: string = DVC_API_CALENDAR_URL): string {
-  assertCivilDate(q.startDate)
-  assertCivilDate(q.endDate)
-  if (compareDates(q.endDate, q.startDate) < 0) throw new TripDataError('The last date comes after the first.')
-  if (toDayNumber(q.endDate) - toDayNumber(q.startDate) > DVC_QUERY_MAX_DAYS) throw new TripDataError(`Ask for ${DVC_QUERY_MAX_DAYS} days or fewer at a time.`)
-  const params = new URLSearchParams({ startDate: q.startDate, endDate: q.endDate })
+  assertCivilDate(q.firstNight)
+  assertCivilDate(q.lastNight)
+  if (compareDates(q.lastNight, q.firstNight) < 0) throw new TripDataError('The last night comes on or after the first.')
+  if (toDayNumber(q.lastNight) - toDayNumber(q.firstNight) + 1 > DVC_QUERY_MAX_NIGHTS) throw new TripDataError(`Ask for ${DVC_QUERY_MAX_NIGHTS} nights or fewer at a time.`)
+  const params = new URLSearchParams({ startDate: q.firstNight, endDate: addDays(q.lastNight, 1) })
   const resorts = q.resorts ?? []
   for (const code of resorts) if (!isDvcResortCode(code)) throw new TripDataError(`${code} is not a resort code Ballast knows.`)
   if (resorts.length > 0) params.set('resorts', resorts.join(','))
@@ -172,9 +174,41 @@ export interface DvcApiAnswer {
 }
 
 /** The newest kept answer, read again from the raw layer; problem says why it could not be read. */
+/** The nights an answer covers, read back from the address it was asked at. Its points and prices are for this whole stay. */
+export interface DvcStay {
+  firstNight: CivilDate
+  lastNight: CivilDate
+  checkOut: CivilDate
+  nights: number
+}
+
+/** The stay an asked address covers, taking its endDate as the check-out day. Null when the address names no valid range. */
+export function dvcStayOfUrl(url: string): DvcStay | null {
+  let params: URLSearchParams
+  try {
+    params = new URL(url).searchParams
+  } catch {
+    return null
+  }
+  const firstNight = params.get('startDate')
+  const checkOut = params.get('endDate')
+  if (firstNight === null || checkOut === null) return null
+  try {
+    assertCivilDate(firstNight)
+    assertCivilDate(checkOut)
+  } catch {
+    return null
+  }
+  const nights = toDayNumber(checkOut) - toDayNumber(firstNight)
+  if (nights < 0) return null
+  return { firstNight, lastNight: addDays(checkOut, -1), checkOut, nights }
+}
+
 export interface DvcLatestAnswer {
   pulledOn: CivilDate
   url: string
+  /** The nights the answer covers; its points and prices are totals for them. */
+  stay: DvcStay | null
   summary: DvcAvailabilitySummary | null
   /** Each room read, for the points-against-price table. Null when the answer could not be read. */
   read: DvcAvailabilityRead | null
