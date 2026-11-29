@@ -8,11 +8,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_TRIP_SHAPE,
+  driversWords,
   easyStretchMinutes,
   parseParkDays,
   shapeSchoolDaysMissed,
   shapeWindow,
   shapeWords,
+  usualDrivers,
   validateTripShape,
   type ShapedWindow,
 } from '../trip-shape'
@@ -43,9 +45,9 @@ const roles = (w: ShapedWindow) => w.days.map((d) => `${d.date.slice(5)} ${d.rol
 
 describe('the easy stretch and the settings', () => {
   it('is two hours a driver unless typed', () => {
-    expect(easyStretchMinutes(DEFAULT_TRIP_SHAPE)).toBe(240)
-    expect(easyStretchMinutes({ adultDrivers: 1, easyStretchMinutes: null })).toBe(120)
-    expect(easyStretchMinutes({ adultDrivers: 2, easyStretchMinutes: 210 })).toBe(210)
+    expect(easyStretchMinutes(DEFAULT_TRIP_SHAPE, 2)).toBe(240)
+    expect(easyStretchMinutes({ easyStretchMinutes: null }, 1)).toBe(120)
+    expect(easyStretchMinutes({ easyStretchMinutes: 210 }, 2)).toBe(210)
   })
 
   it('reads park days from the address, and nothing from anything else', () => {
@@ -132,5 +134,27 @@ describe('the way home', () => {
 
   it('is never split for need: the morning drive still uses the day', () => {
     expect(shape({ parkDays: 2, isSchoolDay: () => true }).home).toBe('full')
+  })
+})
+
+describe('usual drivers (Nov 29, 2026: a Driver box on each person)', () => {
+  const shelby = { name: 'Shelby', driver: true }
+  const madison = { name: 'Madison', driver: false }
+  const josh = { name: 'Josh', driver: true }
+
+  it('counts the people ticked as drivers', () => {
+    const d = usualDrivers(DEFAULT_TRIP_SHAPE, [josh, shelby, madison])
+    expect(d).toEqual({ from: 'ticked', count: 2, names: ['Josh', 'Shelby'] })
+    expect(driversWords(d)).toBe('Drivers: Josh and Shelby, ticked in Who usually goes.')
+  })
+
+  it('falls back to the count saved before, and says so, while nobody is ticked', () => {
+    const d = usualDrivers({ adultDrivers: 3 }, [madison])
+    expect(d).toEqual({ from: 'earlier_count', count: 3 })
+    expect(driversWords(d)).toMatch(/counts 3 drivers, the number saved before/)
+  })
+
+  it('makes the easy stretch two hours a ticked driver', () => {
+    expect(easyStretchMinutes({ easyStretchMinutes: null }, usualDrivers(DEFAULT_TRIP_SHAPE, [shelby]).count)).toBe(120)
   })
 })

@@ -29,10 +29,10 @@ describeDb('the trip planner', () => {
   let flyVariantId: string
   const TODAY = '2026-09-25'
   const travelers: Traveler[] = [
-    { name: 'Josh', band: 'adult' },
-    { name: 'Sam', band: 'adult' },
-    { name: 'Ada', band: 'child' },
-    { name: 'Bo', band: 'infant' },
+    { name: 'Josh', band: 'adult', driver: false },
+    { name: 'Sam', band: 'adult', driver: false },
+    { name: 'Ada', band: 'child', driver: false },
+    { name: 'Bo', band: 'infant', driver: false },
   ]
 
   beforeAll(async () => {
@@ -242,7 +242,7 @@ describeDb('the trip planner', () => {
   })
 
   it('a send with nothing priced is refused by intake with problems, not a crash', async () => {
-    const empty = await engine.createTrip({ name: 'Someday', startDate: '2027-01-02', endDate: '2027-01-02', travelers: [{ name: 'Bo', band: 'infant' }], car: { pick: 'none' } })
+    const empty = await engine.createTrip({ name: 'Someday', startDate: '2027-01-02', endDate: '2027-01-02', travelers: [{ name: 'Bo', band: 'infant', driver: false }], car: { pick: 'none' } })
     const v = await engine.addVariant(empty.id, { name: 'Just looking', choices: { travel: 'fly', lodging: 'rental', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 0 } })
     // Airport rides and parking still price from the usual figures; clear them so nothing is left.
     for (const line of (await engine.tripView(empty.id))!.variants[0]!.lines) {

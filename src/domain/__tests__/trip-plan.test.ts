@@ -63,9 +63,9 @@ const trip: Trip = {
   startDate: '2027-06-12', // a Saturday
   endDate: '2027-06-18', // 6 nights, 7 days
   travelers: [
-    { name: 'Josh', band: 'adult' },
-    { name: 'Sam', band: 'adult' },
-    { name: 'Ada', band: 'child' },
+    { name: 'Josh', band: 'adult', driver: false },
+    { name: 'Sam', band: 'adult', driver: false },
+    { name: 'Ada', band: 'child', driver: false },
   ],
   home: { label: 'Home', latitude: 41.8781, longitude: -87.6298 },
   car: { source: 'typed', mpg: 25, seats: 7 },
@@ -693,7 +693,7 @@ describe("other weeks price the way's resort nights at their own dates (D71, pro
     destination: 'wdw',
     startDate: '2027-06-12',
     endDate: '2027-06-15',
-    travelers: [{ name: 'Josh', band: 'adult' }],
+    travelers: [{ name: 'Josh', band: 'adult', driver: false }],
     home: null,
     car: null,
     chosenVariantId: null,

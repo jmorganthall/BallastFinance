@@ -35,6 +35,7 @@
 
 import { addDays, compareDates, type CivilDate } from './dates'
 import { TripPlanError } from './trip-plan'
+import { driverCount, driverNames, type Traveler } from './trip'
 
 /** Where the family usually stays, for the night-by-night cost (D55 (5)). */
 export type StayChoice = { kind: 'all' } | { kind: 'tier'; tier: StayTier } | { kind: 'resort'; name: string }
@@ -46,6 +47,11 @@ export const STAY_TIERS: readonly StayTier[] = ['value', 'moderate', 'deluxe']
 export interface TripShape {
   parkDaysMin: number
   parkDaysMax: number
+  /**
+   * The driver count typed before each person had a Driver box (Nov 29,
+   * 2026). Kept as it was saved and no longer asked; it counts only while
+   * nobody in Who usually goes is ticked as a driver.
+   */
   adultDrivers: number
   /** Typed; null means two hours a driver. */
   easyStretchMinutes: number | null
@@ -67,9 +73,21 @@ export const MINUTES_PER_DRIVER = 120
 export const MAX_PARK_DAYS = 14
 export const HOME_SPLIT_MIN_PARK_DAYS = 5
 
-/** The easy stretch: the typed figure, else two hours for each adult driver. */
-export function easyStretchMinutes(shape: Pick<TripShape, 'adultDrivers' | 'easyStretchMinutes'>): number {
-  return shape.easyStretchMinutes ?? shape.adultDrivers * MINUTES_PER_DRIVER
+/**
+ * Who drives on the usual trip: the people ticked as drivers in Who usually
+ * goes. While nobody is ticked, the count typed before the boxes existed
+ * stands in, and says so.
+ */
+export type UsualDrivers = { from: 'ticked'; count: number; names: string[] } | { from: 'earlier_count'; count: number }
+
+export function usualDrivers(shape: Pick<TripShape, 'adultDrivers'>, party: readonly Pick<Traveler, 'name' | 'driver'>[]): UsualDrivers {
+  const count = driverCount(party)
+  return count > 0 ? { from: 'ticked', count, names: driverNames(party) } : { from: 'earlier_count', count: shape.adultDrivers }
+}
+
+/** The easy stretch: the typed figure, else two hours for each driver. */
+export function easyStretchMinutes(shape: Pick<TripShape, 'easyStretchMinutes'>, drivers: number): number {
+  return shape.easyStretchMinutes ?? drivers * MINUTES_PER_DRIVER
 }
 
 export function validateParkDays(min: number, max: number): void {
@@ -319,9 +337,18 @@ export function exploreTripName(window: Pick<ShapedWindow, 'firstParkDate'>): st
 }
 
 /** The easy-stretch field on the form: the typed hours, if any, and the usual two hours a driver as its placeholder. */
-export function easyStretchField(shape: Pick<TripShape, 'adultDrivers' | 'easyStretchMinutes'>): { typed: string; usual: string } {
+export function easyStretchField(shape: Pick<TripShape, 'easyStretchMinutes'>, drivers: number): { typed: string; usual: string } {
   return {
     typed: shape.easyStretchMinutes === null ? '' : String(shape.easyStretchMinutes / 60),
-    usual: `${hoursWords(easyStretchMinutes({ adultDrivers: shape.adultDrivers, easyStretchMinutes: null }))}, 2 a driver`,
+    usual: `${hoursWords(easyStretchMinutes({ easyStretchMinutes: null }, drivers))}, 2 a driver`,
   }
+}
+
+/** One line under How we like to go: who drives, from Who usually goes. */
+export function driversWords(drivers: UsualDrivers): string {
+  if (drivers.from === 'earlier_count') {
+    return `Nobody in Who usually goes is ticked as a driver yet, so the easy stretch counts ${drivers.count} ${drivers.count === 1 ? 'driver' : 'drivers'}, the number saved before.`
+  }
+  const names = drivers.names.length <= 2 ? drivers.names.join(' and ') : `${drivers.names.slice(0, -1).join(', ')} and ${drivers.names.at(-1)}`
+  return `Drivers: ${names}, ticked in Who usually goes.`
 }

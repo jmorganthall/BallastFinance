@@ -36,8 +36,8 @@ describeDb('the usual party', () => {
 
   it('keeps the party and the extras as saved', async () => {
     const party = [
-      { name: 'Josh', band: 'adult' as const, parkHopper: true },
-      { name: 'Ian', band: 'child' as const, parkHopper: false },
+      { name: 'Josh', band: 'adult' as const, parkHopper: true, driver: false },
+      { name: 'Ian', band: 'child' as const, parkHopper: false, driver: false },
     ]
     await engine.setUsualParty(party)
     const addOns = { memoryMaker: false, parkHopper: 'everyone' as const, lightningLane: { magic_kingdom: 'premier' as const, epcot: 'multi_pass' as const, hollywood_studios: 'none' as const, animal_kingdom: 'none' as const } }
@@ -47,7 +47,7 @@ describeDb('the usual party', () => {
   })
 
   it('refuses Park Hopper for someone under 3 and keeps what was there', async () => {
-    await expect(engine.setUsualParty([{ name: 'Baby', band: 'infant', parkHopper: true }])).rejects.toThrow(TripDataError)
+    await expect(engine.setUsualParty([{ name: 'Baby', band: 'infant', parkHopper: true, driver: false }])).rejects.toThrow(TripDataError)
     expect((await engine.usualParty()).map((t) => t.name)).toEqual(['Josh', 'Ian'])
   })
 })

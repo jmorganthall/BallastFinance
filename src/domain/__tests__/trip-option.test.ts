@@ -47,10 +47,10 @@ const TODAY = '2026-10-31'
 const DEFAULTS = { today: TODAY, horizonMonths: 12, parkDays: { min: 3, max: 4 } }
 
 const PARTY: UsualTraveler[] = [
-  { name: 'Josh', band: 'adult', parkHopper: false },
-  { name: 'Shelby', band: 'adult', parkHopper: false },
-  { name: 'Ian', band: 'child', parkHopper: true },
-  { name: 'Baby', band: 'infant', parkHopper: false },
+  { name: 'Josh', band: 'adult', parkHopper: false, driver: false },
+  { name: 'Shelby', band: 'adult', parkHopper: false, driver: false },
+  { name: 'Ian', band: 'child', parkHopper: true, driver: false },
+  { name: 'Baby', band: 'infant', parkHopper: false, driver: false },
 ]
 
 const price = (key: string): number => DEFAULT_REFERENCE_PRICES.find((p) => p.key === key)!.amountCents

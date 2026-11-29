@@ -50,10 +50,10 @@ const trip: Trip = {
   startDate: '2027-06-12',
   endDate: '2027-06-18', // 6 nights, 7 days
   travelers: [
-    { name: 'Josh', band: 'adult' },
-    { name: 'Sam', band: 'adult' },
-    { name: 'Ada', band: 'child' },
-    { name: 'Bo', band: 'infant' },
+    { name: 'Josh', band: 'adult', driver: false },
+    { name: 'Sam', band: 'adult', driver: false },
+    { name: 'Ada', band: 'child', driver: false },
+    { name: 'Bo', band: 'infant', driver: false },
   ],
   home: { label: 'Home', latitude: 41.8781, longitude: -87.6298 },
   car: { source: 'typed', mpg: 25, seats: 7 },
@@ -242,7 +242,7 @@ describe('the default parts', () => {
   })
 
   it('five people need two cars from the airport', () => {
-    const bigger = { ...trip, travelers: [...trip.travelers, { name: 'Cy', band: 'child' as const }] }
+    const bigger = { ...trip, travelers: [...trip.travelers, { name: 'Cy', band: 'child' as const, driver: false }] }
     const lines = defaultLines(bigger, variant({ travel: 'fly' }), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
     expect(byLabel(lines, 'Airport rides, each way').quantity).toBe(4)
   })

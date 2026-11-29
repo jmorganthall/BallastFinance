@@ -15,7 +15,7 @@
  */
 
 import type { ThemePark } from './park-day-plan'
-import { TripDataError, type LightningLaneChoice, type Traveler } from './trip'
+import { TripDataError, travelerFrom, type LightningLaneChoice, type Traveler } from './trip'
 
 /** One of the usual party: a name, a ticket band, and whether their ticket hops. */
 export interface UsualTraveler extends Traveler {
@@ -81,6 +81,8 @@ export function validateUsualParty(party: readonly UsualTraveler[]): void {
     if (!['adult', 'child', 'infant'].includes(t.band)) throw new TripDataError(`"${name}" needs an age band.`)
     if (typeof t.parkHopper !== 'boolean') throw new TripDataError(`Say whether "${name}" has Park Hopper.`)
     if (t.band === 'infant' && t.parkHopper) throw new TripDataError(`"${name}" is under 3 and has no ticket to add Park Hopper to.`)
+    if (typeof t.driver !== 'boolean') throw new TripDataError(`Say whether "${name}" drives.`)
+    if (t.driver && t.band !== 'adult') throw new TripDataError(`"${name}" is on a child's ticket, so cannot be a driver.`)
     const key = name.toLowerCase()
     if (seen.has(key)) throw new TripDataError(`"${name}" is in the usual party twice.`)
     seen.add(key)
@@ -100,10 +102,10 @@ export function validateTripAddOns(addOns: TripAddOns): void {
   }
 }
 
-/** A stored party read back: older or partial rows get Park Hopper off, never a guess. */
-export function usualPartyFrom(stored: readonly (Traveler & { parkHopper?: boolean })[] | null): UsualTraveler[] {
+/** A stored party read back: older or partial rows get Park Hopper off and drive no one, never a guess. */
+export function usualPartyFrom(stored: readonly (Omit<Traveler, 'driver'> & { driver?: boolean; parkHopper?: boolean })[] | null): UsualTraveler[] {
   if (!stored) return [...DEFAULT_USUAL_PARTY]
-  return stored.map((t) => ({ name: t.name, band: t.band, parkHopper: t.band !== 'infant' && t.parkHopper === true }))
+  return stored.map((t) => ({ ...travelerFrom(t), parkHopper: t.band !== 'infant' && t.parkHopper === true }))
 }
 
 /** Stored extras read back over the defaults, park by park, so a park added later is not missing. */
@@ -132,27 +134,33 @@ export function hopsFor(party: readonly UsualTraveler[], parkHopper: ParkHopperC
   })
 }
 
-/** A trip's travellers from the usual party: the same people and bands; the extras stay the party's. */
+/** A trip's travellers from the usual party: the same people, bands and drivers; the extras stay the party's. */
 export function travelersFromParty(party: readonly UsualTraveler[]): Traveler[] {
-  return party.map((t) => ({ name: t.name, band: t.band }))
+  return party.map((t) => ({ name: t.name, band: t.band, driver: t.driver }))
 }
 
 const BANDS: readonly Traveler['band'][] = ['adult', 'child', 'infant']
 
 /**
  * The usual party as a form sends it: names and bands row by row, and the
- * row numbers whose Park Hopper box is ticked. A blank name is a row left
- * empty and is dropped. Validated before it is returned.
+ * row numbers whose Park Hopper and Driver boxes are ticked. A blank name is
+ * a row left empty and is dropped. Validated before it is returned.
  */
-export function usualPartyFromFields(fields: { names: readonly string[]; bands: readonly string[]; hopperRows: readonly string[] }): UsualTraveler[] {
+export function usualPartyFromFields(fields: {
+  names: readonly string[]
+  bands: readonly string[]
+  hopperRows: readonly string[]
+  driverRows: readonly string[]
+}): UsualTraveler[] {
   const hops = new Set(fields.hopperRows.map((r) => Number(r)))
+  const drives = new Set(fields.driverRows.map((r) => Number(r)))
   const party: UsualTraveler[] = []
   fields.names.forEach((raw, i) => {
     const name = raw.trim()
     if (name === '') return
     const band = BANDS.find((b) => b === fields.bands[i])
     if (!band) throw new TripDataError(`"${name}" needs an age band.`)
-    party.push({ name, band, parkHopper: band !== 'infant' && hops.has(i) })
+    party.push({ name, band, driver: drives.has(i), parkHopper: band !== 'infant' && hops.has(i) })
   })
   validateUsualParty(party)
   return party

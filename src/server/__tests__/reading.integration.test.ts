@@ -76,7 +76,7 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
       name: 'Disney',
       startDate: '2027-03-06',
       endDate: '2027-03-12',
-      travelers: [{ name: 'Bo', band: 'adult' }],
+      travelers: [{ name: 'Bo', band: 'adult', driver: false }],
       car: { pick: 'none' },
     })
     const out = await engine.exportAll()
