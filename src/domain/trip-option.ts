@@ -37,6 +37,7 @@
  */
 
 import { addDays, addMonths, assertCivilDate, compareDates, weekdayOf, type CivilDate } from './dates'
+import { dvcOptionHint, type DvcFindInput, type DvcOptionHint } from './dvc-find'
 import { monthLabel } from './park-data'
 import { measureWindows, pickTop, windowReasons, type MeasuredWindow, type MeasureInput } from './explore'
 import type { Cents } from './money'
@@ -595,6 +596,12 @@ export interface TripOption {
   reasons: string[]
   /** The shape in words. */
   words: string
+  /**
+   * At a DVC resort, what renting with points would come to and how open
+   * its rooms looked (D72, proposed), both Predicted. Beside the option,
+   * never in its total or its rank; set only on the options Find shows.
+   */
+  dvc?: DvcOptionHint | null
 }
 
 export interface ExplorerInput extends Omit<MeasureInput, 'from' | 'lastStart' | 'priceOf' | 'parkDays'> {
@@ -605,6 +612,8 @@ export interface ExplorerInput extends Omit<MeasureInput, 'from' | 'lastStart' |
   costs: FixedCostInput
   weights?: WeekWeights
   limit?: number
+  /** The kept charts, the household's rate a point and the kept DVC API answers, for the DVC hint; without it no option has one. */
+  dvc?: DvcFindInput
 }
 
 export interface ExplorerResult {
@@ -860,8 +869,12 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
 
   const priced = options.filter((o) => o.totalCents !== null).map((o) => o.totalCents!)
   const focused = search.focus ? [...scored].sort((a, b) => byTotal(a, b) || a.resort.resort.name.localeCompare(b.resort.resort.name)) : []
+  // The DVC hint goes only on what Find shows, after ranking, so it can never move a rank or a total.
+  const dvcInput = input.dvc
+  const withDvc = (o: TripOption): TripOption => (dvcInput === undefined ? o : { ...o, dvc: dvcOptionHint(o.window.resortNights, o.resort.resort, dvcInput) })
+  const choices = search.focus ? [] : windowChoices(scored, search.sort, input.limit ?? BEST_WEEKS_SHOWN).map((c) => ({ ...c, cheapest: withDvc(c.cheapest) }))
   return {
-    top,
+    top: top.map(withDvc),
     windows: inDates.length,
     considered: eligible.length * kept,
     excludedByBlackout: inDates.length - eligible.length,
@@ -870,8 +883,8 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     resorts: kept,
     bestByResort,
     bestCents: priced.length > 0 ? Math.min(...priced) : null,
-    choices: search.focus ? [] : windowChoices(scored, search.sort, input.limit ?? BEST_WEEKS_SHOWN),
-    focused,
+    choices,
+    focused: focused.map(withDvc),
     byStart: search.focus ? {} : cheapestByStart(scored),
   }
 }

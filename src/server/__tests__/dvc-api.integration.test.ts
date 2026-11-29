@@ -2,13 +2,16 @@
  * The DVC API test on Data collection (D72, proposed) against a real
  * database and a fake fetch: a JSON answer is kept raw, then summed up, and
  * the newest kept answer reads back the same; a refusal or a page that is
- * not JSON keeps nothing and says why.
+ * not JSON keeps nothing and says why. The weekly pull asks plainly, a week
+ * at a time, skips a week kept in the last six days, stops at the first
+ * refusal and keeps why; Find reads the kept answers back.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
+import { addDays, dvcPullBlocks, DVC_PULL_GAP_MS } from '@/domain'
 import { Engine } from '@/server/engine'
 
 const url = process.env.DATABASE_URL
@@ -64,5 +67,78 @@ describeDb('the DVC API test', () => {
 
   it('is refused when looking things up is switched off', async () => {
     await expect(engine.testDvcApi(QUERY, { fetchImpl: answering('{}', 200), enabled: false })).rejects.toThrow(/switched off/)
+  })
+
+  describe('the weekly pull', () => {
+    // A Monday far ahead, different each run: the raw layer is shared and append-only, so another run's weeks must not count as fresh here.
+    const MONDAY = addDays('2100-01-04', 7 * Math.floor(Math.random() * 20_000))
+    let weekly: Engine
+    let householdId: string
+    const asked: { url: string; headers: Record<string, string> }[] = []
+    const fakeApi = (refuseAt: number | null = null) =>
+      (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        asked.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()) })
+        if (refuseAt !== null && asked.length === refuseAt) return new Response('{"error":"slow down"}', { status: 429, headers: { 'content-type': 'application/json' } })
+        const body = JSON.stringify({
+          run: crypto.randomUUID(),
+          data: {
+            'BLT-STU-SV': { availabilityLevel: 'high', pointCost: 140, rentalCost: { standard: 3360, resortCode: 'BLT' } },
+            'BLT-1BR-SV': { availabilityLevel: 'none', pointCost: 260, rentalCost: { standard: 6240, resortCode: 'BLT' } },
+            'AULV-STU-SV': { availabilityLevel: 'high', pointCost: 150, rentalCost: { standard: 3600, resortCode: 'AULV' } },
+          },
+        })
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as unknown as typeof fetch
+
+    beforeAll(async () => {
+      const db = drizzle(client, { schema })
+      const [household] = await db.insert(schema.households).values({ name: `DVC weekly ${crypto.randomUUID()}` }).returning()
+      householdId = household!.id
+      weekly = new Engine({ householdId, actorUserId: null, db, today: MONDAY })
+    })
+
+    it('is off until the household switches it on', async () => {
+      expect(await weekly.dvcAvailabilityPullOn()).toBe(false)
+      await expect(weekly.pullDvcAvailabilityWeeks({ fetchImpl: fakeApi() })).rejects.toThrow(/switched off/)
+      await weekly.setDvcAvailabilityPullOn(true)
+      expect(await weekly.dvcAvailabilityPullOn()).toBe(true)
+      await expect(weekly.pullDvcAvailabilityWeeks({ fetchImpl: fakeApi(), enabled: false })).rejects.toThrow(/switched off/)
+      expect(asked).toHaveLength(0)
+    })
+
+    it('asks a week at a time, plainly and seconds apart, and stops at the first refusal, keeping why', async () => {
+      asked.length = 0
+      const waits: number[] = []
+      const run = await weekly.pullDvcAvailabilityWeeks({ fetchImpl: fakeApi(3), enabled: true, weeks: 5, wait: async (ms) => void waits.push(ms) })
+      expect(run).toMatchObject({ ranOn: MONDAY, blocks: 5, asked: 3, kept: 2, unchanged: 0, skipped: 0 })
+      expect(run.stoppedBecause).toMatch(/HTTP 429/)
+      expect(waits).toEqual([DVC_PULL_GAP_MS, DVC_PULL_GAP_MS])
+      const blocks = dvcPullBlocks(MONDAY, 5)
+      expect(asked[0]!.url).toContain(`startDate=${blocks[0]!.firstNight}&endDate=${addDays(blocks[0]!.lastNight, 1)}`)
+      for (const a of asked) {
+        expect(Object.keys(a.headers).sort()).toEqual(['accept', 'user-agent'])
+        expect(a.headers.accept).toBe('application/json')
+      }
+      expect(await weekly.lastDvcPullRun()).toEqual(run)
+    })
+
+    it('skips a week kept in the last six days and asks the rest', async () => {
+      asked.length = 0
+      const run = await weekly.pullDvcAvailabilityWeeks({ fetchImpl: fakeApi(), enabled: true, weeks: 5, wait: async () => {} })
+      expect(run).toMatchObject({ asked: 3, kept: 3, skipped: 2, stoppedBecause: null })
+      const later = new Engine({ householdId, actorUserId: null, db: drizzle(client, { schema }), today: addDays(MONDAY, 7) })
+      asked.length = 0
+      const nextWeek = await later.pullDvcAvailabilityWeeks({ fetchImpl: fakeApi(), enabled: true, weeks: 1, wait: async () => {} })
+      expect(nextWeek).toMatchObject({ asked: 1, skipped: 0 })
+    })
+
+    it('reads the kept answers back for Find, one per week asked, newest first', async () => {
+      const blocks = dvcPullBlocks(MONDAY, 5)
+      const kept = await weekly.dvcKeptAnswers({ from: blocks[0]!.firstNight, to: blocks[4]!.lastNight })
+      expect(kept.map((k) => k.stay.firstNight).sort()).toEqual(blocks.map((b) => b.firstNight))
+      expect(kept[0]!.read.rows.filter((r) => r.resortCode === 'BLT')).toHaveLength(2)
+      expect(await weekly.dvcKeptAnswers({ from: addDays(MONDAY, -400), to: addDays(MONDAY, -300) })).toEqual([])
+    })
   })
 })

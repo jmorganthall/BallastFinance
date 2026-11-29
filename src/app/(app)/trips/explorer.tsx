@@ -19,6 +19,8 @@ import {
   CHIP_ROWS,
   DRIVE_CHOICE_WORDS,
   DRIVE_CHOICES,
+  dvcOpenWords,
+  dvcRentalWords,
   EXPLORER_SORT_WORDS,
   EXPLORER_SORTS,
   explorerHref,
@@ -458,6 +460,8 @@ export function WindowList({ view }: { view: ExplorerView }) {
                 <span className="block text-xs text-[var(--color-ink-soft)]">
                   {resortWords(o.resort.resort.name)}, {CERTAINTY_WORDS[o.certainty].toLowerCase()}
                 </span>
+                {o.dvc && o.dvc.rental ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcRentalWords(o.dvc.rental)}</span> : null}
+                {o.dvc && o.dvc.availability ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcOpenWords(o.dvc.availability)}</span> : null}
                 <span className="block text-xs text-[var(--color-ink-soft)]">
                   {c.resorts} {c.resorts === 1 ? 'resort fits' : 'resorts fit'} ›
                 </span>

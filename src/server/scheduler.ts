@@ -77,6 +77,15 @@ const LODGING_PRICES_CRON = process.env.LODGING_PRICES_CRON ?? '30 4 * * 1'
  * proposed).
  */
 const POINTS_CHARTS_CRON = process.env.POINTS_CHARTS_CRON ?? '15 4 1 * *'
+/**
+ * The DVC availability calendar (D72, proposed): once a week, Monday at 5
+ * AM, after the resortings.com read at 4:30, and only while the household
+ * has the weekly pull switched on under Data collection. Seven nights at a
+ * time for the next 26 weeks, one request at a time a few seconds apart,
+ * skipping a week already kept in the last six days; the first refusal
+ * stops it, and Data collection says why.
+ */
+const DVC_AVAILABILITY_CRON = process.env.DVC_AVAILABILITY_CRON ?? '0 5 * * 1'
 
 const tasks: ScheduledTask[] = []
 
@@ -201,6 +210,14 @@ async function pullPointsCharts(): Promise<void> {
   console.log(`[cron:points-charts] kept ${kept.nights} nights across ${kept.resorts} resorts`)
 }
 
+async function pullDvcAvailability(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine || !(await engine.dvcAvailabilityPullOn())) return
+  const run = await engine.pullDvcAvailabilityWeeks()
+  if (run.stoppedBecause) console.error(`[cron:dvc-availability] ${run.stoppedBecause}`)
+  console.log(`[cron:dvc-availability] asked ${run.asked} of ${run.blocks} weeks: ${run.kept} kept, ${run.unchanged} unchanged, ${run.skipped} already fresh`)
+}
+
 export function startScheduler(): void {
   if (tasks.length > 0) return // already started
 
@@ -213,6 +230,7 @@ export function startScheduler(): void {
   if (tripFetchEnabled()) schedule(CROWD_CALENDAR_CRON, 'crowd-calendars', pullCrowdCalendars)
   if (tripFetchEnabled()) schedule(LODGING_PRICES_CRON, 'lodging-prices', pullLodgingPrices)
   if (tripFetchEnabled()) schedule(POINTS_CHARTS_CRON, 'points-charts', pullPointsCharts)
+  if (tripFetchEnabled()) schedule(DVC_AVAILABILITY_CRON, 'dvc-availability', pullDvcAvailability)
 
   if (marketRateFetchEnabled()) {
     schedule(MARKET_RATE_CRON, 'market-rate', refreshMarketRate)
