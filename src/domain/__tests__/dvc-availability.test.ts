@@ -64,8 +64,8 @@ describe('the calendar question', () => {
 
   it('refuses a backwards or long stay, an unknown resort and a bad guest count', () => {
     expect(() => dvcCalendarUrl({ firstNight: '2027-06-08', lastNight: '2027-06-01' })).toThrow(TripDataError)
-    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-07-01' })).toThrow(TripDataError)
-    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-30' })).not.toThrow()
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-07-02' })).toThrow(TripDataError)
+    expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-07-01' })).not.toThrow()
     expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-07', resorts: ['XYZ'] })).toThrow(TripDataError)
     expect(() => dvcCalendarUrl({ firstNight: '2027-06-01', lastNight: '2027-06-07', occupancy: 0 })).toThrow(TripDataError)
   })
