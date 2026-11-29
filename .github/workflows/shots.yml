@@ -1,0 +1,58 @@
+name: Shots
+# Throwaway: lives on claude/find-wide-shots only, never on main.
+on:
+  push:
+    branches: [claude/find-wide-shots]
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ballast
+          POSTGRES_PASSWORD: ballast
+          POSTGRES_DB: ballast
+        options: >-
+          --health-cmd "pg_isready -U ballast -d ballast"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgres://ballast:ballast@localhost:5432/ballast
+      DATABASE_MIGRATION_URL: postgres://ballast:ballast@localhost:5432/ballast
+      AUTH_SECRET: shots-only-secret-not-used-anywhere-else-0123456789
+      AUTH_URL: http://localhost:3000
+      AUTH_TRUST_HOST: 'true'
+      AUTH_GOOGLE_ID: shots
+      AUTH_GOOGLE_SECRET: shots
+      TRIP_FETCH: 'off'
+      MARKET_RATE_FETCH: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bootstrap
+      - run: npx tsx .github/shots/seed.ts
+      - run: npm run build
+        env:
+          DATABASE_URL: ''
+          DATABASE_MIGRATION_URL: ''
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - name: Start and shoot
+        run: |
+          (npm start > app.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/sign-in && break; sleep 1; done
+          node .github/shots/shoot.mjs
+      - if: always()
+        run: tail -50 app.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots/
