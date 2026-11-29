@@ -44,27 +44,37 @@ const PROMO_WARNING_CRON = process.env.PROMO_WARNING_CRON ?? '0 10 * * 1'
  */
 const MARKET_RATE_CRON = process.env.MARKET_RATE_CRON ?? '0 9 * * *'
 /**
- * Ballast's own park data (PRD §16, D28). Weather and park hours overnight,
- * when the sources have posted the day ahead; the live waits every five
- * minutes, which is how often the feed itself changes. Each is switched off
- * on its own by setting its cron to "off", and all three by PARK_DATA_FETCH=off.
- * They are reference data shared by every household, so each runs once.
+ * Ballast's own park data (PRD §16, D28, D70 proposed). Weather, the crowd
+ * outlook and park hours overnight, when the sources have posted the day
+ * ahead. Waits are never shown live (Ballast is for booking): they are read
+ * every half hour while parks are open, only to build the history behind
+ * how busy a day usually is. Each is switched off on its own by setting its
+ * cron to "off", and all three by PARK_DATA_FETCH=off. They are reference
+ * data shared by every household, so each runs once.
  */
 const PARK_WEATHER_CRON = process.env.PARK_WEATHER_CRON ?? '15 3 * * *'
 const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
-const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/5 * * * *'
+const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/30 7-23 * * *'
+/**
+ * The crowd calendars for the next twelve months, park by park (D70
+ * proposed): weekly, Sunday early morning, kept as they arrive. The raw
+ * pages are kept, and a level a person typed still wins.
+ */
+const CROWD_CALENDAR_CRON = process.env.CROWD_CALENDAR_CRON ?? '0 4 * * 0'
 /**
  * Disney's published rates from resortings.com (D64 (7), proposed): once a
  * week, Monday early morning, and only while the household has the weekly
- * pull switched on on the trip screen. A page that changed is held for a
- * person to keep; nothing becomes a rate on its own.
+ * pull switched on under Data collection. A page that changed keeps itself
+ * unless a rate moved more than a fifth; then it waits there for a person
+ * (D70 proposed).
  */
 const LODGING_PRICES_CRON = process.env.LODGING_PRICES_CRON ?? '30 4 * * 1'
 /**
  * Disney's points charts (D66, proposed): once a month, the first at 4:15
- * AM, and only while the household has the monthly read switched on on the
- * trip screen. Disney publishes a year's charts once, so a month is often
- * enough; a chart that changed is held for a person to keep.
+ * AM, and only while the household has the monthly read switched on under
+ * Data collection. Disney publishes a year's charts once, so a month is
+ * often enough; a chart that changed keeps itself, its page kept raw (D70
+ * proposed).
  */
 const POINTS_CHARTS_CRON = process.env.POINTS_CHARTS_CRON ?? '15 4 1 * *'
 
@@ -161,11 +171,21 @@ async function pollWaits(): Promise<void> {
   if (done.inserted > 0) console.log(`[cron:wait-poll] ${done.inserted} new postings`)
 }
 
+async function pullCrowdCalendars(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await engine.pullAndKeepCrowds()
+  for (const line of done.notes) console.error(`[cron:crowd-calendars] ${line}`)
+  console.log(`[cron:crowd-calendars] kept ${done.kept} park-days across ${done.months.length} months`)
+}
+
 async function pullLodgingPrices(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine || !(await engine.lodgingPullOn())) return
-  const done = await engine.pullLodgingPage()
-  console.log(done.unchanged ? '[cron:lodging-prices] resortings.com unchanged; nothing held' : `[cron:lodging-prices] held ${done.pull?.rates.length ?? 0} rates to keep`)
+  const done = await engine.pullAndKeepLodging()
+  if (done.unchanged) console.log('[cron:lodging-prices] resortings.com unchanged')
+  else if (done.swings.length > 0) console.log(`[cron:lodging-prices] ${done.swings.length} rates moved more than a fifth; the pull waits on Data collection`)
+  else console.log(`[cron:lodging-prices] kept ${done.kept} rates`)
 }
 
 async function pullPointsCharts(): Promise<void> {
@@ -173,7 +193,12 @@ async function pullPointsCharts(): Promise<void> {
   if (!engine || !(await engine.pointsPullOn())) return
   const done = await engine.pullPointCharts()
   for (const line of done.failed) console.error(`[cron:points-charts] ${line}`)
-  console.log(done.read > 0 ? `[cron:points-charts] held ${done.read} charts to keep` : `[cron:points-charts] ${done.unchanged} charts unchanged; nothing held`)
+  if (done.read === 0) {
+    console.log(`[cron:points-charts] ${done.unchanged} charts unchanged`)
+    return
+  }
+  const kept = await engine.keepPointsPull()
+  console.log(`[cron:points-charts] kept ${kept.nights} nights across ${kept.resorts} resorts`)
 }
 
 export function startScheduler(): void {
@@ -185,6 +210,7 @@ export function startScheduler(): void {
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
   }
 
+  if (tripFetchEnabled()) schedule(CROWD_CALENDAR_CRON, 'crowd-calendars', pullCrowdCalendars)
   if (tripFetchEnabled()) schedule(LODGING_PRICES_CRON, 'lodging-prices', pullLodgingPrices)
   if (tripFetchEnabled()) schedule(POINTS_CHARTS_CRON, 'points-charts', pullPointsCharts)
 

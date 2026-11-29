@@ -62,6 +62,9 @@ import {
 import {
   parseResortingsPrices,
   RESORTINGS_SOURCE,
+  rateSwings,
+  type RateSwing,
+  shiftMonth,
   RESORTINGS_URL,
   stayKey,
   stayWords,
@@ -4517,6 +4520,34 @@ export class Engine {
     return kept
   }
 
+  /**
+   * The weekly crowd run (D70 proposed): each month from this one through
+   * `months` ahead, kept as it arrives, with no hold, since the raw pages are
+   * kept (D64 (1)) and a level a person typed still wins (D23). Month by
+   * month, so a month no source has published yet ends the run and the
+   * earlier months stand. A pull held for a person is left alone.
+   */
+  async pullAndKeepCrowds(
+    options: { destination?: TripDestination; months?: number; fetchImpl?: typeof fetch; sources?: readonly CrowdSource[] } = {},
+  ): Promise<{ kept: number; months: string[]; notes: string[] }> {
+    const destination = options.destination ?? 'wdw'
+    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
+    const sources = options.sources ?? CROWD_SOURCES
+    const first = this.today().slice(0, 7)
+    const done: { kept: number; months: string[]; notes: string[] } = { kept: 0, months: [], notes: [] }
+    for (let i = 0; i < (options.months ?? 12); i++) {
+      const month = shiftMonth(first, i)
+      const pulled = await pullCrowdCalendar(destination, [month], fetchImpl, sources)
+      if (!pulled.source) {
+        done.notes.push(`${month}: ${pulled.notes.join(' ') || 'no source had it yet.'}`)
+        break
+      }
+      done.kept += await this.recordCrowdLevels(pulled.levels, { destination, source: pulled.source.key, fetchedOn: this.today() })
+      done.months.push(month)
+    }
+    return done
+  }
+
   // -- where home is (D24), and the household's planning settings
 
   /**
@@ -5184,6 +5215,32 @@ export class Engine {
     const kept = await this.recordLodgingRates(pull.rates, pull.pullId ?? null)
     await this.stashLodgingPull(null)
     return kept
+  }
+
+  /** The kept resortings.com rates, as the domain compares them. */
+  private async keptResortingsRates(): Promise<{ stay: string; period: 'week' | 'month'; periodStart: CivilDate; nightlyCents: number }[]> {
+    const rows = await this.db.select().from(lodgingRatesTable).where(eq(lodgingRatesTable.source, RESORTINGS_SOURCE))
+    return rows.map((r) => ({ stay: r.stay, period: r.period === 'week' ? 'week' : 'month', periodStart: r.periodStart, nightlyCents: r.nightlyCents }))
+  }
+
+  /** The rates in the held resortings.com pull that moved more than a fifth from what is kept (D70 proposed); empty when nothing is held. */
+  async pendingLodgingSwings(): Promise<RateSwing[]> {
+    const pull = await this.pendingLodgingPull()
+    return pull ? rateSwings(pull.rates, await this.keptResortingsRates()) : []
+  }
+
+  /**
+   * The weekly resortings.com run (D70 proposed). A page that changed keeps
+   * itself unless a rate moved more than a fifth; then the whole pull waits
+   * on Data collection, the swings named, for a person to keep or put aside.
+   * The page is kept raw either way (D64 (1)), so a kept pull can be undone.
+   */
+  async pullAndKeepLodging(options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<{ kept: number; swings: RateSwing[]; unchanged: boolean }> {
+    const done = await this.pullLodgingPage(options)
+    if (!done.pull) return { kept: 0, swings: [], unchanged: done.unchanged }
+    const swings = rateSwings(done.pull.rates, await this.keptResortingsRates())
+    if (swings.length > 0) return { kept: 0, swings, unchanged: false }
+    return { kept: await this.keepLodgingPull(), swings: [], unchanged: false }
   }
 
   // -- Disney's points charts (D66, proposed)
