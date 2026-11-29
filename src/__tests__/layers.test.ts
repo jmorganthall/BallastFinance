@@ -78,7 +78,8 @@ describe('the layers (D56 (6))', () => {
 /**
  * Every table a household owns: a write to one goes with its event, so the
  * log can always explain the row. The money facts first (Phase 4), then the
- * module facts -- assets, trips and their parts, the school calendar,
+ * module facts -- assets, the household's people, trips and their people
+ * and parts, the school calendar,
  * lodging quotes, income and the recurring list -- which record through
  * their own helpers. Settings append rather than log; reference data with no
  * household (crowd levels, park weather and hours, waits, lodging rates,
@@ -90,7 +91,9 @@ const HOUSEHOLD_FACT_TABLES = [
   'lineItemsTable',
   'debtsTable',
   'assetsTable',
+  'peopleTable',
   'tripsTable',
+  'tripPeopleTable',
   'tripVariantsTable',
   'tripLinesTable',
   'tripDaysTable',
@@ -113,6 +116,7 @@ const RECORDS = /\.insert\(events\)|this\.(recordEvent|recordTripChange|recordSc
  */
 const WRITES_FOR_A_CALLER: Record<string, string> = {
   replaceLines: "a trip's lines laid out again; every caller (addVariant, updateVariant, refreshFetchedLines, and updateTrip / shiftTrip through rebuildVariants) records the trip change that causes it",
+  writeTripPeople: "a trip's people written again; its callers (createTrip, updateTrip) record the trip change whose before and after list them",
   takeFeedSchoolYearDays: "a feed's first and last days of school, written inside importSchoolCalendar's transaction, which records them in its one school_calendar_changed event",
 }
 

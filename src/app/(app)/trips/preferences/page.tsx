@@ -12,6 +12,10 @@ import {
   driversWords,
   easyStretchField,
   usualDrivers,
+  usualPartyOf,
+  usualPeopleRows,
+  peopleToPick,
+  accountsHeldOutside,
   importanceOf,
   IMPORTANCES,
   IMPORTANCE_WORDS,
@@ -47,17 +51,22 @@ export default async function TripsPreferencesPage({
 }) {
   const { error, saved } = await searchParams
   const { engine } = await requireEngine()
-  const [shape, stays, horizonMonths, weekWeights, blackouts, usualParty, addOns, prices] = await Promise.all([
+  const [shape, stays, horizonMonths, weekWeights, blackouts, people, members, addOns, prices] = await Promise.all([
     engine.tripShape(),
     engine.lodgingStays(),
     engine.horizonMonths(),
     engine.weekWeights(),
     engine.blackoutDates(),
-    engine.usualParty(),
+    engine.people(),
+    engine.householdMembers(),
     engine.tripAddOns(),
     engine.referencePrices(),
   ])
-  const drivers = usualDrivers(shape, usualParty)
+  const drivers = usualDrivers(shape, usualPartyOf(people))
+  const partyRows = usualPeopleRows(people)
+  const otherNames = peopleToPick(people)
+    .filter((p) => p.usualPosition === null)
+    .map((p) => p.name)
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
 
   return (
@@ -72,10 +81,17 @@ export default async function TripsPreferencesPage({
           <Card>
             <p className="mb-4 text-xs leading-snug text-[var(--color-ink-soft)]">
               A new trip starts with these people, and the trip explorer prices every option for them: each ticket, with Park Hopper for everyone
-              or nobody (or person by person), and the extras below. A trip can still change any of it.
+              or nobody (or person by person), and the extras below. A trip can still change any of it. Someone who signs in can be linked to
+              their account, and is then shown by its first name.
             </p>
             <form action={saveUsualPartyAction} className="space-y-4">
-              <PartyFields initial={usualParty} initialHopper={addOns.parkHopper} />
+              <PartyFields
+                initial={partyRows}
+                initialHopper={addOns.parkHopper}
+                members={members}
+                heldOutside={accountsHeldOutside(people, partyRows.map((r) => r.personId))}
+                otherNames={otherNames}
+              />
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium">What we usually add</legend>
                 <label className="flex items-center gap-2 text-sm">

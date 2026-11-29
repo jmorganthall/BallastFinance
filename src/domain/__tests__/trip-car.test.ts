@@ -46,7 +46,7 @@ const trip: Trip = {
   destination: 'wdw',
   startDate: '2027-06-12',
   endDate: '2027-06-18',
-  travelers: [{ name: 'Josh', band: 'adult', driver: false }],
+  travelers: [{ personId: 'p-josh', name: 'Josh', band: 'adult', driver: false }],
   home: { label: 'Home', latitude: 41.8781, longitude: -87.6298 },
   car: { source: 'vehicle', vehicleId: 'van', seats: 7 },
   chosenVariantId: null,

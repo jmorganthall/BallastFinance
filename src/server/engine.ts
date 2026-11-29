@@ -51,6 +51,8 @@ import {
   tripTasks as tripTasksTable,
   tripVariants as tripVariantsTable,
   trips as tripsTable,
+  people as peopleTable,
+  tripPeople as tripPeopleTable,
 } from '@/db/schema'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -102,7 +104,6 @@ import {
   type LaidOutDay,
   easyStretchMinutes,
   usualDrivers,
-  travelerFrom,
   explore,
   exploreOptions,
   explorerSearchFrom,
@@ -117,10 +118,20 @@ import {
   partyFor,
   type ExplorerView,
   validateTripShape,
-  validateUsualParty,
   validateTripAddOns,
-  usualPartyFrom,
   tripAddOnsFrom,
+  shownName,
+  personByName,
+  usualPartyOf,
+  validatePerson,
+  validateTripTravelers,
+  validateUsualPeople,
+  type MemberChoice,
+  type Person,
+  type TripPersonPick,
+  type TripTraveler,
+  type UsualPersonRow,
+  travelerBandOf,
   type UsualTraveler,
   type TripAddOns,
   type Explore,
@@ -778,8 +789,8 @@ export class Engine {
   /**
    * Everything this household has, as it stands, for the export (PRD §11,
    * the data-freedom guarantee): every table that belongs to it -- the
-   * money facts, debts, assets, trips with their variants, lines, days,
-   * reservations and to-dos, the school calendar, lodging quotes, income,
+   * money facts, debts, assets, the household's people, trips with their
+   * people, variants, lines, days, reservations and to-dos, the school calendar, lodging quotes, income,
    * the recurring list and the settings -- and the whole event log, all read
    * in one snapshot so they agree with each other. Reference data that
    * belongs to no household (crowd levels, park weather and hours, waits,
@@ -808,6 +819,7 @@ export class Engine {
       incomePayments,
       settings,
       log,
+      people,
     ] = await Promise.all([
       this.db
         .select({ userId: householdMembersTable.userId, email: usersTable.email, name: usersTable.displayName })
@@ -828,17 +840,19 @@ export class Engine {
       this.db.select().from(incomePaymentsTable).where(eq(incomePaymentsTable.householdId, mine)),
       this.db.select().from(settingsTable).where(eq(settingsTable.householdId, mine)),
       this.db.select().from(events).where(eq(events.householdId, mine)).orderBy(events.recordedAt, events.id),
+      this.db.select().from(peopleTable).where(eq(peopleTable.householdId, mine)),
     ])
     // A trip's own facts hang off the trip, and its lines off its ways of doing it.
     const tripIds = trips.map((t) => t.id)
-    const [variants, days, reservations, tasks] =
+    const [variants, days, reservations, tasks, tripPeople] =
       tripIds.length === 0
-        ? [[], [], [], []]
+        ? [[], [], [], [], []]
         : await Promise.all([
             this.db.select().from(tripVariantsTable).where(inArray(tripVariantsTable.tripId, tripIds)),
             this.db.select().from(tripDaysTable).where(inArray(tripDaysTable.tripId, tripIds)),
             this.db.select().from(tripReservationsTable).where(inArray(tripReservationsTable.tripId, tripIds)),
             this.db.select().from(tripTasksTable).where(inArray(tripTasksTable.tripId, tripIds)),
+            this.db.select().from(tripPeopleTable).where(inArray(tripPeopleTable.tripId, tripIds)),
           ])
     const variantIds = variants.map((v) => v.id)
     const lines =
@@ -858,6 +872,8 @@ export class Engine {
       trip_days: days,
       trip_reservations: reservations,
       trip_tasks: tasks,
+      people,
+      trip_people: tripPeople,
       school_days_off: schoolDaysOff,
       school_year_days: schoolYearDays,
       lodging_quotes: lodgingQuotes,
@@ -3712,7 +3728,8 @@ export class Engine {
       .select()
       .from(tripsTable)
       .where(eq(tripsTable.householdId, this.householdId))
-    return rows.map(toTrip).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.name.localeCompare(b.name))
+    const travelers = await this.travelersOf(this.db, rows.map((r) => r.id))
+    return rows.map((r) => toTrip(r, travelers.get(r.id) ?? [])).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.name.localeCompare(b.name))
   }
 
   /** The household's usual figures: the defaults, with whatever it has changed laid over them. */
@@ -3796,20 +3813,22 @@ export class Engine {
     destination?: TripDestination
     startDate: CivilDate
     endDate: CivilDate
-    travelers: Traveler[]
+    /** Who is going (D73): each one of our people by id, or a name (one of our people by that name, or someone new). */
+    travelers: readonly TripPersonPick[]
     /** Which car, picked on the form (D67). A new trip drives a vehicle or none. */
     car: TripCarChoice
     /** Days laid out by Explore's "Plan this" (D55 (7)); absent, the usual cut. */
     layout?: readonly LaidOutDay[] | null
   }): Promise<Trip> {
     const name = input.name.trim()
-    const travelers = input.travelers.map((t) => ({ name: t.name.trim(), band: t.band, driver: t.driver }))
     const car = tripCarFromChoice(input.car, null)
-    validateTripInputs({ ...input, name, travelers, car })
     const today = this.today()
     const home = await this.homeLocation()
     return this.db.transaction(async (tx) => {
+      const travelers = await this.travelersFor(tx, input.travelers)
+      validateTripInputs({ ...input, name, travelers, car })
       if (car?.source === 'vehicle') await this.vehicleFor(tx, car.vehicleId)
+      // The trip's people are trip_people (D73); the old travelers column is left empty.
       const [row] = await tx
         .insert(tripsTable)
         .values({
@@ -3818,14 +3837,14 @@ export class Engine {
           destination: input.destination ?? 'wdw',
           startDate: input.startDate,
           endDate: input.endDate,
-          travelers,
           home,
           ...tripCarColumns(car),
           createdAt: today,
         })
         .returning()
       if (!row) throw new EngineError('Could not start the trip')
-      const trip = toTrip(row)
+      await this.writeTripPeople(tx, row.id, travelers)
+      const trip = toTrip(row, travelers)
       await this.recordTripChange(tx, { trip_id: trip.id, before: null, after: tripEventShape(trip) })
       // The days and the first to-dos come with the trip (D22).
       await this.applyDayCut(tx, trip, false)
@@ -3850,17 +3869,17 @@ export class Engine {
    */
   async updateTrip(
     tripId: Id,
-    patch: Partial<{ name: string; startDate: CivilDate; endDate: CivilDate; travelers: Traveler[]; car: TripCarChoice; home: HomeLocation | null }>,
+    patch: Partial<{ name: string; startDate: CivilDate; endDate: CivilDate; travelers: readonly TripPersonPick[]; car: TripCarChoice; home: HomeLocation | null }>,
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       const before = await this.tripForWrite(tx, tripId)
-      const { car: carChoice, ...rest } = patch
+      const { car: carChoice, travelers: picks, ...rest } = patch
       const after: Trip = {
         ...before,
         ...rest,
         car: carChoice ? tripCarFromChoice(carChoice, before.car) : before.car,
         name: (patch.name ?? before.name).trim(),
-        travelers: (patch.travelers ?? before.travelers).map((t) => ({ name: t.name.trim(), band: t.band, driver: t.driver })),
+        travelers: picks ? await this.travelersFor(tx, picks) : before.travelers,
       }
       validateTripInputs(after)
       if (after.car?.source === 'vehicle') await this.vehicleFor(tx, after.car.vehicleId)
@@ -3871,11 +3890,11 @@ export class Engine {
           name: after.name,
           startDate: after.startDate,
           endDate: after.endDate,
-          travelers: after.travelers,
           ...tripCarColumns(after.car),
           home: after.home,
         })
         .where(eq(tripsTable.id, tripId))
+      if (picks) await this.writeTripPeople(tx, tripId, after.travelers)
       await this.recordTripChange(tx, { trip_id: tripId, before: tripEventShape(before), after: tripEventShape(after) })
       await this.rebuildVariants(tx, after)
       if (after.startDate !== before.startDate || after.endDate !== before.endDate) {
@@ -4856,14 +4875,92 @@ export class Engine {
     await this.putSetting('trip_shape', shape)
   }
 
-  /** Who usually goes, with each ticket's Park Hopper (D68, proposed). Empty until the household says. */
-  async usualParty(): Promise<UsualTraveler[]> {
-    return usualPartyFrom(await this.getSetting<UsualTraveler[] | null>('trip_party', null))
+  /**
+   * The household's people (D73, proposed), put-away ones included, each
+   * shown by their account's first name while linked to one.
+   */
+  async people(): Promise<Person[]> {
+    return this.peopleIn(this.db)
   }
 
-  async setUsualParty(party: readonly UsualTraveler[]): Promise<void> {
-    validateUsualParty(party)
-    await this.putSetting('trip_party', party)
+  /**
+   * Who usually goes, with each ticket's Park Hopper (D68): the people with
+   * a usual position, in order (D73). Empty until the household says. The
+   * 'trip_party' setting is the pre-Person raw copy and is never read.
+   */
+  async usualParty(): Promise<UsualTraveler[]> {
+    return usualPartyOf(await this.people())
+  }
+
+  /**
+   * Who usually goes (D73): these rows, in this order. A row is one of our
+   * people by id, someone linked to that account, one of our people by name,
+   * or someone new. Anyone usual before and not listed is taken off: still
+   * one of our people, never deleted. Each person changed is one event.
+   */
+  async setUsualParty(rows: readonly UsualPersonRow[]): Promise<void> {
+    const members: MemberChoice[] = await this.householdMembers()
+    validateUsualPeople(rows, members)
+    const firstName = (userId: Id | null) => (userId === null ? null : (members.find((m) => m.userId === userId)?.name ?? null))
+    await this.db.transaction(async (tx) => {
+      const people = (await this.peopleIn(tx)).filter((p) => p.retiredAt === null)
+      const after = new Map<Id, Person>()
+      const fresh: { fields: Pick<Person, 'typedName' | 'band' | 'driver' | 'parkHopper' | 'userId' | 'usualPosition'>; shown: string }[] = []
+      for (const [position, row] of rows.entries()) {
+        const shown = shownName(row.name, firstName(row.userId))
+        const found =
+          row.personId !== null
+            ? people.find((p) => p.id === row.personId)
+            : (people.find((p) => row.userId !== null && p.userId === row.userId) ?? personByName(people, shown))
+        if (row.personId !== null && !found) throw new EngineError('Pick someone from the list of our people.')
+        const fields = {
+          typedName: row.name.trim(),
+          band: row.band,
+          driver: row.driver,
+          parkHopper: row.parkHopper,
+          userId: row.userId,
+          usualPosition: position,
+        }
+        if (!found) {
+          fresh.push({ fields, shown })
+          continue
+        }
+        if (after.has(found.id)) throw new TripDataError(`"${shown}" is in who usually goes twice.`)
+        after.set(found.id, { ...found, ...fields, name: shown })
+      }
+      // Anyone usual before and not listed now is taken off, kept as one of our people with any account they had.
+      for (const p of people) {
+        if (p.usualPosition !== null && !after.has(p.id)) after.set(p.id, { ...p, usualPosition: null })
+      }
+      // An account picked here is held by nobody else once this is saved (the household's people put away included).
+      const holders = [...(await this.peopleIn(tx)).filter((p) => !after.has(p.id)), ...after.values()]
+      for (const wanted of [...after.values(), ...fresh.map((f) => ({ ...f.fields, id: null, name: f.shown }))]) {
+        if (wanted.userId === null) continue
+        const other = holders.find((h) => h.userId === wanted.userId && h.id !== wanted.id)
+        if (other) throw new TripDataError(`That account is already "${other.name}". Pick No account for "${wanted.name}".`)
+      }
+      const changed = [...after.values()].flatMap((a) => {
+        const before = people.find((p) => p.id === a.id)
+        return before && JSON.stringify(personEventShape(before)) !== JSON.stringify(personEventShape(a)) ? [{ before, after: a }] : []
+      })
+      // A link moves through no link first, so two people trading accounts never hold one at once.
+      for (const { before, after: a } of changed) {
+        if (before.userId === null || before.userId === a.userId) continue
+        await tx
+          .update(peopleTable)
+          .set({ userId: null, name: before.typedName.trim() || before.name })
+          .where(eq(peopleTable.id, before.id))
+      }
+      for (const { before, after: a } of changed) {
+        validatePerson(a, a.name)
+        await tx
+          .update(peopleTable)
+          .set({ name: a.typedName, band: a.band, driver: a.driver, parkHopper: a.parkHopper, userId: a.userId, usualPosition: a.usualPosition })
+          .where(eq(peopleTable.id, a.id))
+        await this.recordTripChange(tx, { person_id: a.id, before: personEventShape(before), after: personEventShape(a) })
+      }
+      for (const f of fresh) await this.addPerson(tx, f.fields, firstName(f.fields.userId))
+    })
   }
 
   /** The extras the household usually buys: Memory Maker, and Lightning Lane park by park (D68, proposed). */
@@ -6487,7 +6584,7 @@ export class Engine {
       .from(tripsTable)
       .where(and(eq(tripsTable.id, tripId), eq(tripsTable.householdId, this.householdId)))
     if (!row) throw new EngineError('No such trip in this household')
-    return toTrip(row)
+    return toTrip(row, (await this.travelersOf(tx, [row.id])).get(row.id) ?? [])
   }
 
   /** A trip that may still change: not sent, not put away. */
@@ -6714,7 +6811,107 @@ export class Engine {
       .select()
       .from(tripsTable)
       .where(and(eq(tripsTable.householdId, this.householdId), eq(tripsTable.vehicleId, vehicleId)))
-    return rows.map(toTrip)
+    const travelers = await this.travelersOf(tx, rows.map((r) => r.id))
+    return rows.map((r) => toTrip(r, travelers.get(r.id) ?? []))
+  }
+
+  // -- people (D73, proposed): who goes on trips, with or without an account
+
+  /** Each person shown by their account's first name while linked (memberFirstName), else the typed name. */
+  private async peopleIn(db: Conn): Promise<Person[]> {
+    const rows = await db
+      .select({ person: peopleTable, email: usersTable.email, displayName: usersTable.displayName })
+      .from(peopleTable)
+      .leftJoin(usersTable, eq(usersTable.id, peopleTable.userId))
+      .where(eq(peopleTable.householdId, this.householdId))
+    return rows.map((r) => toPerson(r.person, r.email === null ? null : memberFirstName({ displayName: r.displayName, email: r.email })))
+  }
+
+  /** Each trip's people, in the order the trip lists them, with the band and Driver box on that trip. */
+  private async travelersOf(db: Conn, tripIds: readonly Id[]): Promise<Map<Id, TripTraveler[]>> {
+    const out = new Map<Id, TripTraveler[]>()
+    if (tripIds.length === 0) return out
+    const rows = await db
+      .select({ on: tripPeopleTable, typedName: peopleTable.name, email: usersTable.email, displayName: usersTable.displayName })
+      .from(tripPeopleTable)
+      .innerJoin(peopleTable, eq(peopleTable.id, tripPeopleTable.personId))
+      .leftJoin(usersTable, eq(usersTable.id, peopleTable.userId))
+      .where(and(inArray(tripPeopleTable.tripId, [...tripIds]), eq(peopleTable.householdId, this.householdId)))
+      .orderBy(tripPeopleTable.tripId, tripPeopleTable.position)
+    for (const r of rows) {
+      const account = r.email === null ? null : memberFirstName({ displayName: r.displayName, email: r.email })
+      const list = out.get(r.on.tripId) ?? []
+      list.push({ personId: r.on.personId, name: shownName(r.typedName, account), band: travelerBandOf(r.on.band), driver: r.on.driver })
+      out.set(r.on.tripId, list)
+    }
+    return out
+  }
+
+  /**
+   * Who is going, from the form's picks: one of our people by id, one of
+   * them by name, or someone new, made here as one of our people who is not
+   * usual. The band and Driver box are the trip's own.
+   */
+  private async travelersFor(tx: Conn, picks: readonly TripPersonPick[]): Promise<TripTraveler[]> {
+    const people = await this.peopleIn(tx)
+    const out: TripTraveler[] = []
+    for (const pick of picks) {
+      let person: Person | null
+      if ('personId' in pick) {
+        person = people.find((p) => p.id === pick.personId && p.retiredAt === null) ?? null
+        if (!person) throw new EngineError('Pick someone from the list of our people.')
+      } else {
+        person = personByName(people, pick.name)
+        if (!person) {
+          person = await this.addPerson(tx, {
+            typedName: pick.name.trim(),
+            band: pick.band,
+            driver: pick.driver,
+            parkHopper: false,
+            userId: null,
+            usualPosition: null,
+          })
+          people.push(person)
+        }
+      }
+      out.push({ personId: person.id, name: person.name, band: pick.band, driver: pick.driver })
+    }
+    validateTripTravelers(out)
+    return out
+  }
+
+  /** One new person, with its event. */
+  private async addPerson(
+    tx: Conn,
+    input: Pick<Person, 'typedName' | 'band' | 'driver' | 'parkHopper' | 'userId' | 'usualPosition'>,
+    accountFirstName: string | null = null,
+  ): Promise<Person> {
+    validatePerson(input, shownName(input.typedName, accountFirstName))
+    const [row] = await tx
+      .insert(peopleTable)
+      .values({
+        householdId: this.householdId,
+        name: input.typedName.trim(),
+        band: input.band,
+        driver: input.driver,
+        parkHopper: input.parkHopper,
+        userId: input.userId,
+        usualPosition: input.usualPosition,
+      })
+      .returning()
+    if (!row) throw new EngineError('Could not add the person')
+    const person = toPerson(row, accountFirstName)
+    await this.recordTripChange(tx, { person_id: person.id, before: null, after: personEventShape(person) })
+    return person
+  }
+
+  /** A trip's people written again in the trip's order. */
+  private async writeTripPeople(tx: Conn, tripId: Id, travelers: readonly TripTraveler[]): Promise<void> {
+    await tx.delete(tripPeopleTable).where(eq(tripPeopleTable.tripId, tripId))
+    if (travelers.length === 0) return
+    await tx
+      .insert(tripPeopleTable)
+      .values(travelers.map((t, position) => ({ tripId, personId: t.personId, band: t.band, driver: t.driver, position })))
   }
 
   private async recordTripChange(tx: Conn, payload: Record<string, unknown>): Promise<void> {
@@ -7438,7 +7635,8 @@ function toAsset(r: typeof assetsTable.$inferSelect): Asset {
   }
 }
 
-function toTrip(r: typeof tripsTable.$inferSelect): Trip {
+/** A trip row with its people (D73), read from trip_people; the row's own travelers column is the raw copy and is never read. */
+function toTrip(r: typeof tripsTable.$inferSelect, travelers: TripTraveler[]): Trip {
   return {
     id: r.id,
     householdId: r.householdId,
@@ -7446,7 +7644,7 @@ function toTrip(r: typeof tripsTable.$inferSelect): Trip {
     destination: r.destination as TripDestination,
     startDate: r.startDate as CivilDate,
     endDate: r.endDate as CivilDate,
-    travelers: ((r.travelers as Parameters<typeof travelerFrom>[0][] | null) ?? []).map(travelerFrom),
+    travelers,
     home: (r.home as HomeLocation | null) ?? null,
     car: tripCarOf(r),
     chosenVariantId: r.chosenVariantId,
@@ -7656,6 +7854,34 @@ function reservationEventShape(r: TripReservation) {
 
 function taskEventShape(t: TripTask) {
   return { kind: t.kind, label: t.label, due_on: t.dueOn, done_on: t.doneOn, link: t.link, line_id: t.lineId, generated: t.generated, key: t.key }
+}
+
+/** A person row, shown by the account's first name while linked (D73). The table's checks keep the band one of three. */
+function toPerson(r: typeof peopleTable.$inferSelect, accountFirstName: string | null): Person {
+  return {
+    id: r.id,
+    name: shownName(r.name, r.userId === null ? null : accountFirstName),
+    typedName: r.name,
+    band: travelerBandOf(r.band),
+    driver: r.driver,
+    parkHopper: r.parkHopper,
+    userId: r.userId,
+    usualPosition: r.usualPosition,
+    retiredAt: r.retiredAt,
+  }
+}
+
+/** What a person's event keeps: the facts as typed, never the account's name or email. */
+function personEventShape(p: Person) {
+  return {
+    name: p.typedName,
+    band: p.band,
+    driver: p.driver,
+    park_hopper: p.parkHopper,
+    user_id: p.userId,
+    usual_position: p.usualPosition,
+    retired_at: p.retiredAt,
+  }
 }
 
 function tripEventShape(t: Trip) {
