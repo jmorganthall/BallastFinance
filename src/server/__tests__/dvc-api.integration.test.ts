@@ -168,9 +168,10 @@ describeDb('the DVC API test', () => {
       asked.length = 0
       const waits: number[] = []
       const run = await monthly.pullDvcAvailability({ fetchImpl: fakeApi(), enabled: true, blocks: 3, wait: async (ms) => void waits.push(ms) })
-      expect(run).toMatchObject({ shape: 'month', blocks: 3, asked: 3 })
-      expect(waits).toEqual([DVC_PULL_MONTH_GAP_MS, DVC_PULL_MONTH_GAP_MS])
-      // Consecutive months: the second block starts the first of a month.
+      // The month test just kept the whole of next month, so that block is skipped, not asked again.
+      expect(run).toMatchObject({ shape: 'month', blocks: 3, asked: 2, skipped: 1 })
+      expect(waits).toEqual([DVC_PULL_MONTH_GAP_MS])
+      // Consecutive months: the block after the skipped one starts the first of a month.
       expect(asked[1]!.url).toMatch(/startDate=\d{4}-\d{2}-01&/)
     })
   })
