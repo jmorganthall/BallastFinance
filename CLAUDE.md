@@ -615,12 +615,12 @@ principles, and they are non-negotiable.
   `/resort/wdw/<year>`, one `cal-cell lN` per day for the whole resort, read
   as park `other` at level 2N − 1; the reader only after it gave nothing)
   for the month shown and the next,
-  through `Engine.checkCrowds`, and holds what came back on `/trips` for a
+  through `Engine.checkCrowds`, and holds what came back on `/trips/data` for a
   person to keep (D42); it is the same hold "Check how busy" uses on a trip. Jobs
   (`PARK_WEATHER_CRON`, `PARK_HOURS_CRON`, `WAIT_POLL_CRON`, all off with
   `PARK_DATA_FETCH=off`, each off with its cron set to `off`) run once
   through the first household's engine, not per household. The calendar
-  (`ParkCalendar`, on `/trips` and at the top of a trip's When section) is
+  (`ParkCalendar`, on `/trips/calendar` and at the top of a trip's When section) is
   server-rendered with `?month=` and `?day=` links and colours busyness
   with the green-to-red scale `--color-busy-1..5` in `globals.css` (below);
   the number is printed too.
@@ -720,6 +720,15 @@ principles, and they are non-negotiable.
   from those same figures. "Make this a trip" opens the New trip form with
   the dates, layout and a name that says the resort (`optionTripHref`);
   trips don't carry a resort yet.
+- **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
+  page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
+  per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer
+  and best times to go), Calendar, Our trips, New trip (`/trips/new`, the
+  form "Make this a trip" and a tapped day open), Preferences (who goes,
+  how we like to go, weeks we cannot go), Settings (home, school calendar,
+  usual figures) and Data collection (park data and its held pulls, night
+  cost, sources). Server actions land back on the tab that holds the form
+  through `TRIPS_PAGE_OF` in `actions.ts`, keyed by the section's anchor.
 - **A night's price comes from the most trusted fact that covers it,
   never an average** (PRD D55 (5)). `nightCosts` in
   `src/domain/night-cost.ts`: a quote we typed for those nights
