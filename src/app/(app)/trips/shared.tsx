@@ -9,10 +9,10 @@ import { PageHeader, Problem } from '@/components/ui'
 
 export const input =
   'mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]'
-export const primaryButton = 'w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)]'
-export const secondaryButton = 'w-full rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium'
+export const primaryButton = 'w-full rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)] disabled:cursor-not-allowed disabled:opacity-40'
+export const secondaryButton = 'w-full rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40'
 export const sectionTitle = 'mb-4 mt-8 text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]'
-export const smallButton = 'rounded-lg border border-[var(--color-line)] px-3 py-2 text-sm font-medium'
+export const smallButton = 'rounded-lg border border-[var(--color-line)] px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40'
 
 export const TRIPS_TABS = [
   { key: 'find', href: '/trips', label: 'Find' },

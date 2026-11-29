@@ -51,10 +51,21 @@ function setBusy(busy: boolean): void {
   busyTimer = setTimeout(() => setBusy(false), 20_000)
 }
 
-/** True when a link leads where the page already is, so nothing will load. */
-function here(a: HTMLAnchorElement): boolean {
-  const to = new URL(a.href, window.location.href)
+/** True when an address is where the page already is, so nothing will load. */
+function isHere(to: URL): boolean {
   return to.pathname === window.location.pathname && to.search === window.location.search
+}
+
+/** Where a GET search form will go: its action with the form's fields (and the pressed button) as the query. */
+function searchTarget(form: HTMLFormElement, submitter: HTMLElement | null): URL {
+  const to = new URL(form.action, window.location.href)
+  const data = new FormData(form, submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement ? submitter : null)
+  const query = new URLSearchParams()
+  data.forEach((v, k) => {
+    if (typeof v === 'string') query.append(k, v)
+  })
+  to.search = query.toString()
+  return to
 }
 
 export function ChipMenus() {
@@ -90,8 +101,9 @@ export function ChipMenus() {
       const t = e.target
       if (!(t instanceof HTMLFormElement) || !t.closest('[data-find]')) return
       closeAll(null)
-      // Only a search (a GET form) loads new results; a saved setting does not.
-      if (t.method.toLowerCase() === 'get') setBusy(true)
+      // Only a search (a GET form) loads new results; a saved setting does not, and nor does the same search again.
+      const submitter = e instanceof SubmitEvent ? e.submitter : null
+      if (t.method.toLowerCase() === 'get' && !isHere(searchTarget(t, submitter))) setBusy(true)
     }
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
@@ -100,7 +112,7 @@ export function ChipMenus() {
       const a = t.closest('a[href]')
       if (!(a instanceof HTMLAnchorElement) || !a.closest('[data-find]')) return
       if (!a.closest('[data-keep-open]')) closeAll(null)
-      if (!here(a)) setBusy(true)
+      if (!isHere(new URL(a.href, window.location.href))) setBusy(true)
     }
     const onResize = () => {
       for (const d of openMenus()) fit(d)

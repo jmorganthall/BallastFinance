@@ -530,8 +530,8 @@ export default async function TripsDataPage({
               Weather comes from Open-Meteo and park hours from ThemeParks.wiki; neither needs setting. How busy comes from
               Thrill Data&rsquo;s crowd calendar, checked by &ldquo;Refresh park data&rdquo; and
               shown to you before it is kept. A crowd outlook is read only from an address you give below: there is no
-              usual one, because none could be confirmed to work. Live waits come from Queue-Times, which files each park
-              under the name shown. Change a name only if &ldquo;Refresh park data&rdquo; says a park was not found.
+              usual one, because none could be confirmed to work. Posted waits come from Queue-Times, read only to learn how busy a
+              day usually is; Ballast never shows a live wait. Queue-Times files each park under the name shown. Change a name only if &ldquo;Refresh park data&rdquo; says a park was not found.
             </p>
             <form action={saveParkDataSourcesAction} className="space-y-2">
               <label className="block text-xs text-[var(--color-ink-soft)]">

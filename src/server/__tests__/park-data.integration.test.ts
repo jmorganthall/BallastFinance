@@ -257,7 +257,7 @@ describeDb('park data', () => {
     }) as unknown as typeof fetch
     const first = await engine.pollWaits({ fetchImpl: fake })
     expect(first.inserted).toBe(1)
-    expect(first.notes).toEqual(["Live waits: the wait service did not list Disney's Hollywood Studios, Disney's Animal Kingdom.", 'Epcot: The answer had no rides with a posted time.'])
+    expect(first.notes).toEqual(["Posted waits: the wait service did not list Disney's Hollywood Studios, Disney's Animal Kingdom.", 'Epcot: The answer had no rides with a posted time.'])
     expect((await engine.pollWaits({ fetchImpl: fake })).inserted).toBe(0)
 
     // With every park found, the list is kept and not asked for again on the next poll.

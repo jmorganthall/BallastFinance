@@ -195,7 +195,7 @@ export default async function TripsPreferencesPage({
             </p>
             <form action={saveBlackoutDatesAction} className="space-y-2">
               {[...blackouts, { from: '', to: '', label: '' }, { from: '', to: '', label: '' }].map((b, i) => (
-                <div key={i} className="grid grid-cols-[1fr_1fr_1.4fr] gap-2">
+                <div key={i} className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1.4fr]">
                   <label className="block text-xs text-[var(--color-ink-soft)]">
                     From
                     <input name="blackout_from" type="date" defaultValue={b.from} className={input} />
@@ -204,7 +204,7 @@ export default async function TripsPreferencesPage({
                     To
                     <input name="blackout_to" type="date" defaultValue={b.to} className={input} />
                   </label>
-                  <label className="block text-xs text-[var(--color-ink-soft)]">
+                  <label className="col-span-2 block text-xs text-[var(--color-ink-soft)] sm:col-span-1">
                     What
                     <input name="blackout_label" defaultValue={b.label} placeholder="School term" className={input} />
                   </label>

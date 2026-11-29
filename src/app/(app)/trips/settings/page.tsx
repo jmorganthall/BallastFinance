@@ -256,7 +256,7 @@ export default async function TripsSettingsPage({
                 </div>
               ))
             )}
-            <form action={addSchoolDayOffAction} className="grid grid-cols-[1fr_1.4fr_0.8fr_auto] items-end gap-2">
+            <form action={addSchoolDayOffAction} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1.4fr_0.8fr_auto]">
               <label className="block text-xs text-[var(--color-ink-soft)]">
                 Date
                 <input name="date" type="date" required className={input} />
@@ -304,7 +304,7 @@ export default async function TripsSettingsPage({
             ) : null}
             <form action={saveSchoolCalendarSourcesAction} className="space-y-2">
               {[...calendarSources, { label: '', url: '', kind: 'ical' as SchoolCalendarSourceKind }].map((s, i) => (
-                <div key={i} className="grid grid-cols-[1fr_1.6fr_1fr] gap-2">
+                <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.6fr_1fr]">
                   <label className="block text-xs text-[var(--color-ink-soft)]">
                     Name
                     <input name="source_label" defaultValue={s.label} placeholder="District calendar" className={input} />
