@@ -24,8 +24,9 @@ import {
   removeLodgingQuoteAction,
   typeLodgingQuoteAction,
   testDvcApiAction,
+  setDvcAvailabilityPullAction,
 } from '@/server/actions'
-import { addDays, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { addDays, DVC_PULL_WEEKS, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -44,7 +45,7 @@ export default async function TripsDataPage({
   const { engine } = await requireEngine()
   const today = engine.today()
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
-  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest] = await Promise.all([
+  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest, dvcPullOn, dvcLastRun] = await Promise.all([
     engine.pendingCrowdPull(),
     engine.tripShape(),
     engine.lodgingStays(),
@@ -58,6 +59,8 @@ export default async function TripsDataPage({
     engine.waitParkNames(),
     engine.pendingLodgingSwings(),
     engine.latestDvcAvailability(),
+    engine.dvcAvailabilityPullOn(),
+    engine.lastDvcPullRun(),
   ])
   const dvcRate = dvcRatePerPointCents(prices)
   const dvcRows = dvcLatest && dvcLatest.read ? dvcPointCostRows(dvcLatest.read, dvcRate) : []
@@ -359,13 +362,34 @@ export default async function TripsDataPage({
 
         <section className="break-inside-avoid pt-8 empty:hidden [&>h2:first-child]:mt-0">
           <h2 id="dvc-api" className={sectionTitle}>
-            DVC rental availability (test)
+            DVC rental availability
           </h2>
           <Card>
+            <div className="mb-4 rounded-xl border border-[var(--color-line)] p-3">
+              <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
+                Find shows how open a DVC resort&apos;s rooms looked for a trip&apos;s nights, from the answers kept here (Predicted).
+                {dvcPullOn
+                  ? ` Ballast asks every Monday morning for the next ${DVC_PULL_WEEKS} weeks, a week at a time, one request every few seconds, and skips a week it asked for in the last six days. The first refusal stops it.`
+                  : ` Switch on the weekly pull to have Ballast ask for the next ${DVC_PULL_WEEKS} weeks every Monday morning, gently; until then only the test below asks.`}
+              </p>
+              <form action={setDvcAvailabilityPullAction} className="mt-2 flex items-center gap-2">
+                <input type="hidden" name="on" value={dvcPullOn ? 'off' : 'on'} />
+                <button type="submit" className={secondaryButton}>
+                  {dvcPullOn ? 'Stop asking the DVC API weekly' : 'Ask the DVC API weekly'}
+                </button>
+              </form>
+              {dvcLastRun ? (
+                <p className="mt-2 text-xs leading-snug">
+                  Last run {shortDate(dvcLastRun.ranOn)}: asked {dvcLastRun.asked} of {dvcLastRun.blocks} weeks, {dvcLastRun.kept} kept, {dvcLastRun.unchanged} unchanged,{' '}
+                  {dvcLastRun.skipped} already fresh.
+                  {dvcLastRun.stoppedBecause ? <span className="block text-[var(--color-caution)]">{dvcLastRun.stoppedBecause}</span> : null}
+                </p>
+              ) : null}
+            </div>
             <p className="mb-3 text-xs leading-snug text-[var(--color-ink-soft)]">
               One request to the DVC availability calendar your PowerShell script uses, sent plainly: Ballast&apos;s own name, no borrowed headers.
-              If it is refused, that shows here and nothing more is tried. A JSON answer is kept exactly as it arrived; nothing here prices a trip
-              yet. Up to {DVC_QUERY_MAX_NIGHTS} nights at a time.
+              If it is refused, that shows here and nothing more is tried. A JSON answer is kept exactly as it arrived. Up to {DVC_QUERY_MAX_NIGHTS}{' '}
+              nights at a time.
             </p>
             <form action={testDvcApiAction} className="flex flex-wrap items-end gap-2">
               <label className="text-xs text-[var(--color-ink-soft)]">

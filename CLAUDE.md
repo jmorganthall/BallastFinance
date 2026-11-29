@@ -755,8 +755,8 @@ principles, and they are non-negotiable.
   `askDvcApi` (src/server/dvc-api.ts) with Ballast's own User-Agent and
   JSON only. Never add the script's origin or referer headers, or anything
   else that poses as the rental site: if a plain request is refused, the
-  refusal is the answer. Asked only from the test on Data collection
-  (`Engine.testDvcApi`) for now; every JSON answer is kept raw under
+  refusal is the answer. Asked from the test on Data collection
+  (`Engine.testDvcApi`) and the weekly pull below, once switched on; every JSON answer is kept raw under
   `dvc_availability` before `parseDvcAvailability` reads it. Room type
   (`DvcRoomType`, read from the SKU by `parseDvcSku`) and the resort code
   (`DVC_RESORTS`) are first-class: a SKU naming a room type or resort
@@ -782,6 +782,21 @@ principles, and they are non-negotiable.
   the rest stay null until data confirms them. `dvcOpennessByResort` is the
   share of a resort's rooms not at "none" for the nights asked: a Predicted
   sign of how busy the resort is (Josh, Nov 29), never a room held.
+  On Find (`src/domain/dvc-find.ts`; Josh approved Nov 29): beside a DVC
+  resort's option (`Resort.dvc`), "DVC rental about $X" is its resort nights'
+  chart points (column 0) at the "DVC rental, per point" figure, and "DVC
+  rooms: 6 of 13 open ..." is `dvcOpennessByResort` at that resort from the
+  newest kept answer covering at least half the nights (`dvcKeptAnswers`).
+  Both are Predicted, set after ranking (`TripOption.dvc`), never in a
+  total or a rank; a night with no chart points shows no rental. API codes
+  meet catalogue resorts only through `DVC_CODE_RESORT`; a code without an
+  entry is skipped. The weekly pull (setting `dvc_availability_weekly_pull`,
+  off by default, switched in the DVC section of Data collection;
+  `DVC_AVAILABILITY_CRON`, Monday 5 AM; `TRIP_FETCH=off` still stops it)
+  asks 7-night blocks for the next 26 weeks from the coming Sunday
+  (`dvcPullBlocks`), one request at a time at least 3 seconds apart,
+  skips a block kept in the last 6 days, stops at the first refusal and
+  keeps what it did and why in `dvc_availability_last_run`.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

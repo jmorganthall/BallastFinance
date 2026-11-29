@@ -1425,6 +1425,13 @@ export async function pullPointChartsAction(): Promise<void> {
   backToTrips(message, 'saved=1', '#night-cost')
 }
 
+/** The weekly DVC pull's switch on Data collection (D72, proposed): off until the household turns it on. */
+export async function setDvcAvailabilityPullAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  await engine.setDvcAvailabilityPullOn(formData.get('on') === 'on')
+  backToTrips(null, 'saved=1', '#dvc-api')
+}
+
 /** The DVC API test on Data collection (D72, proposed): one plain request, its answer kept raw and summed up on the page. */
 export async function testDvcApiAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()

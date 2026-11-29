@@ -15,6 +15,8 @@ import {
   CERTAINTY_WORDS,
   deltaWords,
   DRIVE_CHOICE_WORDS,
+  dvcOpenWords,
+  dvcRentalWords,
   explorerHref,
   flatParams,
   formatCents,
@@ -115,6 +117,8 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
                   <span className="block font-medium">{resortWords(o.resort.resort.name)}</span>
                   <span className="block text-xs text-[var(--color-ink-soft)]">{where}</span>
                   {sleeping ? <span className="block text-xs text-[var(--color-ink-soft)]">{sleeping.detail}</span> : null}
+                  {o.dvc && o.dvc.rental ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcRentalWords(o.dvc.rental)}</span> : null}
+                  {o.dvc && o.dvc.availability ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcOpenWords(o.dvc.availability)}</span> : null}
                   <Link href={optionTripHref(o)} className={smallButton + ' mt-2 inline-block'}>
                     Make this a trip
                   </Link>

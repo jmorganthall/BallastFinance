@@ -5,7 +5,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { NightCost, NightGrid } from '../night-cost'
+import { addDays } from '../dates'
+import { pointsIndex, type NightCost, type NightGrid, type NightPoints } from '../night-cost'
 import type { PlacedResort, Resort } from '../resort'
 import { DEFAULT_REFERENCE_PRICES, TripDataError, type ReferencePrice, type TripVehicle } from '../trip'
 import { DEFAULT_TRIP_ADD_ONS, type TripAddOns, type UsualTraveler } from '../trip-party'
@@ -246,6 +247,34 @@ describe('the options, ranked', () => {
     const definite = exploreOptions(input({ search: { ...input().search, definiteOnly: true } }))
     expect(definite.top).toEqual([])
     expect(definite.excludedByCertainty).toBe(definite.considered)
+  })
+
+  it('puts the DVC hint beside a DVC resort, never in its total or its rank (D72)', () => {
+    const dvcResort = (id: string, name: string): PlacedResort => ({ ...resort(id, name), resort: { ...resort(id, name).resort, dvc: true } })
+    const stays = [
+      { resort: dvcResort('cheap', 'Cheap Resort'), grid: grid('Cheap Resort', 200_00) },
+      { resort: resort('dear', 'Dear Resort'), grid: grid('Dear Resort', 600_00) },
+    ]
+    const nights: NightPoints[] = []
+    for (let d = '2026-11-01'; d <= '2026-11-30'; d = addDays(d, 1)) nights.push({ resortId: 'cheap', night: d, points: [15], chartYear: 2026, kind: 'dvc' })
+    const dvc = { points: pointsIndex(nights, []), ratePerPointCents: 2_200, answers: [] }
+    const without = exploreOptions(input({ stays }))
+    const withHint = exploreOptions(input({ stays, dvc }))
+    const strip = (o: { dvc?: unknown }) => {
+      const { dvc: _, ...rest } = o
+      return rest
+    }
+    expect(withHint.top.map(strip)).toEqual(without.top.map(strip))
+    expect(withHint.choices.map((c) => c.cheapest.totalCents)).toEqual(without.choices.map((c) => c.cheapest.totalCents))
+    const best = withHint.top[0]!
+    expect(best.resort.resort.id).toBe('cheap')
+    expect(best.dvc!.rental).toMatchObject({ points: 15 * best.window.resortNights.length, cents: 15 * best.window.resortNights.length * 2_200, certainty: 'predicted' })
+    expect(best.dvc!.availability).toBeNull()
+    expect(without.top[0]!.dvc).toBeUndefined()
+    const focus = { firstParkDate: best.window.firstParkDate, parkDays: best.window.parkDays }
+    const focused = exploreOptions(input({ stays, dvc, search: { ...input().search, focus } })).focused
+    expect(focused.find((o) => o.resort.resort.id === 'dear')!.dvc).toBeNull()
+    expect(focused.find((o) => o.resort.resort.id === 'cheap')!.dvc!.rental).not.toBeNull()
   })
 
   it('keeps nothing when no resort is kept', () => {
