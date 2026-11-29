@@ -115,6 +115,12 @@ export interface ShapedDay {
 export type DownLeg = 'full' | 'evening' | 'split_quick' | 'split'
 export type HomeLeg = 'full' | 'split'
 
+/** How a search says to drive: a night on the road on the way down, on the way home, both or neither. */
+export interface DriveLegs {
+  down: 'full' | 'split'
+  home: HomeLeg
+}
+
 export interface ShapedWindow {
   /** The first day: the evening we leave, or the travel day. */
   startDate: CivilDate
@@ -151,6 +157,8 @@ export function shapeWindow(
     driveMinutes: number | null
     stretchMinutes: number
     splitWhenFree: boolean
+    /** A search's own say on the drive (D68, proposed): a night on the road each way or none, over the rules. */
+    legs?: DriveLegs | null
   } & ShapeDayFacts,
 ): ShapedWindow {
   const { firstParkDate: p1, parkDays: n, driveMinutes: drive, stretchMinutes: s } = input
@@ -180,6 +188,19 @@ export function shapeWindow(
   if (drive !== null && s > 0) {
     if (drive > 2 * s) home = 'split'
     else if (drive > s && input.splitWhenFree && n >= HOME_SPLIT_MIN_PARK_DAYS) home = 'split'
+  }
+
+  // A search that says how to drive wins over the rules, once the drive is known.
+  const legs = input.legs
+  if (legs && drive !== null) {
+    if (legs.down === 'split' && !input.isCantGo(addDays(p1, -2))) {
+      if (down !== 'split') downReason = 'preferred'
+      down = 'split'
+    } else if (legs.down === 'full' && (down === 'split' || down === 'split_quick')) {
+      down = 'full'
+      downReason = null
+    }
+    home = legs.home
   }
 
   const days: ShapedDay[] = []

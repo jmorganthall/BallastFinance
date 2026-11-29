@@ -14,15 +14,19 @@ import {
   AREA_WORDS,
   CERTAINTY_WORDS,
   deltaWords,
+  DRIVE_CHOICE_WORDS,
   explorerHref,
+  flatParams,
   formatCents,
   hoursWords,
   optionTripHref,
+  parksWords,
+  partyCountWords,
   tierWords,
   TRANSPORT_WORDS,
   TripDataError,
 } from '@/domain'
-import { AddOnPicker, datesWords, NarrowingMenus, PartRows, resortWords } from '../explorer'
+import { AddOnPicker, datesWords, DriveMenu, NarrowingMenus, PartRows, resortWords } from '../explorer'
 import { sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -30,8 +34,8 @@ export const dynamic = 'force-dynamic'
 const TRAVEL = new Set(['fuel', 'tolls'])
 const EXTRAS = new Set(['lightning_lane', 'park_hopper', 'memory_maker'])
 
-export default async function TripWindowPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const params = await searchParams
+export default async function TripWindowPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = flatParams(await searchParams)
   const { engine } = await requireEngine()
   const view = await engine.exploreOptions(params).catch((e: unknown) => (e instanceof TripDataError ? e.message : Promise.reject(e)))
 
@@ -88,6 +92,9 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
       <h2 className="mt-3 text-xl font-semibold">{datesWords(w.startDate, w.endDate)}</h2>
       <p className="text-sm text-[var(--color-ink-soft)]">{first.words}</p>
       <p className="text-xs text-[var(--color-ink-soft)]">{reasons.join(' · ')}</p>
+      <p className="text-xs text-[var(--color-ink-soft)]">
+        For {partyCountWords(view.people)} · {parksWords(view.search.parks)} · {view.search.drive ? DRIVE_CHOICE_WORDS[view.search.drive].toLowerCase() : 'our usual drive'}
+      </p>
 
       <h2 className={sectionTitle}>Where to stay</h2>
       <Card>
@@ -141,6 +148,9 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
 
       <h2 className={sectionTitle}>Getting there</h2>
       <Card>
+        <div className="mb-3">
+          <DriveMenu view={view} />
+        </div>
         <p className="text-sm">
           {view.drive ? `${view.drive.miles} miles, ${hoursWords(view.drive.minutes)} each way by car. ` : 'The drive has not been looked up yet, so each travel day is a full one. '}
           {w.roadNights > 0 ? `${w.roadNights} ${w.roadNights === 1 ? 'night' : 'nights'} on the road, counted in sleeping.` : 'No nights on the road.'}

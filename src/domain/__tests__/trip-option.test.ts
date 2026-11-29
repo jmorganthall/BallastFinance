@@ -19,6 +19,7 @@ import {
   deltaWords,
   lightningLaneParks,
   narrowingChips,
+  flatParams,
   optionTripHref,
   partyCosts,
   travelCost,
@@ -27,9 +28,19 @@ import {
   changeAddOn,
   windowChoices,
   withAddOns,
+  partyFor,
+  partyCount,
+  partyCountWords,
+  parksWords,
+  driveLegs,
+  explorerParamsWithout,
+  DEFAULT_PARTY_COUNT,
+  gridCents,
+  startMonths,
   type ExplorerInput,
   type ExplorerSearch,
 } from '../trip-option'
+import { shapeWindow } from '../trip-shape'
 
 const TODAY = '2026-10-31'
 const DEFAULTS = { today: TODAY, horizonMonths: 12, parkDays: { min: 3, max: 4 } }
@@ -56,6 +67,9 @@ describe('the search, from the address', () => {
       sort: 'best',
       addOns: NO_ADD_ON_CHANGE,
       focus: null,
+      people: null,
+      parks: null,
+      drive: null,
     })
   })
 
@@ -175,7 +189,7 @@ describe('the options, ranked', () => {
     costOf: (date): NightCost => ({ date, winner: { level: certainty, cents, asOf: TODAY, source: 'test', basis: null }, stale: false, disagrees: null }),
   })
   const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
-    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null },
+    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null, people: null, parks: null, drive: null },
     stays: [
       { resort: resort('dear', 'Dear Resort'), grid: grid('Dear Resort', 600_00) },
       { resort: resort('cheap', 'Cheap Resort'), grid: grid('Cheap Resort', 200_00) },
@@ -262,7 +276,7 @@ describe('the options, ranked', () => {
       expect(3 * (poly! - yacht!)).toBe(2 * (yacht! - pop!))
     })
 
-    it('shows each chip against the cheapest trip now, on chips turning their row off', () => {
+    it('shows each chip against the cheapest trip now, a tap adding it to its row or taking it out', () => {
       const best = exploreOptions(input({ stays: three })).bestByResort
       const all = three.map((s) => s.resort)
       const open = narrowingChips(search(), all, best)
@@ -283,7 +297,20 @@ describe('the options, ranked', () => {
       expect(epcot.href).not.toContain('area=')
       // Against the cheapest in the Epcot area now, deluxe means the Yacht Club.
       expect(narrowed.find((c) => c.value === 'deluxe')!.deltaCents).toBe(best.yacht! - best.pop!)
-      expect(narrowed.find((c) => c.value === 'magic_kingdom')!.deltaCents).toBe(best.poly! - best.pop!)
+      // A row takes several picks: adding Magic Kingdom to Epcot widens it, so the cheapest stays Pop Century.
+      const mkToo = narrowed.find((c) => c.value === 'magic_kingdom')!
+      expect(mkToo.deltaCents).toBe(0)
+      expect(mkToo.fromCents).toBe(best.poly)
+      expect(mkToo.href).toContain('area=magic_kingdom%2Cepcot')
+    })
+
+    it('keeps several tiers at once, and leaves out the one not picked', () => {
+      const r = exploreOptions(input({ search: search({ tiers: ['deluxe', 'moderate'] }), stays: three }))
+      expect(r.resorts).toBe(2)
+      expect(r.choices.every((c) => c.cheapest.resort.resort.id === 'yacht')).toBe(true)
+      const parsed = explorerSearchFrom({ tier: 'deluxe,moderate' }, DEFAULTS)
+      expect(parsed.narrowing.tiers).toEqual(['deluxe', 'moderate'])
+      expect(flatParams({ tier: ['deluxe', 'moderate'], from: '2026-11-01' })).toEqual({ tier: 'deluxe,moderate', from: '2026-11-01' })
     })
 
     it('writes the search back into the address', () => {
@@ -297,6 +324,9 @@ describe('the options, ranked', () => {
         sort: 'best',
         addOns: NO_ADD_ON_CHANGE,
         focus: null,
+        people: null,
+        parks: null,
+        drive: null,
       }
       expect(explorerHref(s)).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&way=skyliner&under=6000&definite=1#explorer')
       expect(explorerRowOffHref(s, 'way')).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&under=6000&definite=1#explorer')
@@ -390,5 +420,100 @@ describe('the options, ranked', () => {
       expect(explorerHref(s, { focus: null })).toBe('/trips?from=2026-11-01&to=2026-11-30&days=3&sort=cheapest&ll=ak-multi&mm=on#explorer')
       expect(windowChoices([], 'best', 10)).toEqual([])
     })
+
+    it('prices each day a trip can leave on at its cheapest trip that fits the picks, like a price calendar', () => {
+      const r = exploreOptions(input())
+      const starts = Object.keys(r.byStart)
+      expect(starts.length).toBeGreaterThan(0)
+      for (const start of starts) {
+        const cheapestHere = Math.min(...r.choices.filter((c) => c.window.startDate === start).map((c) => c.cheapest.totalCents!))
+        if (Number.isFinite(cheapestHere)) expect(r.byStart[start]!.cents).toBeLessThanOrEqual(cheapestHere)
+      }
+      // Leaving out the cheap resort raises every day's figure.
+      const dearOnly = exploreOptions(input({ search: { ...input().search, narrowing: { resortIds: ['dear'] } } }))
+      for (const start of Object.keys(dearOnly.byStart)) expect(dearOnly.byStart[start]!.cents).toBeGreaterThanOrEqual(r.byStart[start]!.cents)
+    })
+  })
+})
+
+describe('Find follows every pick', () => {
+  it('counts people like Google Flights, keeping the usual people band by band', () => {
+    const s = explorerSearchFrom({ adults: '2', kids: '2', under3: '0' }, DEFAULTS)
+    expect(s.people).toEqual({ adults: 2, children: 2, infants: 0 })
+    expect(explorerSearchFrom({}, DEFAULTS).people).toBeNull()
+    expect(() => explorerSearchFrom({ adults: '0', kids: '2' }, DEFAULTS)).toThrow(TripDataError)
+    expect(() => explorerSearchFrom({ adults: '2', kids: '12' }, DEFAULTS)).toThrow(TripDataError)
+
+    const party = partyFor(s.people, PARTY)
+    expect(party.map((t) => t.name)).toEqual(['Josh', 'Shelby', 'Ian', 'Child 2'])
+    expect(partyCount(party)).toEqual({ adults: 2, children: 2, infants: 0 })
+    expect(partyFor(null, PARTY)).toEqual(PARTY)
+    // Nobody usual and no count: two adults, so tickets and food are never left at nothing.
+    expect(partyCount(partyFor(null, []))).toEqual(DEFAULT_PARTY_COUNT)
+    expect(partyCountWords({ adults: 2, children: 1, infants: 1 })).toBe('2 adults, 1 child, 1 under 3')
+  })
+
+  it('puts park days, and so Lightning Lane, only at the parks picked', () => {
+    const premierAll: TripAddOns = { ...DEFAULT_TRIP_ADD_ONS, lightningLane: { magic_kingdom: 'premier', epcot: 'premier', hollywood_studios: 'multi_pass', animal_kingdom: 'none' } }
+    const perDay = (c: string) => (c === 'premier' ? 250_00 : c === 'multi_pass' ? 30_00 : 0)
+    expect(lightningLaneParks(3, premierAll, perDay, ['magic_kingdom'])).toEqual(['magic_kingdom', 'magic_kingdom', 'magic_kingdom'])
+    const mkOnly = partyCosts({ party: PARTY, addOns: premierAll, referencePrices: DEFAULT_REFERENCE_PRICES, parks: ['magic_kingdom'] }, 3, 5).find((p) => p.key === 'lightning_lane')!
+    expect(mkOnly.cents).toBe(3 * price('ll_premier_per_person_per_day') * 3)
+    const akOnly = partyCosts({ party: PARTY, addOns: premierAll, referencePrices: DEFAULT_REFERENCE_PRICES, parks: ['animal_kingdom'] }, 3, 5)
+    expect(akOnly.some((p) => p.key === 'lightning_lane')).toBe(false)
+
+    const s = explorerSearchFrom({ parks: 'mk' }, DEFAULTS)
+    expect(s.parks).toEqual(['magic_kingdom'])
+    expect(parksWords(s.parks)).toBe('Magic Kingdom only')
+    expect(parksWords(null)).toBe('All parks')
+    expect(() => explorerSearchFrom({ parks: 'disneyland' }, DEFAULTS)).toThrow(TripDataError)
+  })
+
+  it('drives straight through, or stops for a night on the way down, or each way, as the search says', () => {
+    const base = { firstParkDate: '2027-03-10', parkDays: 4, driveMinutes: 540, stretchMinutes: 300, splitWhenFree: true, isSchoolDay: () => false, isCantGo: () => false }
+    expect(shapeWindow(base).roadNights).toBe(1)
+    const straight = shapeWindow({ ...base, legs: driveLegs('straight') })
+    expect([straight.down, straight.home, straight.roadNights]).toEqual(['full', 'full', 0])
+    const up = shapeWindow({ ...base, legs: driveLegs('up') })
+    expect([up.down, up.home, up.roadNights]).toEqual(['split', 'full', 1])
+    const both = shapeWindow({ ...base, splitWhenFree: false, legs: driveLegs('both') })
+    expect([both.down, both.home, both.roadNights]).toEqual(['split', 'split', 2])
+    expect(driveLegs(null)).toBeNull()
+    expect(explorerSearchFrom({ stop: 'up' }, DEFAULTS).drive).toBe('up')
+    expect(() => explorerSearchFrom({ stop: 'fly' }, DEFAULTS)).toThrow(TripDataError)
+  })
+
+  it('writes people, parks and the drive into the address and keeps them through a chip', () => {
+    const s: ExplorerSearch = { ...explorerSearchFrom({ from: '2026-11-01', to: '2026-11-30', days: '3' }, DEFAULTS), people: { adults: 2, children: 1, infants: 0 }, parks: ['magic_kingdom', 'epcot'], drive: 'up' }
+    expect(explorerHref(s)).toBe('/trips?from=2026-11-01&to=2026-11-30&days=3&adults=2&kids=1&under3=0&parks=mk%2Cep&stop=up#explorer')
+    expect(explorerSearchFrom(Object.fromEntries(explorerParamsWithout(s, [])), DEFAULTS)).toEqual(s)
+    expect(explorerParamsWithout(s, ['parks']).some(([k]) => k === 'parks')).toBe(false)
+  })
+})
+
+describe('the date grid', () => {
+  it('lays each day you could leave out by month, Sunday first, with the low third marked', () => {
+    const w = (d: string) => ({ firstParkDate: d, parkDays: 3 })
+    const byStart = {
+      '2026-11-02': { cents: 300_000, window: w('2026-11-03') },
+      '2026-11-03': { cents: 400_000, window: w('2026-11-04') },
+      '2026-11-04': { cents: 500_000, window: w('2026-11-05') },
+    }
+    const months = startMonths(byStart, '2026-10-30', '2026-11-04')
+    expect(months.map((m) => m.words)).toEqual(['October 2026', 'November 2026'])
+    // Oct 1 2026 is a Thursday: four blanks, then Oct 1 to 29 outside the search.
+    const oct = months[0]!.weeks.flat()
+    expect(oct.length % 7).toBe(0)
+    expect(oct.filter((c) => c !== null).map((c) => c!.date)).toEqual(['2026-10-30', '2026-10-31'])
+    const nov = months[1]!.weeks.flat().filter((c) => c !== null)
+    expect(nov.map((c) => c!.level)).toEqual([null, 'low', 'typical', 'high'])
+    expect(months[1]!.weeks[0]![0]!.date).toBe('2026-11-01')
+    expect(nov[1]!.price!.window.firstParkDate).toBe('2026-11-03')
+  })
+
+  it('writes a price small enough for a cell', () => {
+    expect(gridCents(41_249)).toBe('$412')
+    expect(gridCents(420_000)).toBe('$4.2k')
+    expect(gridCents(500_000)).toBe('$5k')
   })
 })

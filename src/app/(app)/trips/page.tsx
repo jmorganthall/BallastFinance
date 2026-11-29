@@ -8,15 +8,15 @@
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card, Problem } from '@/components/ui'
-import { weightsSentence, shortDate, TripDataError } from '@/domain'
+import { flatParams, partyCountWords, weightsSentence, shortDate, TripDataError } from '@/domain'
 import { DriveNotice } from './explore'
-import { FindChips, FindSearch, WindowList } from './explorer'
+import { FindChips, FindSearch, StartGrid, WindowList } from './explorer'
 import { sectionTitle, smallButton, TripsHeader } from './shared'
 
 export const dynamic = 'force-dynamic'
 
-export default async function TripsFindPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { error, saved, drive: driveParam, ...params } = await searchParams
+export default async function TripsFindPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { error, saved, drive: driveParam, ...params } = flatParams(await searchParams)
   const { engine } = await requireEngine()
   // Find lists dates; opened dates live on their own page, so a focus in the address is dropped here.
   const [explorer, homeDrive, weekWeights] = await Promise.all([
@@ -44,6 +44,7 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
           <>
             <FindSearch view={explorer} />
             <FindChips view={explorer} />
+            <StartGrid view={explorer} />
             <WindowList view={explorer} />
             <p className="mt-3 text-xs leading-snug text-[var(--color-ink-soft)]">
               Every trip fits between {shortDate(explorer.search.from)} and {shortDate(explorer.search.to)}, {explorer.search.to.slice(0, 4)}, travel days included:{' '}
@@ -51,7 +52,7 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
               {explorer.search.sort === 'cheapest'
                 ? 'Cheapest is the whole trip, so fewer park days come first.'
                 : `Best weighs what sleeping costs against trips with the same park days. ${weightsSentence(weekWeights)}`}{' '}
-              Tickets, Lightning Lane, food and the drive cost the same whatever the week; usual figures are predicted.
+              Priced for {partyCountWords(explorer.people)}. Tickets, Lightning Lane, food and the drive cost the same whatever the week for the same park days; usual figures are predicted.
               {explorer.vehicle ? ` Fuel is priced for the ${explorer.vehicle.name}.` : ' No car with miles per gallon yet, so fuel is left out.'}
               {explorer.excludedByBlackout > 0 ? ` ${explorer.excludedByBlackout} left out for days we cannot go.` : ''}
               {explorer.excludedByPrice > 0 ? ` ${explorer.excludedByPrice} over the ceiling.` : ''}
