@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
-import { addDays, dvcMonthTestQuery, dvcPullBlocks, DVC_PULL_MONTH_GAP_MS, DVC_PULL_WEEK_GAP_MS } from '@/domain'
+import { addDays, dvcPullBlocks, DVC_PULL_MONTH_GAP_MS, DVC_PULL_WEEK_GAP_MS } from '@/domain'
 import { Engine } from '@/server/engine'
 
 const url = process.env.DATABASE_URL
@@ -160,7 +160,9 @@ describeDb('the DVC API test', () => {
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         )) as unknown as typeof fetch
-      await monthly.testDvcApi(dvcMonthTestQuery(addDays(MONDAY, 28)), { fetchImpl: nightly, enabled: true })
+      // A 30-night answer well past the three blocks asked below, so none of them is skipped as already kept, whatever the date.
+      const wide = { firstNight: addDays(MONDAY, 400), lastNight: addDays(MONDAY, 429) }
+      await monthly.testDvcApi(wide, { fetchImpl: nightly, enabled: true })
       const detail = await monthly.dvcMonthWideNightDetail()
       expect(detail!.detail).toMatchObject({ listsNights: true, where: 'data.<SKU>.calendar[].date' })
       const latest = await monthly.latestDvcAvailability()
@@ -168,10 +170,9 @@ describeDb('the DVC API test', () => {
       asked.length = 0
       const waits: number[] = []
       const run = await monthly.pullDvcAvailability({ fetchImpl: fakeApi(), enabled: true, blocks: 3, wait: async (ms) => void waits.push(ms) })
-      // The month test just kept the whole of next month, so that block is skipped, not asked again.
-      expect(run).toMatchObject({ shape: 'month', blocks: 3, asked: 2, skipped: 1 })
-      expect(waits).toEqual([DVC_PULL_MONTH_GAP_MS])
-      // Consecutive months: the block after the skipped one starts the first of a month.
+      expect(run).toMatchObject({ shape: 'month', blocks: 3, asked: 3, skipped: 0 })
+      expect(waits).toEqual([DVC_PULL_MONTH_GAP_MS, DVC_PULL_MONTH_GAP_MS])
+      // Consecutive months: the second block starts the first of a month.
       expect(asked[1]!.url).toMatch(/startDate=\d{4}-\d{2}-01&/)
     })
   })
