@@ -38,6 +38,8 @@ import {
   explorerParamsWithout,
   DEFAULT_PARTY_COUNT,
   gridCents,
+  tripMarks,
+  tripMarksAttr,
   explorerDatesFrom,
   findDayWords,
   findGrid,
@@ -496,6 +498,28 @@ describe('the options, ranked', () => {
       const dearOnly = exploreOptions(input({ search: { ...input().search, narrowing: { resortIds: ['dear'] } } }))
       for (const start of Object.keys(dearOnly.byStart)) expect(dearOnly.byStart[start]!.cents).toBeGreaterThanOrEqual(r.byStart[start]!.cents)
     })
+
+    it('marks an evening departure as travel, and writes the trip for the page', () => {
+      const trip = tripMarks([
+        { date: '2027-01-02', role: 'leave_evening' },
+        { date: '2027-01-03', role: 'quick_park' },
+        { date: '2027-01-04', role: 'park' },
+        { date: '2027-01-05', role: 'travel' },
+      ])
+      expect(trip.map((d) => d.mark)).toEqual(['travel', 'quick_park', 'park', 'travel'])
+      expect(tripMarksAttr(trip)).toBe('2027-01-02:travel 2027-01-03:quick_park 2027-01-04:park 2027-01-05:travel')
+    })
+
+    it("carries each start's whole trip, travel and park days, so the grid can show what the price is for", () => {
+      const r = exploreOptions(input())
+      for (const [start, price] of Object.entries(r.byStart)) {
+        expect(price.trip[0]!.date).toBe(start)
+        expect(price.trip[0]!.mark).toBe('travel')
+        expect(price.trip[price.trip.length - 1]!.mark).toBe('travel')
+        expect(price.trip.filter((d) => d.mark !== 'travel')).toHaveLength(price.window.parkDays)
+        expect(price.trip.find((d) => d.mark !== 'travel')!.date).toBe(price.window.firstParkDate)
+      }
+    })
   })
 })
 
@@ -593,19 +617,19 @@ describe('the date grid', () => {
 
   it('marks the low third of every price the search found, not only the months on screen', () => {
     const levelOf = startLevels({
-      '2026-11-02': { cents: 300_000, window: w('2026-11-03') },
-      '2026-11-03': { cents: 400_000, window: w('2026-11-04') },
-      '2027-04-04': { cents: 500_000, window: w('2027-04-05') },
+      '2026-11-02': { cents: 300_000, trip: [], window: w('2026-11-03') },
+      '2026-11-03': { cents: 400_000, trip: [], window: w('2026-11-04') },
+      '2027-04-04': { cents: 500_000, trip: [], window: w('2027-04-05') },
     })
     expect([300_000, 400_000, 500_000].map(levelOf)).toEqual(['low', 'typical', 'high'])
-    expect(startLevels({ '2026-11-02': { cents: 300_000, window: w('2026-11-03') } })(300_000)).toBe('typical')
+    expect(startLevels({ '2026-11-02': { cents: 300_000, trip: [], window: w('2026-11-03') } })(300_000)).toBe('typical')
   })
 
   it('lays each month out as the park calendar does, with the cheapest trip on the days inside the search, how busy and school in words', () => {
     const byStart = {
-      '2026-11-02': { cents: 300_000, window: w('2026-11-03') },
-      '2026-11-03': { cents: 400_000, window: w('2026-11-04') },
-      '2026-11-04': { cents: 500_000, window: w('2026-11-05') },
+      '2026-11-02': { cents: 300_000, trip: [], window: w('2026-11-03') },
+      '2026-11-03': { cents: 400_000, trip: [], window: w('2026-11-04') },
+      '2026-11-04': { cents: 500_000, trip: [], window: w('2026-11-05') },
     }
     const nov = calendarMonth({
       month: '2026-11',
