@@ -695,7 +695,7 @@ export const TRIP_MARKS: readonly TripMark[] = ['travel', 'park', 'short']
 export const TRIP_MARK_WORDS: Record<TripMark, string> = {
   travel: 'Travel day',
   park: 'Park day',
-  short: 'Short park day',
+  short: 'Half travel, half park',
 }
 
 export interface TripMarkDay {

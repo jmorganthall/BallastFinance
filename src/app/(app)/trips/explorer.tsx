@@ -423,20 +423,22 @@ const LEVEL_CLASS: Record<StartLevel, string> = {
 /**
  * A day of the trip a start's price is for, while the start is pointed at
  * (trip-hover.tsx sets data-trip-mark on the day): travel in the caution
- * amber, park days in the accent blue, a short park day dashed. A tint and
- * an inner border, so the school shading and the busy bar still show.
+ * amber, park days in the accent blue, and a short park day, half travel
+ * and half park, split: amber on top, blue below. A tint and an inner
+ * border, so the school shading and the busy bar still show.
  */
 const TRIP_MARK_OVERLAY =
   'pointer-events-none absolute inset-0 hidden ' +
   'group-data-[trip-mark=travel]:block group-data-[trip-mark=travel]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=travel]:shadow-[inset_0_0_0_3px_var(--color-caution)] ' +
   'group-data-[trip-mark=park]:block group-data-[trip-mark=park]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=park]:shadow-[inset_0_0_0_3px_var(--color-accent)] ' +
-  'group-data-[trip-mark=short]:block group-data-[trip-mark=short]:bg-[color-mix(in_oklch,var(--color-accent)_20%,transparent)] group-data-[trip-mark=short]:outline-2 group-data-[trip-mark=short]:outline-dashed group-data-[trip-mark=short]:-outline-offset-[3px] group-data-[trip-mark=short]:outline-[var(--color-accent)]'
+  'group-data-[trip-mark=short]:block group-data-[trip-mark=short]:bg-[linear-gradient(to_bottom,color-mix(in_oklch,var(--color-caution)_30%,transparent)_50%,color-mix(in_oklch,var(--color-accent)_30%,transparent)_50%)] group-data-[trip-mark=short]:border-[3px] group-data-[trip-mark=short]:[border-image:linear-gradient(to_bottom,var(--color-caution)_50%,var(--color-accent)_50%)_1]'
 
 /** The legend's swatch for each mark, drawn as the day is. */
 const TRIP_MARK_SWATCH: Record<TripMark, string> = {
   travel: 'bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-caution)]',
   park: 'bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-accent)]',
-  short: 'bg-[color-mix(in_oklch,var(--color-accent)_20%,transparent)] outline-2 outline-dashed -outline-offset-2 outline-[var(--color-accent)]',
+  short:
+    'border-2 bg-[linear-gradient(to_bottom,color-mix(in_oklch,var(--color-caution)_30%,transparent)_50%,color-mix(in_oklch,var(--color-accent)_30%,transparent)_50%)] [border-image:linear-gradient(to_bottom,var(--color-caution)_50%,var(--color-accent)_50%)_1]',
 }
 
 const pager = 'inline-flex min-h-11 items-center rounded-lg border border-[var(--color-line)] px-3 text-sm hover:bg-[var(--color-accent-soft)]'
