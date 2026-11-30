@@ -467,6 +467,9 @@ function FindDayCell({ day, href }: { day: FindDay; href: string | null }) {
   )
   const box = 'absolute inset-0 block px-0.5 pt-0.5 text-left sm:px-1.5 sm:pt-1'
   if (href !== null) {
+    // A start with a trip shows the trip's own mark when pointed at, so it
+    // gets no ring of its own around that mark.
+    const pointed = day.price === null ? 'hover:ring-2 hover:ring-inset hover:ring-[var(--color-accent)]' : ''
     return (
       <Link
         href={href}
@@ -474,7 +477,7 @@ function FindDayCell({ day, href }: { day: FindDay; href: string | null }) {
         aria-label={day.words}
         title={day.words}
         data-trip={day.price === null ? undefined : tripMarksAttr(day.price.trip)}
-        className={`${box} hover:ring-2 hover:ring-inset hover:ring-[var(--color-accent)]`}
+        className={`${box} ${pointed}`}
       >
         {body}
       </Link>
