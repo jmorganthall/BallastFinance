@@ -41,6 +41,7 @@ import {
   tripMarks,
   tripMarksAttr,
   TRIP_MARKS,
+  usualDriveChoice,
   explorerDatesFrom,
   findDayWords,
   findGrid,
@@ -498,6 +499,22 @@ describe('the options, ranked', () => {
       // Leaving out the cheap resort raises every day's figure.
       const dearOnly = exploreOptions(input({ search: { ...input().search, narrowing: { resortIds: ['dear'] } } }))
       for (const start of Object.keys(dearOnly.byStart)) expect(dearOnly.byStart[start]!.cents).toBeGreaterThanOrEqual(r.byStart[start]!.cents)
+    })
+
+    it("names the drive choice the household's rules come to, so Find shows it as the default", () => {
+      const at = (driveMinutes: number | null, splitWhenFree: boolean, min: number, max = min) =>
+        usualDriveChoice({ driveMinutes, stretchMinutes: 300, splitWhenFree, parkDays: { min, max } })
+      expect(at(null, true, 4)).toBeNull()
+      // Inside one easy stretch: no night on the road.
+      expect(at(240, true, 4)).toBe('straight')
+      // Over two stretches: a night each way, however long the trip.
+      expect(at(660, false, 3)).toBe('both')
+      // Between one and two stretches: split only when the household likes to, and home only on a long trip.
+      expect(at(420, false, 4)).toBe('straight')
+      expect(at(420, true, 3)).toBe('up')
+      expect(at(420, true, 5)).toBe('both')
+      // A search whose shortest and longest trips drive differently has no single usual.
+      expect(at(420, true, 3, 5)).toBeNull()
     })
 
     it('marks an evening departure as travel, and writes the trip for the page', () => {

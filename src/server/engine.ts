@@ -115,6 +115,7 @@ import {
   headCount,
   withAddOns,
   partyCount,
+  usualDriveChoice,
   partyFor,
   type ExplorerView,
   validateTripShape,
@@ -5117,6 +5118,12 @@ export class Engine {
       dvc: { points, ratePerPointCents: dvcRatePerPointCents(prices), answers: dvcAnswers },
     })
     const chips = narrowingChips(search, stays.map((s) => s.resort), result.bestByResort)
+    const usualDrive = usualDriveChoice({
+      driveMinutes: drive?.minutes ?? null,
+      stretchMinutes: easyStretchMinutes(shape, usualDrivers(shape, party).count),
+      splitWhenFree: shape.splitWhenFree,
+      parkDays: search.parkDays,
+    })
     const perDay = (key: string) => prices.find((p) => p.key === key)?.amountCents ?? null
     return {
       ...result,
@@ -5133,6 +5140,8 @@ export class Engine {
       drive,
       people: partyCount(priced),
       usualPeople: partyCount(party),
+      usualDrive,
+      driveShown: search.drive ?? usualDrive,
     }
   }
 
