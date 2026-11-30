@@ -204,12 +204,44 @@ function titleAbove(lines: readonly Line[], at: Line, xFrom: number, xTo: number
   const above = lines.filter((l) => l.y > at.y && l.y - at.y <= 60)
   for (const l of [...above].sort((a, b) => a.y - b.y)) {
     const text = l.items.filter((i) => i.x >= xFrom && i.x < xTo).map((i) => i.str.trim()).join(' ').replace(/\s+/g, ' ').trim()
-    if (text !== '' && !/DISNEY COLLECTION EXCHANGE/i.test(text) && !/^\d{4}$/.test(text)) return text
+    // A line with no letters (a ® set above the title's last word) is not the title.
+    if (/\p{L}/u.test(text) && !/DISNEY COLLECTION EXCHANGE/i.test(text) && !/^\d{4}$/.test(text)) return text
   }
   return null
 }
 
-const isAtWdw = (s: string) => /^AT\s+WALT\s+DISNEY\s+WORLD/i.test(s.replace(/\s+/g, ' ').trim())
+const AT_WDW = 'ATWALTDISNEYWORLD'
+
+/**
+ * Where "AT WALT DISNEY WORLD" starts on a line, and every item it spans.
+ * Disney's text can come as one item, a word at a time or a letter at a
+ * time, in any case ("At Walt Disney World® Resort"), so the line's items
+ * are read together with the spaces taken out.
+ */
+function atWdwIn(line: Line): { start: PdfTextItem; items: PdfTextItem[] }[] {
+  const out: { start: PdfTextItem; items: PdfTextItem[] }[] = []
+  const its = line.items
+  for (let i = 0; i < its.length; i++) {
+    let joined = ''
+    const span: PdfTextItem[] = []
+    for (let j = i; j < its.length && joined.length < AT_WDW.length; j++) {
+      joined += its[j]!.str.replace(/\s+/g, '').toUpperCase()
+      span.push(its[j]!)
+      const k = Math.min(joined.length, AT_WDW.length)
+      if (joined.slice(0, k) !== AT_WDW.slice(0, k)) break
+    }
+    if (joined.startsWith(AT_WDW)) {
+      out.push({ start: its[i]!, items: span })
+      i += span.length - 1
+    }
+  }
+  return out
+}
+
+/** Every item that is part of "AT WALT DISNEY WORLD", so no column label is read from it. */
+function atWdwItems(items: readonly PdfTextItem[]): Set<PdfTextItem> {
+  return new Set(linesOf(items).flatMap((l) => atWdwIn(l).flatMap((a) => a.items)))
+}
 
 // ---------------------------------------------------------------- DVC resort charts
 
@@ -271,7 +303,7 @@ interface Region {
 /** One resort's area of a page: a page with two resort titles side by side is split between them. */
 function regionsOf(page: number, items: readonly PdfTextItem[]): Region[] {
   const lines = linesOf(items)
-  const ats = lines.flatMap((l) => l.items.filter((i) => isAtWdw(i.str)).map((i) => ({ line: l, item: i })))
+  const ats = lines.flatMap((l) => atWdwIn(l).map((a) => ({ line: l, item: a.start })))
   // Titles at clearly different x are side by side; at about the same x (one above the other) they are one resort's title read twice.
   const distinct = ats.filter((a, i) => ats.findIndex((b) => Math.abs(b.item.x - a.item.x) < 100) === i).sort((a, b) => a.item.x - b.item.x)
   if (distinct.length <= 1) {
@@ -436,7 +468,8 @@ function readDvcRegion(items: readonly PdfTextItem[], region: Region, failures: 
   const first = rows[0]!
   const xs = first.numbers.map((t) => t.x)
   const spacing = median(xs.slice(1).map((x, i) => x - xs[i]!)) ?? 0
-  const header = items.filter((i) => i.y > first.y + LINE_TOLERANCE && i.y < first.y + 160 && i.x > labelEdge && !isAtWdw(i.str))
+  const atWdw = atWdwItems(items)
+  const header = items.filter((i) => i.y > first.y + LINE_TOLERANCE && i.y < first.y + 160 && i.x > labelEdge && !atWdw.has(i))
   const columns: ChartColumn[] = xs.map((x, index) => {
     const near = spacing > 0 && new Set(xs).size === xs.length ? header.filter((h) => Math.abs(h.x - x) < spacing / 2).sort((a, b) => b.y - a.y) : []
     const label = near.map((h) => h.str.trim()).join(' ').trim()
@@ -478,7 +511,7 @@ export function parseCollectionChart(items: readonly PdfTextItem[]): ParsedPoint
     const lines = linesOf(onPage)
     const tokens = lines.flatMap((l) => tokensOf(l.items))
     if (!tokens.some((t) => DAY_MONTH.test(t.str))) continue // no chart on this page
-    const at = lines.find((l) => l.items.some((i) => isAtWdw(i.str)))
+    const at = lines.find((l) => atWdwIn(l).length > 0)
     const name = at ? titleAbove(lines, at, -Infinity, Infinity) : null
     const where = `page ${page}${name ? ` (${name})` : ''}`
     if (!name) {
@@ -558,7 +591,8 @@ function collectionColumns(items: readonly PdfTextItem[], groups: readonly { tok
   const distinct = new Set(xs).size === xs.length && xs.length === width
   const spacing = distinct ? (median(xs.slice(1).map((x, i) => x - xs[i]!)) ?? 0) : 0
   const topRow = first?.token.y ?? 0
-  const header = items.filter((i) => i.y > topRow + LINE_TOLERANCE && !isCount(i.str.trim()) && !DAY_MONTH.test(i.str.trim()) && !isAtWdw(i.str))
+  const atWdw = atWdwItems(items)
+  const header = items.filter((i) => i.y > topRow + LINE_TOLERANCE && !isCount(i.str.trim()) && !DAY_MONTH.test(i.str.trim()) && !atWdw.has(i))
   return Array.from({ length: width }, (_, index) => {
     if (spacing <= 0) return { index, label: null }
     const x = xs[index]!

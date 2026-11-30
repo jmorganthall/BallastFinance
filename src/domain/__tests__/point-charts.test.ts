@@ -52,6 +52,27 @@ describe('a DVC resort chart', () => {
     expect(parseDvcChart(polyItems({ dash: '-' })).failures).toEqual([])
   })
 
+  it('finds "At Walt Disney World" however Disney splits it, and never takes a lone ® for the name', () => {
+    const at = (i: { str: string }) => /AT WALT DISNEY WORLD/i.test(i.str)
+    const byWord = polyItems().filter((i) => !at(i))
+    byWord.push(
+      ...['At', 'Walt', 'Disney', 'World®', 'Resort'].map((str, n) => ({ page: 1, x: 420 + n * 30, y: 782, str })),
+      { page: 1, x: 690, y: 791, str: '®' },
+    )
+    const words = parseDvcChart(byWord)
+    expect(words.failures).toEqual([])
+    expect(words.resorts[0]!.sourceName).toBe(POLY_TITLE)
+    // No column label is read from the split words.
+    expect(words.resorts[0]!.columns.map((c) => c.label).join(' ')).not.toMatch(/Walt|Disney|World/)
+    const byLetter = polyItems().filter((i) => !at(i))
+    byLetter.push(...'AT WALT DISNEY WORLD'.split('').filter((c) => c !== ' ').map((str, n) => ({ page: 1, x: 420 + n * 8, y: 782, str })))
+    expect(parseDvcChart(byLetter).resorts[0]!.sourceName).toBe(POLY_TITLE)
+    // Words that only start like it are not it.
+    const notIt = polyItems().filter((i) => !at(i))
+    notIt.push({ page: 1, x: 420, y: 782, str: 'At Walt Disney Studios' })
+    expect(parseDvcChart(notIt).failures).toEqual([expect.stringMatching(/name could not be found/)])
+  })
+
   it('fails the weekly check on a misread number', () => {
     const chart = parseDvcChart(polyItems({ corrupt: (b, r, c, v) => (b === 3 && r === 2 && c === 0 ? 164 : v) }))
     expect(chart.failures).toEqual([expect.stringMatching(/block 4, column 1: WEEKLY is 164, but 5 × 20 \+ 2 × 23 is 146/)])
@@ -103,6 +124,14 @@ describe('a Disney Collection chart', () => {
     const tokens = parseCollectionChart(collectionPage(1, CARIBBEAN_ROWS, { months: 'May-Aug 2027', split: true, tokens: true }))
     expect(tokens.resorts[0]!.nights).toEqual(whole.resorts[0]!.nights)
     expect(whole.resorts[0]!.year).toBe(2027)
+  })
+
+  it('finds the resort when "At Walt Disney World" comes a word at a time', () => {
+    const items = collectionPage(1, CARIBBEAN_ROWS).filter((i) => !/AT WALT DISNEY WORLD/i.test(i.str))
+    items.push(...['At', 'Walt', 'Disney', 'World®', 'Resort'].map((str, n) => ({ page: 1, x: 300 + n * 30, y: 784, str })))
+    const chart = parseCollectionChart(items)
+    expect(chart.resorts[0]!.sourceName).toBe("Disney's Caribbean Beach Resort")
+    expect(chart.resorts[0]!.nights).toEqual(parseCollectionChart(collectionPage(1, CARIBBEAN_ROWS)).resorts[0]!.nights)
   })
 
   it('puts a resort over several pages back together, and passes a whole year', () => {
