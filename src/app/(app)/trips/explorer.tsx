@@ -430,13 +430,13 @@ const TRIP_MARK_OVERLAY =
   'pointer-events-none absolute inset-0 hidden ' +
   'group-data-[trip-mark=travel]:block group-data-[trip-mark=travel]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=travel]:shadow-[inset_0_0_0_3px_var(--color-caution)] ' +
   'group-data-[trip-mark=park]:block group-data-[trip-mark=park]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=park]:shadow-[inset_0_0_0_3px_var(--color-accent)] ' +
-  'group-data-[trip-mark=quick_park]:block group-data-[trip-mark=quick_park]:bg-[color-mix(in_oklch,var(--color-accent)_15%,transparent)] group-data-[trip-mark=quick_park]:outline-2 group-data-[trip-mark=quick_park]:outline-dashed group-data-[trip-mark=quick_park]:-outline-offset-[3px] group-data-[trip-mark=quick_park]:outline-[var(--color-accent)]'
+  'group-data-[trip-mark=short]:block group-data-[trip-mark=short]:bg-[color-mix(in_oklch,var(--color-accent)_20%,transparent)] group-data-[trip-mark=short]:outline-2 group-data-[trip-mark=short]:outline-dashed group-data-[trip-mark=short]:-outline-offset-[3px] group-data-[trip-mark=short]:outline-[var(--color-accent)]'
 
 /** The legend's swatch for each mark, drawn as the day is. */
 const TRIP_MARK_SWATCH: Record<TripMark, string> = {
   travel: 'bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-caution)]',
   park: 'bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-accent)]',
-  quick_park: 'bg-[color-mix(in_oklch,var(--color-accent)_15%,transparent)] outline-2 outline-dashed -outline-offset-2 outline-[var(--color-accent)]',
+  short: 'bg-[color-mix(in_oklch,var(--color-accent)_20%,transparent)] outline-2 outline-dashed -outline-offset-2 outline-[var(--color-accent)]',
 }
 
 const pager = 'inline-flex min-h-11 items-center rounded-lg border border-[var(--color-line)] px-3 text-sm hover:bg-[var(--color-accent-soft)]'

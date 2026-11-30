@@ -40,6 +40,7 @@ import {
   gridCents,
   tripMarks,
   tripMarksAttr,
+  TRIP_MARKS,
   explorerDatesFrom,
   findDayWords,
   findGrid,
@@ -506,8 +507,10 @@ describe('the options, ranked', () => {
         { date: '2027-01-04', role: 'park' },
         { date: '2027-01-05', role: 'travel' },
       ])
-      expect(trip.map((d) => d.mark)).toEqual(['travel', 'quick_park', 'park', 'travel'])
-      expect(tripMarksAttr(trip)).toBe('2027-01-02:travel 2027-01-03:quick_park 2027-01-04:park 2027-01-05:travel')
+      expect(trip.map((d) => d.mark)).toEqual(['travel', 'short', 'park', 'travel'])
+      expect(tripMarksAttr(trip)).toBe('2027-01-02:travel 2027-01-03:short 2027-01-04:park 2027-01-05:travel')
+      // Tailwind reads an underscore in group-data-[trip-mark=...] as a space, so a mark never holds one.
+      for (const m of TRIP_MARKS) expect(m).toMatch(/^[a-z-]+$/)
     })
 
     it("carries each start's whole trip, travel and park days, so the grid can show what the price is for", () => {
