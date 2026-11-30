@@ -5648,19 +5648,24 @@ export class Engine {
    * Read Disney's points charts (D66, proposed): every address in the seed
    * list, only while the household's monthly read is switched on (and
    * TRIP_FETCH is not off). Each PDF is kept raw first; a file whose bytes
-   * were already pulled is not read or held again, so the household is
-   * asked only when Disney published something new. Each new chart is read
-   * and held with its checks and its resort matches, for a person to keep.
-   * One chart failing to download never stops the others.
+   * were already pulled is not held again, so the household is asked only
+   * when Disney published something new. Each new chart is read and held
+   * with its checks and its resort matches, for a person to keep. A file
+   * still waiting in the hold is read again from its raw bytes, so a better
+   * reader reaches charts Disney has not changed. One chart failing to
+   * download never stops the others.
    */
   async pullPointCharts(
     options: { fetchImpl?: typeof fetch; enabled?: boolean; addresses?: readonly PointChartAddress[] } = {},
-  ): Promise<{ pull: PointsChartPull | null; read: number; unchanged: number; failed: string[] }> {
+  ): Promise<{ pull: PointsChartPull | null; read: number; reread: number; unchanged: number; failed: string[] }> {
     const enabled = options.enabled ?? (tripFetchEnabled() && (await this.pointsPullOn()))
     if (!enabled) throw new EngineError("Reading Disney's points charts is switched off. Switch it on first.")
     const catalogue = await this.resortCatalogue()
     const held: HeldPointChart[] = []
     const failed: string[] = []
+    const waiting = await this.pendingPointsPull()
+    let read = 0
+    let reread = 0
     let unchanged = 0
     for (const address of options.addresses ?? POINT_CHART_ADDRESSES) {
       let file: { bytes: Uint8Array; url: string }
@@ -5672,20 +5677,23 @@ export class Engine {
       }
       // The PDF is kept as it arrived before anything read from it is (D64 (1)).
       const landed = await this.landPullNoting({ source: POINTS_SOURCE, url: address.url, how: 'fetched', mediaType: 'application/pdf', body: pullBodyOfPdf(file.bytes), pulledOn: this.today() })
-      if (!landed.isNew) {
+      // A file kept raw already is read again only while its chart still waits to be kept.
+      const stillHeld = !landed.isNew && (waiting?.charts ?? []).some((c) => c.pullId === landed.id)
+      if (!landed.isNew && !stillHeld) {
         unchanged += 1
         continue
       }
+      if (stillHeld) reread += 1
+      else read += 1
       const parsed = parsePointChart(address.kind, await readPdfItems(file.bytes).catch(() => []))
       held.push(heldChartSummary({ pullId: landed.id, url: address.url, kind: address.kind, resorts: [], failures: [] }, catalogue, parsed))
     }
-    if (held.length === 0) return { pull: null, read: 0, unchanged, failed }
+    if (held.length === 0) return { pull: null, read: 0, reread: 0, unchanged, failed }
     // A hold already waiting keeps its other charts; a chart read again replaces its earlier read.
-    const waiting = await this.pendingPointsPull()
     const charts = [...(waiting?.charts ?? []).filter((c) => !held.some((h) => h.url === c.url)), ...held]
     const pull: PointsChartPull = { heldOn: this.today(), charts }
     await this.stashPointsPull(pull)
-    return { pull, read: held.length, unchanged, failed }
+    return { pull, read, reread, unchanged, failed }
   }
 
   /**
