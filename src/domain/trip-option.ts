@@ -84,7 +84,7 @@ import {
   type TripAddOns,
   type UsualTraveler,
 } from './trip-party'
-import { exploreTripName, parseParkDays, shapeCode, shapeWords, type DriveLegs, type ShapedDay, type TripShape } from './trip-shape'
+import { exploreTripName, parseParkDays, shapeCode, shapeWindow, shapeWords, type DriveLegs, type ShapedDay, type TripShape } from './trip-shape'
 import { BEST_WEEKS_SHOWN, scoresOf, type WeekWeights } from './trip-when'
 
 // ---------------------------------------------------------------- the search
@@ -155,6 +155,43 @@ export function driveLegs(choice: DriveChoice | null): DriveLegs | null {
   if (choice === 'straight') return { down: 'full', home: 'full' }
   if (choice === 'up') return { down: 'split', home: 'full' }
   return { down: 'split', home: 'split' }
+}
+
+/**
+ * The drive choice the household's own rules come to on an ordinary trip,
+ * one with no school day or can't-go date in the way, so Find can show it
+ * rather than "our usual". Null when no drive is known, when the shortest
+ * and longest trips of the search would drive differently, or when the
+ * rules give a shape no choice names (a night on the way home only).
+ */
+export function usualDriveChoice(input: {
+  driveMinutes: number | null
+  stretchMinutes: number
+  splitWhenFree: boolean
+  parkDays: { min: number; max: number }
+}): DriveChoice | null {
+  const { driveMinutes } = input
+  if (driveMinutes === null) return null
+  const choiceOf = (parkDays: number): DriveChoice | null => {
+    const w = shapeWindow({
+      // Any ordinary week: nothing about the date changes the rules once school and can't-go are out of the way.
+      firstParkDate: '2027-02-10',
+      parkDays,
+      driveMinutes,
+      stretchMinutes: input.stretchMinutes,
+      splitWhenFree: input.splitWhenFree,
+      isSchoolDay: () => false,
+      isCantGo: () => false,
+    })
+    const down = w.down === 'split' || w.down === 'split_quick'
+    const home = w.home === 'split'
+    if (!down && !home) return 'straight'
+    if (down && !home) return 'up'
+    if (down && home) return 'both'
+    return null
+  }
+  const shortest = choiceOf(input.parkDays.min)
+  return shortest !== null && shortest === choiceOf(input.parkDays.max) ? shortest : null
 }
 
 /** The count of a party, by band. */
@@ -1266,6 +1303,10 @@ export interface ExplorerView extends ExplorerResult {
   /** Who this search prices, by band, and who usually goes. */
   people: PartyCount
   usualPeople: PartyCount
+  /** What the household's drive rules come to on an ordinary trip, shown as the Drive chip's default; null when no choice names it. */
+  usualDrive: DriveChoice | null
+  /** The drive choice the Drive chip shows: the search's own, else the usual one; null is "our usual" with no choice naming it. */
+  driveShown: DriveChoice | null
 }
 
 /** "+$412", "−$80" or "same", for a chip. */
