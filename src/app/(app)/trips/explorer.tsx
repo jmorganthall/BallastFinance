@@ -281,20 +281,39 @@ export function ParksMenu({ view }: { view: ExplorerView }) {
   )
 }
 
-/** How to drive: the family's usual, straight through, a night on the way down, or one each way. */
+/**
+ * How to drive: straight through, a night on the way down, or one each way.
+ * The household's usual is shown as the choice it comes to, marked usual,
+ * so the chip says what the dates are priced with; picking it goes back to
+ * the rules themselves (a school day can still change the way down).
+ * When no choice names the usual, "Our usual" stays as its own line.
+ */
 export function DriveMenu({ view }: { view: ExplorerView }) {
-  const { search } = view
-  const options: [DriveChoice | null, string][] = [[null, 'Our usual'], ...DRIVE_CHOICES.map((d): [DriveChoice, string] => [d, DRIVE_CHOICE_WORDS[d]])]
+  const { search, usualDrive, driveShown: shown } = view
+  const options: [DriveChoice | null, string][] = [
+    ...(usualDrive === null ? [[null, 'Our usual'] as [null, string]] : []),
+    ...DRIVE_CHOICES.map((d): [DriveChoice, string] => [d, DRIVE_CHOICE_WORDS[d]]),
+  ]
+  const isShown = (d: DriveChoice | null) => (d === null ? search.drive === null : d === shown)
   return (
     <details data-chip-menu="" className="relative">
-      <summary className={`${chip} ${search.drive ? chipOn : chipOff} cursor-pointer list-none`}>
-        Drive: {search.drive ? DRIVE_CHOICE_WORDS[search.drive] : 'our usual'}
+      <summary className={`${chip} ${search.drive !== null && search.drive !== usualDrive ? chipOn : chipOff} cursor-pointer list-none`}>
+        Drive: {shown === null ? 'our usual' : DRIVE_CHOICE_WORDS[shown]}
         <span aria-hidden="true"> ▾</span>
       </summary>
       <div className={menu}>
         {options.map(([d, words]) => (
-          <Link key={words} href={explorerHref(search, { drive: d })} scroll={false} aria-current={search.drive === d ? 'true' : undefined} className={menuItem}>
-            <span className={search.drive === d ? 'font-medium' : ''}>{words}</span>
+          <Link
+            key={words}
+            href={explorerHref(search, { drive: d !== null && d === usualDrive ? null : d })}
+            scroll={false}
+            aria-current={isShown(d) ? 'true' : undefined}
+            className={menuItem}
+          >
+            <span className={isShown(d) ? 'font-medium' : ''}>
+              {words}
+              {d !== null && d === usualDrive ? <span className="ml-1 text-xs font-normal text-[var(--color-ink-soft)]">usual</span> : null}
+            </span>
           </Link>
         ))}
         <p className="px-3 pt-1 text-xs text-[var(--color-ink-soft)]">A night on the road adds a hotel night and a travel day; the date grid moves with it.</p>
