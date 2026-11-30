@@ -884,9 +884,13 @@ principles, and they are non-negotiable.
   room that sleeps everyone"). At a DVC resort with no matched room yet, a
   studio at column 0 stands in, as Find priced before rooms.
   (4) A DVC option's rental and night shaping use the cheapest of its
-  room's matched columns over the nights (`cheapestColumn`). Only a
-  standard room has a cash rate; a bigger room's sleeping is Unknown until
-  a later change prices it.
+  room's matched columns over the nights (`cheapestColumn`).
+  (5) Cash: a standard room is resortings.com's rate as it stands. A bigger
+  DVC room's night is the studio's night times the room's points over the
+  studio's that night (the cheapest of each's matched columns; the studio
+  is one that sleeps 4, never a Duo), always Predicted (`roomCashGrid`).
+  With no studio matched there, or no chart for a night, that night has no
+  figure, so the option's sleeping is Unknown; a hotel has no bigger room.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

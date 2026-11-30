@@ -28,13 +28,13 @@
  *
  * With no room picked, a resort's room is its cheapest that sleeps the party;
  * a resort with none that does is left out. Only a standard room has a cash
- * price yet (resortings.com publishes no other), so a bigger room's sleeping
- * is Unknown until its price is worked out. Nothing here does I/O.
+ * rate (resortings.com publishes no other), so a bigger DVC room's cash is
+ * the studio's rate scaled by points, Predicted. Nothing here does I/O.
  */
 
 import { addDays, compareDates, type CivilDate } from './dates'
 import { DVC_ROOM_KIND_OF, DVC_ROOM_TYPE_WORDS, type DvcAvailabilityRead, type DvcRoomType, type DvcStay } from './dvc-availability'
-import type { PointsIndex } from './night-cost'
+import type { NightCost, NightGrid, PointsIndex } from './night-cost'
 import { TripDataError } from './trip'
 
 export type RoomKind = 'standard' | '1br' | '2br' | '3br' | 'cabin'
@@ -270,10 +270,17 @@ export interface StayRoom {
   columns: number[]
   /** True when the columns come from matched rooms, false when column 0 stands in. */
   matched: boolean
+  /**
+   * At a DVC resort, the matched columns of its studios that sleep 4: the
+   * room resortings.com's cash rate is. A bigger room's cash is that rate
+   * scaled by points (`roomCashGrid`). Empty at a hotel, or when no studio is
+   * matched there yet.
+   */
+  studioColumns: number[]
 }
 
 /** A standard room, column 0 at a DVC resort: what Find priced before rooms were first-class. */
-export const STANDARD_ROOM: StayRoom = { kind: 'standard', sleeps: HOTEL_ROOM_SLEEPS, words: 'Standard room', columns: [0], matched: false }
+export const STANDARD_ROOM: StayRoom = { kind: 'standard', sleeps: HOTEL_ROOM_SLEEPS, words: 'Standard room', columns: [0], matched: false, studioColumns: [] }
 
 /**
  * A resort's room for a search: the picked kind, or with none picked the
@@ -285,23 +292,68 @@ export function stayRoom(resort: { id: string; dvc: boolean }, picked: RoomKind 
   const need = Math.max(1, guests)
   if (!resort.dvc) {
     if ((picked !== null && picked !== 'standard') || need > HOTEL_ROOM_SLEEPS) return null
-    return { kind: 'standard', sleeps: HOTEL_ROOM_SLEEPS, words: 'Standard room', columns: [], matched: false }
+    return { kind: 'standard', sleeps: HOTEL_ROOM_SLEEPS, words: 'Standard room', columns: [], matched: false, studioColumns: [] }
   }
   const here = map.filter((r) => r.resortId === resort.id)
+  const studioColumns = columnsOf(here.filter((r) => r.kind === 'standard' && r.match === 'matched' && r.column !== null && r.sleeps !== null && r.sleeps >= 4))
   const kinds = picked === null ? ROOM_KINDS : [picked]
   for (const kind of kinds) {
     const fits = here.filter((r) => r.kind === kind && r.match === 'matched' && r.column !== null && r.sleeps !== null && r.sleeps >= need)
     if (fits.length > 0) {
       const sleeps = Math.min(...fits.map((r) => r.sleeps!))
-      const columns = [...new Set(fits.map((r) => r.column!))].sort((a, b) => a - b)
-      return { kind, sleeps, words: kind === 'standard' ? 'Studio' : ROOM_KIND_WORDS[kind], columns, matched: true }
+      return { kind, sleeps, words: kind === 'standard' ? 'Studio' : ROOM_KIND_WORDS[kind], columns: columnsOf(fits), matched: true, studioColumns }
     }
     // No room matched here yet: a studio stands in at column 0, as Find priced before rooms (a studio sleeps 4).
     if (kind === 'standard' && !here.some((r) => r.match === 'matched') && need <= 4) {
-      return { kind, sleeps: 4, words: 'Studio', columns: [0], matched: false }
+      return { kind, sleeps: 4, words: 'Studio', columns: [0], matched: false, studioColumns: [] }
     }
   }
   return null
+}
+
+function columnsOf(rooms: readonly DvcRoom[]): number[] {
+  return [...new Set(rooms.map((r) => r.column!))].sort((a, b) => a - b)
+}
+
+/** The basis a bigger room's predicted night carries. */
+export const ROOM_CASH_BASIS = "a bigger room's rate is the studio rate scaled by its points"
+
+/**
+ * A bigger DVC room's cash, night by night: the studio's night (resortings.com's
+ * rate, by the ladder) times the room's points over the studio's points that
+ * night, the cheapest of each's columns. Always Predicted: Disney publishes no
+ * cash rate for it here. A night with no studio figure, or no chart for either,
+ * has none. A night's figure is rounded up to the cent.
+ */
+export function roomCashGrid(studio: NightGrid, charted: ReadonlyMap<CivilDate, { points: readonly number[] }> | undefined, studioColumns: readonly number[], roomColumns: readonly number[]): NightGrid {
+  const fewest = (points: readonly number[], columns: readonly number[]): number | null => {
+    const got = columns.map((c) => points[c]).filter((p): p is number => p !== undefined && p > 0)
+    return got.length === 0 ? null : Math.min(...got)
+  }
+  const seen = new Map<CivilDate, NightCost>()
+  return {
+    stay: studio.stay,
+    today: studio.today,
+    costOf(date) {
+      const had = seen.get(date)
+      if (had) return had
+      const base = studio.costOf(date)
+      const points = charted?.get(date)?.points
+      const from = points === undefined ? null : fewest(points, studioColumns)
+      const to = points === undefined ? null : fewest(points, roomColumns)
+      const cost: NightCost =
+        base.winner === null || from === null || to === null
+          ? { date, winner: null, stale: false, disagrees: null }
+          : {
+              date,
+              winner: { ...base.winner, level: 'predicted' as const, cents: Math.ceil((base.winner.cents * to) / from), basis: ROOM_CASH_BASIS },
+              stale: base.stale,
+              disagrees: null,
+            }
+      seen.set(date, cost)
+      return cost
+    },
+  }
 }
 
 /** The column of `columns` with the fewest points over the nights, and those points; null when any night has no chart for it. */
