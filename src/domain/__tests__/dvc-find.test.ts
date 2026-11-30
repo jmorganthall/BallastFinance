@@ -65,7 +65,7 @@ describe('the DVC rental price', () => {
 
   it('sums column 0 over the resort nights and prices it at the rate a point, Predicted', () => {
     const e = dvcRentalEstimate(['2027-06-01', '2027-06-02'], BLT, index, 2_200)
-    expect(e).toEqual({ points: 28, ratePerPointCents: 2_200, cents: 61_600, nights: 2, certainty: 'predicted' })
+    expect(e).toEqual({ points: 28, column: 0, ratePerPointCents: 2_200, cents: 61_600, nights: 2, certainty: 'predicted' })
     expect(dvcRentalWords(e!)).toBe('DVC rental about $616, Predicted')
   })
 

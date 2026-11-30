@@ -77,6 +77,7 @@ describe('the search, from the address', () => {
       people: null,
       parks: null,
       drive: null,
+      room: null,
       month: null,
     })
   })
@@ -197,7 +198,7 @@ describe('the options, ranked', () => {
     costOf: (date): NightCost => ({ date, winner: { level: certainty, cents, asOf: TODAY, source: 'test', basis: null }, stale: false, disagrees: null }),
   })
   const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
-    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null, people: null, parks: null, drive: null, month: null },
+    search: { from: '2026-11-01', to: '2026-11-30', parkDays: { min: 3, max: 3 }, narrowing: {}, underCents: null, definiteOnly: false, sort: 'best', addOns: NO_ADD_ON_CHANGE, focus: null, people: null, parks: null, drive: null, room: null, month: null },
     stays: [
       { resort: resort('dear', 'Dear Resort'), grid: grid('Dear Resort', 600_00) },
       { resort: resort('cheap', 'Cheap Resort'), grid: grid('Cheap Resort', 200_00) },
@@ -363,6 +364,7 @@ describe('the options, ranked', () => {
         people: null,
         parks: null,
         drive: null,
+        room: null,
         month: null,
       }
       expect(explorerHref(s)).toBe('/trips?from=2027-03-01&to=2027-03-31&days=3-4&area=epcot&way=skyliner&under=6000&definite=1#explorer')

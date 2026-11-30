@@ -422,6 +422,12 @@ import {
   dvcAvailabilitySummary,
   dvcCalendarUrl,
   dvcStayOfUrl,
+  dvcRoomMap,
+  roomMapRows,
+  stayRoom,
+  type RoomMapRow,
+  catalogueResortOfDvcCode,
+  type DvcRoom,
   dvcNightDetail,
   dvcPullPlan,
   dvcRatePerPointCents,
@@ -5076,17 +5082,25 @@ export class Engine {
     ])
     const brand = BRAND_OF_DESTINATION[destination]
     const points = pointsIndex(nightPoints, catalogue.resorts)
-    // Every resort of the brand is priced, so each chip can say what it costs you; the narrowing picks which are ranked.
-    const ofBrand = placed.filter((r) => r.resort.brand === brand)
-    const stays = ofBrand
-      .map((resort) => {
-        const facts = priceFactsFor(resort.resort.name, { rates, quotes }, catalogue)
-        return { resort, grid: nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points }) }
-      })
-    const vehicle = explorerVehicle(trips, vehicles)
-    const searchAddOns = withAddOns(addOns, search.addOns)
     // Google Flights' passenger count: the usual party, or the count the search says.
     const priced = partyFor(search.people, party)
+    // Each resort's room for the search (D75): the room map is drawn from the same kept answers and charts, never stored.
+    const rooms = dvcRoomMap(dvcAnswers, points, catalogueResortOfDvcCode)
+    const guests = headCount(priced).guests
+    // Every resort of the brand with a room for the search is priced, so each chip can say what it costs you; the narrowing picks which are ranked.
+    const ofBrand = placed.filter((r) => r.resort.brand === brand)
+    const roomed = ofBrand.map((resort) => ({ resort, room: stayRoom(resort.resort, search.room, guests, rooms) }))
+    const stays = roomed.flatMap(({ resort, room }) => {
+      if (room === null) return []
+      const facts = priceFactsFor(resort.resort.name, { rates, quotes }, catalogue)
+      return [{ resort, room, grid: nightGrid({ stay: facts.stay, rates: facts.rates, quotes: facts.quotes, today, points }) }]
+    })
+    const roomless = narrowResorts(
+      roomed.filter((r) => r.room === null).map((r) => r.resort),
+      search.narrowing,
+    ).length
+    const vehicle = explorerVehicle(trips, vehicles)
+    const searchAddOns = withAddOns(addOns, search.addOns)
     const result = exploreOptions({
       search,
       stays,
@@ -5102,7 +5116,7 @@ export class Engine {
       weights,
       dvc: { points, ratePerPointCents: dvcRatePerPointCents(prices), answers: dvcAnswers },
     })
-    const chips = narrowingChips(search, ofBrand, result.bestByResort)
+    const chips = narrowingChips(search, stays.map((s) => s.resort), result.bestByResort)
     const perDay = (key: string) => prices.find((p) => p.key === key)?.amountCents ?? null
     return {
       ...result,
@@ -5114,7 +5128,8 @@ export class Engine {
       usualAddOns: addOns,
       addOns: searchAddOns,
       lightningLanePerDay: { none: 0, multi_pass: perDay('ll_multi_pass_per_person_per_day'), premier: perDay('ll_premier_per_person_per_day') },
-      guests: headCount(priced).guests,
+      guests,
+      roomless,
       drive,
       people: partyCount(priced),
       usualPeople: partyCount(party),
@@ -5551,6 +5566,29 @@ export class Engine {
    * DVC hint. An answer that cannot be read is left out. Only the addresses
    * are read first, so only the answers needed are loaded.
    */
+  /**
+   * The room map (D75): every DVC room the kept answers list over the Trips
+   * horizon, with the chart column it matched. Drawn each time from the raw
+   * answers and the kept charts, the same way Find draws it; never stored.
+   */
+  /** The room map, worded for the Data collection page. */
+  async dvcRoomMapRows(): Promise<RoomMapRow[]> {
+    const [map, catalogue] = await Promise.all([this.dvcRoomMapNow(), this.resortCatalogue()])
+    const names = new Map(catalogue.resorts.map((c) => [c.id, c.name]))
+    return roomMapRows(map, (id) => names.get(id) ?? null)
+  }
+
+  async dvcRoomMapNow(): Promise<DvcRoom[]> {
+    const today = this.today()
+    const until = addMonths(today, await this.horizonMonths())
+    const [answers, nightPoints, catalogue] = await Promise.all([
+      this.dvcKeptAnswers({ from: today, to: until }),
+      this.resortNightPoints({ from: today, to: addDays(until, 31) }),
+      this.resortCatalogue(),
+    ])
+    return dvcRoomMap(answers, pointsIndex(nightPoints, catalogue.resorts), catalogueResortOfDvcCode)
+  }
+
   async dvcKeptAnswers(range: { from: CivilDate; to: CivilDate }, limit: number = 60): Promise<DvcKeptAnswer[]> {
     const rows = await this.db
       .select({ id: sourcePullsTable.id, url: sourcePullsTable.url })

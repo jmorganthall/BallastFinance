@@ -4,8 +4,9 @@
  * looked, both Predicted. Neither changes an option's total or its rank.
  *
  * The rental price is Disney's points charts (D66, kept as
- * `resort_night_points`) for each resort night, column 0 (the cheapest
- * standard room), summed and priced at the household's "DVC rental, per
+ * `resort_night_points`) for each resort night, in the cheapest chart
+ * column of the room the search prices (D75, room.ts; column 0 until the
+ * room map has matched a room there), summed and priced at the household's "DVC rental, per
  * point" figure. A night with no chart points means no price at all, never
  * a part-price.
  *
@@ -26,6 +27,7 @@ import { addDays, addMonths, compareDates, toDayNumber, weekdayOf, type CivilDat
 import { DVC_QUERY_MAX_NIGHTS, dvcOpennessByResort, isDvcResortCode, type DvcAvailabilityRead, type DvcCalendarQuery, type DvcStay } from './dvc-availability'
 import { formatCents, type Cents } from './money'
 import { CERTAINTY_WORDS, type PointsIndex, type PriceCertainty } from './night-cost'
+import { cheapestColumn } from './room'
 import { shortDate } from './trip-plan'
 
 /** The catalogue's DVC resorts at Walt Disney World that the DVC API names (migration 0032's slugs). */
@@ -77,27 +79,26 @@ export function catalogueResortOfDvcCode(code: string): DvcCatalogueResortId | n
 
 /** What renting the window's resort nights with points comes to, from Disney's charts. Always Predicted. */
 export interface DvcRentalEstimate {
-  /** Column 0 points, summed over the resort nights. */
+  /** The room's points, summed over the resort nights: the cheapest of its chart columns (D75). */
   points: number
+  /** The chart column priced, counted from 0. */
+  column: number
   ratePerPointCents: Cents
   cents: Cents
   nights: number
   certainty: PriceCertainty
 }
 
-/** Null when the window has no resort nights or any night has no chart points. */
-export function dvcRentalEstimate(nights: readonly CivilDate[], resortId: string, points: PointsIndex, ratePerPointCents: Cents): DvcRentalEstimate | null {
-  if (nights.length === 0) return null
-  const charted = points.byResort.get(resortId)
-  if (charted === undefined) return null
-  let total = 0
-  for (const night of nights) {
-    const kept = charted.get(night)
-    const p = kept === undefined ? undefined : kept.points[0]
-    if (p === undefined || !(p > 0)) return null
-    total += p
-  }
-  return { points: total, ratePerPointCents, cents: total * ratePerPointCents, nights: nights.length, certainty: 'predicted' }
+/**
+ * The room's cheapest chart column over the nights (D75: the columns a room
+ * may be, from the room map; column 0 when none is matched yet), at the
+ * household's rate a point. Null when the window has no resort nights or any
+ * night has no chart points for every column.
+ */
+export function dvcRentalEstimate(nights: readonly CivilDate[], resortId: string, points: PointsIndex, ratePerPointCents: Cents, columns: readonly number[] = [0]): DvcRentalEstimate | null {
+  const best = cheapestColumn(nights, columns, points.byResort.get(resortId))
+  if (best === null) return null
+  return { points: best.points, column: best.column, ratePerPointCents, cents: best.points * ratePerPointCents, nights: nights.length, certainty: 'predicted' }
 }
 
 // -- the availability hint
@@ -185,10 +186,10 @@ export interface DvcFindInput {
   answers: readonly DvcKeptAnswer[]
 }
 
-/** The hint for one option, or null when the resort is not DVC or neither part has anything to say. */
-export function dvcOptionHint(nights: readonly CivilDate[], resort: { id: string; dvc: boolean }, input: DvcFindInput): DvcOptionHint | null {
+/** The hint for one option, or null when the resort is not DVC or neither part has anything to say. The room's columns price the rental (D75). */
+export function dvcOptionHint(nights: readonly CivilDate[], resort: { id: string; dvc: boolean }, input: DvcFindInput, columns: readonly number[] = [0]): DvcOptionHint | null {
   if (!resort.dvc) return null
-  const rental = dvcRentalEstimate(nights, resort.id, input.points, input.ratePerPointCents)
+  const rental = dvcRentalEstimate(nights, resort.id, input.points, input.ratePerPointCents, columns)
   const availability = dvcAvailabilityHint(nights, resort.id, input.answers)
   return rental === null && availability === null ? null : { rental, availability }
 }

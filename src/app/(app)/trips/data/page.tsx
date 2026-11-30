@@ -56,7 +56,7 @@ export default async function TripsDataPage({
   const { engine, viewer } = await requireEngine()
   const today = engine.today()
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
-  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest, dvcPullOn, dvcLastRun, dvcPlan, dvcMonthWide] = await Promise.all([
+  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest, dvcPullOn, dvcLastRun, dvcPlan, dvcMonthWide, dvcRooms] = await Promise.all([
     engine.pendingCrowdPull(),
     engine.tripShape(),
     engine.lodgingStays(),
@@ -74,6 +74,7 @@ export default async function TripsDataPage({
     engine.lastDvcPullRun(),
     engine.dvcPullPlanNow(),
     engine.dvcMonthWideNightDetail(),
+    engine.dvcRoomMapRows(),
   ])
   const dvcRunningSince = dvcPullRunningSince(viewer.householdId)
   const dvcFailure = dvcPullFailure(viewer.householdId)
@@ -571,6 +572,46 @@ export default async function TripsDataPage({
                 )}
               </div>
             ) : null}
+            <div id="room-map" className="mt-4 text-sm">
+              <p className="font-semibold">Room map</p>
+              <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+                Which column of Disney&apos;s points chart each DVC room is, for Find&apos;s Room picker. Matched, never read from the chart&apos;s
+                column labels: a column whose nights add up to the points the DVC API asked for that room, in most of the kept answers that
+                could check it. Sleeps is Ballast&apos;s reading of the room type, the fewest it sleeps anywhere.
+              </p>
+              {dvcRooms.length === 0 ? (
+                <p className="mt-2 text-xs text-[var(--color-ink-soft)]">No kept DVC answers yet: press Pull now above.</p>
+              ) : (
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="text-[var(--color-ink-soft)]">
+                        <th className="py-1 pr-2 font-medium">Resort</th>
+                        <th className="py-1 pr-2 font-medium">Room</th>
+                        <th className="py-1 pr-2 font-medium">Code</th>
+                        <th className="py-1 pr-2 font-medium">Picker</th>
+                        <th className="py-1 pr-2 text-right font-medium">Sleeps</th>
+                        <th className="py-1 pr-2 text-right font-medium">Column</th>
+                        <th className="py-1 font-medium">Match</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-line)]">
+                      {dvcRooms.map((r) => (
+                        <tr key={r.key} className={r.matched ? '' : 'text-[var(--color-ink-soft)]'}>
+                          <td className="py-1 pr-2">{r.resort}</td>
+                          <td className="py-1 pr-2">{r.room}</td>
+                          <td className="py-1 pr-2">{r.code}</td>
+                          <td className="py-1 pr-2">{r.picker}</td>
+                          <td className="py-1 pr-2 text-right">{r.sleeps}</td>
+                          <td className="py-1 pr-2 text-right">{r.column}</td>
+                          <td className="py-1">{r.match}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </Card>
         </section>
 
