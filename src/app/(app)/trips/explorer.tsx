@@ -45,6 +45,9 @@ import {
   findMonthsWords,
   shortDate,
   weekdayName,
+  TRIP_MARK_WORDS,
+  TRIP_MARKS,
+  tripMarksAttr,
   type CalendarMonth,
   type CostPart,
   type DriveChoice,
@@ -53,8 +56,10 @@ import {
   type LightningLaneChoice,
   type ParkHopperChoice,
   type StartLevel,
+  type TripMark,
 } from '@/domain'
 import { BusyBar, CANT_GO, NO_SCHOOL } from './park-calendar'
+import { TripHover } from './trip-hover'
 
 /** A pill about 30px tall, with a 44px tap area around it (the one-handed rule, PRD §9) that does not change its look. */
 const chip = 'relative rounded-full border px-3 py-1 text-sm before:absolute before:inset-x-0 before:-inset-y-[7px]'
@@ -415,6 +420,25 @@ const LEVEL_CLASS: Record<StartLevel, string> = {
   high: 'text-[var(--color-ink-soft)]',
 }
 
+/**
+ * A day of the trip a start's price is for, while the start is pointed at
+ * (trip-hover.tsx sets data-trip-mark on the day): travel in the caution
+ * amber, park days in the accent blue, a short park day dashed. A tint and
+ * an inner border, so the school shading and the busy bar still show.
+ */
+const TRIP_MARK_OVERLAY =
+  'pointer-events-none absolute inset-0 hidden ' +
+  'group-data-[trip-mark=travel]:block group-data-[trip-mark=travel]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=travel]:shadow-[inset_0_0_0_3px_var(--color-caution)] ' +
+  'group-data-[trip-mark=park]:block group-data-[trip-mark=park]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=park]:shadow-[inset_0_0_0_3px_var(--color-accent)] ' +
+  'group-data-[trip-mark=quick_park]:block group-data-[trip-mark=quick_park]:bg-[color-mix(in_oklch,var(--color-accent)_15%,transparent)] group-data-[trip-mark=quick_park]:outline-2 group-data-[trip-mark=quick_park]:outline-dashed group-data-[trip-mark=quick_park]:-outline-offset-[3px] group-data-[trip-mark=quick_park]:outline-[var(--color-accent)]'
+
+/** The legend's swatch for each mark, drawn as the day is. */
+const TRIP_MARK_SWATCH: Record<TripMark, string> = {
+  travel: 'bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-caution)]',
+  park: 'bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-accent)]',
+  quick_park: 'bg-[color-mix(in_oklch,var(--color-accent)_15%,transparent)] outline-2 outline-dashed -outline-offset-2 outline-[var(--color-accent)]',
+}
+
 const pager = 'inline-flex min-h-11 items-center rounded-lg border border-[var(--color-line)] px-3 text-sm hover:bg-[var(--color-accent-soft)]'
 
 /**
@@ -442,7 +466,14 @@ function FindDayCell({ day, href }: { day: FindDay; href: string | null }) {
   const box = 'absolute inset-0 block px-0.5 pt-0.5 text-left sm:px-1.5 sm:pt-1'
   if (href !== null) {
     return (
-      <Link href={href} prefetch={false} aria-label={day.words} title={day.words} className={`${box} hover:ring-2 hover:ring-inset hover:ring-[var(--color-accent)]`}>
+      <Link
+        href={href}
+        prefetch={false}
+        aria-label={day.words}
+        title={day.words}
+        data-trip={day.price === null ? undefined : tripMarksAttr(day.price.trip)}
+        className={`${box} hover:ring-2 hover:ring-inset hover:ring-[var(--color-accent)]`}
+      >
         {body}
       </Link>
     )
@@ -472,6 +503,15 @@ export function StartGrid({ view, calendars }: { view: ExplorerView; calendars: 
         Each day shows the cheapest whole trip leaving it for {partyCountWords(view.people)} with these chips, and how busy the parks are, from 1 quiet to 10 packed. Shaded days
         have no school, striped days we cannot go, and the cheapest third of the prices are in bold green.
       </p>
+      <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--color-ink-soft)]">
+        <span>Point at a day to see the trip its price is for:</span>
+        {TRIP_MARKS.map((m) => (
+          <span key={m} className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className={`inline-block h-3.5 w-5 rounded-sm ${TRIP_MARK_SWATCH[m]}`} />
+            {TRIP_MARK_WORDS[m]}
+          </span>
+        ))}
+      </p>
       <nav aria-label="Months shown" className="mt-3 flex items-center justify-between gap-2">
         {shown.earlier ? (
           <Link href={explorerHref(search, { month: shown.earlier })} scroll={false} prefetch={false} className={pager}>
@@ -490,34 +530,38 @@ export function StartGrid({ view, calendars }: { view: ExplorerView; calendars: 
         )}
       </nav>
       {/* One month to a row on a phone and a tablet, two on a small laptop, three from a laptop's width on. */}
-      <div className="mt-3 grid gap-x-6 gap-y-5 lg:grid-cols-2 xl:grid-cols-3">
-        {months.map((m) => (
-          <div key={m.month} className="min-w-0">
-            <p className="text-sm font-medium sm:text-base">{m.words}</p>
-            <div className="mt-1 grid grid-cols-7 text-center text-xs text-[var(--color-ink-soft)]" aria-hidden="true">
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-                <span key={i}>{d}</span>
-              ))}
+      <TripHover>
+        <div className="mt-3 grid gap-x-6 gap-y-5 lg:grid-cols-2 xl:grid-cols-3">
+          {months.map((m) => (
+            <div key={m.month} className="min-w-0">
+              <p className="text-sm font-medium sm:text-base">{m.words}</p>
+              <div className="mt-1 grid grid-cols-7 text-center text-xs text-[var(--color-ink-soft)]" aria-hidden="true">
+                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+                  <span key={i}>{d}</span>
+                ))}
+              </div>
+              {/* The 1px gap over the line colour draws the borders between days. */}
+              <div className="mt-0.5 grid grid-cols-7 gap-px overflow-hidden rounded-lg border border-[var(--color-line)] bg-[var(--color-line)]">
+                {m.weeks.flat().map((d, i) =>
+                  d === null ? (
+                    <span key={i} className="bg-[var(--color-card)]" />
+                  ) : (
+                    <div
+                      key={d.cell.date}
+                      data-date={d.cell.date}
+                      className="group relative h-16 overflow-hidden bg-[var(--color-card)] tabular-nums sm:h-20 2xl:h-24"
+                      style={d.cell.noSchool ? NO_SCHOOL : undefined}
+                    >
+                      <span aria-hidden="true" className={TRIP_MARK_OVERLAY} />
+                      <FindDayCell day={d} href={d.price === null ? null : explorerHref(search, { focus: d.price.window })} />
+                    </div>
+                  ),
+                )}
+              </div>
             </div>
-            {/* The 1px gap over the line colour draws the borders between days. */}
-            <div className="mt-0.5 grid grid-cols-7 gap-px overflow-hidden rounded-lg border border-[var(--color-line)] bg-[var(--color-line)]">
-              {m.weeks.flat().map((d, i) =>
-                d === null ? (
-                  <span key={i} className="bg-[var(--color-card)]" />
-                ) : (
-                  <div
-                    key={d.cell.date}
-                    className="relative h-16 overflow-hidden bg-[var(--color-card)] tabular-nums sm:h-20 2xl:h-24"
-                    style={d.cell.noSchool ? NO_SCHOOL : undefined}
-                  >
-                    <FindDayCell day={d} href={d.price === null ? null : explorerHref(search, { focus: d.price.window })} />
-                  </div>
-                ),
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </TripHover>
     </details>
   )
 }

@@ -84,7 +84,7 @@ import {
   type TripAddOns,
   type UsualTraveler,
 } from './trip-party'
-import { exploreTripName, parseParkDays, shapeCode, shapeWords, type DriveLegs, type TripShape } from './trip-shape'
+import { exploreTripName, parseParkDays, shapeCode, shapeWords, type DriveLegs, type ShapedDay, type TripShape } from './trip-shape'
 import { BEST_WEEKS_SHOWN, scoresOf, type WeekWeights } from './trip-when'
 
 // ---------------------------------------------------------------- the search
@@ -679,6 +679,34 @@ export interface ExplorerResult {
 export interface StartPrice {
   cents: Cents
   window: WindowKey
+  /** Every day of that trip, travel or park, so the grid can show what the price is for. */
+  trip: TripMarkDay[]
+}
+
+/** How a day of a start's trip is shown when the start is pointed at on Find's grid. */
+export type TripMark = 'travel' | 'park' | 'quick_park'
+
+export const TRIP_MARKS: readonly TripMark[] = ['travel', 'park', 'quick_park']
+
+export const TRIP_MARK_WORDS: Record<TripMark, string> = {
+  travel: 'Travel day',
+  park: 'Park day',
+  quick_park: 'Short park day',
+}
+
+export interface TripMarkDay {
+  date: CivilDate
+  mark: TripMark
+}
+
+/** A trip's days as the grid marks them: leaving in the evening is travel too. */
+export function tripMarks(days: readonly ShapedDay[]): TripMarkDay[] {
+  return days.map((d) => ({ date: d.date, mark: d.role === 'leave_evening' ? 'travel' : d.role }))
+}
+
+/** The trip's days for the page to read on hover: "2027-01-03:travel 2027-01-04:park". */
+export function tripMarksAttr(trip: readonly TripMarkDay[]): string {
+  return trip.map((d) => `${d.date}:${d.mark}`).join(' ')
 }
 
 /** The cheapest priced option leaving on each day. */
@@ -688,7 +716,7 @@ export function cheapestByStart(options: readonly Pick<TripOption, 'window' | 't
     if (o.totalCents === null) continue
     const have = out[o.window.startDate]
     if (have === undefined || o.totalCents < have.cents) {
-      out[o.window.startDate] = { cents: o.totalCents, window: { firstParkDate: o.window.firstParkDate, parkDays: o.window.parkDays } }
+      out[o.window.startDate] = { cents: o.totalCents, window: { firstParkDate: o.window.firstParkDate, parkDays: o.window.parkDays }, trip: tripMarks(o.window.days) }
     }
   }
   return out
