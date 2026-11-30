@@ -13,11 +13,13 @@ import {
   explorerSearchFrom,
   parseDvcSku,
   pointsIndex,
+  roomCashGrid,
   roomKindFrom,
   roomMapRows,
   stayRoom,
   type DvcAvailabilityRow,
   type DvcRoom,
+  type NightGrid,
   type NightPoints,
   type RoomMapAnswer,
 } from '@/domain'
@@ -103,6 +105,9 @@ describe("a resort's room for a search", () => {
     expect(stayRoom(blt, null, 2, map)).toMatchObject({ kind: 'standard', words: 'Studio', sleeps: 2, columns: [0, 1], matched: true })
     // Three do not fit the Duo studio.
     expect(stayRoom(blt, null, 3, map)).toMatchObject({ kind: 'standard', sleeps: 4, columns: [1] })
+    // The studio cash rate is the studio that sleeps 4, never the Duo.
+    expect(stayRoom(blt, '1br', 3, map)!.studioColumns).toEqual([1])
+    expect(stayRoom(hotel, null, 3, map)!.studioColumns).toEqual([])
     // Five fit no studio or 1 bedroom here, and no 2 bedroom is matched: left out.
     expect(stayRoom(blt, null, 5, map)).toBeNull()
   })
@@ -161,5 +166,41 @@ describe('the room map, as Data collection lists it', () => {
     })
     expect(rows[1]).toMatchObject({ picker: 'Not offered', sleeps: '' })
     expect(roomMapRows(map, () => null)[0]!.resort).toBe(BLT)
+  })
+})
+
+describe("a bigger room's cash", () => {
+  const studio: NightGrid = {
+    stay: BLT,
+    today: '2026-11-30',
+    costOf: (date) => ({
+      date,
+      winner: date === '2027-06-08' ? null : { level: 'rates_week', cents: 700_00, asOf: '2026-11-20', source: 'resortings.com', basis: null },
+      stale: false,
+      disagrees: null,
+    }),
+  }
+  const charted = charts.byResort.get(BLT)
+
+  it("is the studio's night times the room's points over the studio's, Predicted", () => {
+    const grid = roomCashGrid(studio, charted, [1], [2])
+    // Jun 6: 700 x 27 / 14 = 1,350.
+    expect(grid.costOf('2027-06-06').winner).toMatchObject({ level: 'predicted', cents: 1350_00, asOf: '2026-11-20', source: 'resortings.com' })
+    expect(grid.costOf('2027-06-06').winner!.basis).toMatch(/studio rate scaled by its points/)
+  })
+
+  it('takes the cheapest column of each, and rounds up to the cent', () => {
+    // Jun 13: studio columns 1 and 2 give 15; room columns 0 and 2 give 9. 700 x 9 / 15 = 420.
+    expect(roomCashGrid(studio, charted, [1, 2], [0, 2]).costOf('2027-06-13').winner!.cents).toBe(420_00)
+    const odd: NightGrid = { ...studio, costOf: (date) => ({ ...studio.costOf(date), winner: { ...studio.costOf(date).winner!, cents: 1 } }) }
+    expect(roomCashGrid(odd, charted, [1], [2]).costOf('2027-06-06').winner!.cents).toBe(2)
+  })
+
+  it('has no night where the studio has none or a chart is missing', () => {
+    const grid = roomCashGrid(studio, charted, [1], [2])
+    expect(grid.costOf('2027-06-08').winner).toBeNull()
+    expect(grid.costOf('2027-06-20').winner).toBeNull()
+    expect(roomCashGrid(studio, undefined, [1], [2]).costOf('2027-06-06').winner).toBeNull()
+    expect(roomCashGrid(studio, charted, [1], [7]).costOf('2027-06-06').winner).toBeNull()
   })
 })

@@ -38,7 +38,7 @@
 
 import { addDays, addMonths, assertCivilDate, compareDates, type CivilDate } from './dates'
 import { dvcOptionHint, type DvcFindInput, type DvcOptionHint } from './dvc-find'
-import { roomKindFrom, STANDARD_ROOM, type RoomKind, type StayRoom } from './room'
+import { roomCashGrid, roomKindFrom, STANDARD_ROOM, type RoomKind, type StayRoom } from './room'
 import { monthLabel, monthOf, shiftMonth, type CalendarCell, type CalendarMonth } from './park-data'
 import { measureWindows, pickTop, windowReasons, type MeasuredWindow, type MeasureInput } from './explore'
 import type { Cents } from './money'
@@ -915,6 +915,21 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     return parts
   }
 
+  // Each resort's sleeping grid for its room, once (D75): a standard room is the grid as it stands; a
+  // bigger DVC room is the studio's night scaled by points, Predicted; anything else has no cash rate.
+  const roomGrids = new Map<string, NightGrid>()
+  for (const stay of input.stays) {
+    const room = stay.room ?? STANDARD_ROOM
+    const charted = input.dvc?.points.byResort.get(stay.resort.resort.id)
+    const grid =
+      room.kind === 'standard'
+        ? stay.grid
+        : stay.resort.resort.dvc && room.studioColumns.length > 0 && charted !== undefined
+          ? roomCashGrid(stay.grid, charted, room.studioColumns, room.columns)
+          : noCashRate(stay.grid)
+    roomGrids.set(stay.resort.resort.id, grid)
+  }
+
   const options: Omit<TripOption, 'score' | 'reasons'>[] = []
   const bestByResort: Record<string, Cents> = {}
   let excludedByPrice = 0
@@ -926,7 +941,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
       const id = stay.resort.resort.id
       const isKept = keptIds.has(id)
       const room = stay.room ?? STANDARD_ROOM
-      const price = windowPriceOnGrid(m, room.kind === 'standard' ? stay.grid : noCashRate(stay.grid), input.roadNightCents)
+      const price = windowPriceOnGrid(m, roomGrids.get(id)!, input.roadNightCents)
       const sleeping = sleepingPart(price, stay.room)
       const parts = [sleeping, ...fixed]
       const known = parts.filter((p) => p.cents !== null)

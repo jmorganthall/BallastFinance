@@ -257,6 +257,30 @@ describe('the options, ranked', () => {
     expect(definite.excludedByCertainty).toBe(definite.considered)
   })
 
+  it("prices a bigger DVC room from the studio's rate by points, Predicted, and a room with no studio to scale from as Unknown (D75)", () => {
+    const dvcResort = (id: string, name: string): PlacedResort => ({ ...resort(id, name), resort: { ...resort(id, name).resort, dvc: true } })
+    const oneBedroom = { kind: '1br' as const, sleeps: 4, words: '1 bedroom', columns: [1], matched: true, studioColumns: [0] }
+    const nights: NightPoints[] = []
+    for (let d = '2026-11-01'; d <= '2026-11-30'; d = addDays(d, 1)) nights.push({ resortId: 'cheap', night: d, points: [15, 30], chartYear: 2026, kind: 'dvc' })
+    const dvc = { points: pointsIndex(nights, []), ratePerPointCents: 2_200, answers: [] }
+    const stays = [
+      { resort: dvcResort('cheap', 'Cheap Resort'), room: oneBedroom, grid: grid('Cheap Resort', 200_00) },
+      { resort: dvcResort('dear', 'Dear Resort'), room: { ...oneBedroom, studioColumns: [] }, grid: grid('Dear Resort', 600_00) },
+    ]
+    const search = { ...input().search, room: '1br' as const }
+    const r = exploreOptions(input({ stays, dvc, search }))
+    const best = r.top[0]!
+    expect(best.resort.resort.id).toBe('cheap')
+    expect(best.certainty).toBe('predicted')
+    expect(best.parts[0]!.cents).toBe(400_00 * best.window.resortNights.length + best.window.roadNights * 150_00)
+    expect(best.room.words).toBe('1 bedroom')
+    const focus = { firstParkDate: best.window.firstParkDate, parkDays: best.window.parkDays }
+    const dear = exploreOptions(input({ stays, dvc, search: { ...search, focus } })).focused.find((o) => o.resort.resort.id === 'dear')!
+    expect(dear.parts[0]!.cents).toBeNull()
+    // Without the charts there is nothing to scale by.
+    expect(exploreOptions(input({ stays, search })).top.every((o) => o.totalCents === null)).toBe(true)
+  })
+
   it('puts the DVC hint beside a DVC resort, never in its total or its rank (D72)', () => {
     const dvcResort = (id: string, name: string): PlacedResort => ({ ...resort(id, name), resort: { ...resort(id, name).resort, dvc: true } })
     const stays = [
