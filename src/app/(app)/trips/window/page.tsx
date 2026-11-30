@@ -28,6 +28,7 @@ import {
   tierWords,
   TRANSPORT_WORDS,
   TripDataError,
+  ROOM_KIND_WORDS,
 } from '@/domain'
 import { ChipMenus } from '../chip-menus'
 import { AddOnPicker, datesWords, DriveMenu, NarrowingMenus, PartRows, resortWords } from '../explorer'
@@ -104,7 +105,8 @@ export default async function TripWindowPage({ searchParams }: { searchParams: P
       <p className="text-sm text-[var(--color-ink-soft)]">{first.words}</p>
       <p className="text-xs text-[var(--color-ink-soft)]">{reasons.join(' · ')}</p>
       <p className="text-xs text-[var(--color-ink-soft)]">
-        For {partyCountWords(view.people)} · {parksWords(view.search.parks)} · {view.search.drive ? DRIVE_CHOICE_WORDS[view.search.drive].toLowerCase() : 'our usual drive'}
+        For {partyCountWords(view.people)} · {parksWords(view.search.parks)} · {view.search.drive ? DRIVE_CHOICE_WORDS[view.search.drive].toLowerCase() : 'our usual drive'} ·{' '}
+        {view.search.room ? ROOM_KIND_WORDS[view.search.room].toLowerCase() : 'the cheapest room that fits'}
       </p>
 
       <div className="xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start xl:gap-x-6">

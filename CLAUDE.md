@@ -862,6 +862,31 @@ principles, and they are non-negotiable.
   is said apart ("2 more free only some nights of the 31 asked") and never
   counted open; only a room open for the whole stay asked counts. This
   holds even when the answer lists nights, until a later change reads them.
+- **Room type is first-class** (D75 proposed; Josh, Nov 29: room type is a
+  "huge impact to cost", and "the find view defaults to best or cheapest
+  until the user refines selection"). Code: `src/domain/room.ts`.
+  (1) Kinds: standard (studio or standard room), 1, 2, 3 bedroom, cabin.
+  A hotel has one standard room sleeping 4 (resortings.com's rate is that
+  room). A DVC room type sleeps the fewest it sleeps anywhere
+  (`DVC_ROOM_SLEEPS`: a Duo or Tower studio 2, a studio 4), so a room is
+  never said to fit a party it may not. A party's size is `headCount`'s
+  guests (under-3s not counted).
+  (2) Which chart column a DVC room is comes from the API, never the chart's
+  column labels: each kept answer gives a SKU's points for a stay, and the
+  column whose nights sum to it gets a vote. Matched when one column has the
+  most votes and at least half the answers that could vote; a tie is
+  unsure, too few is no match, no chart for the nights is not charted
+  (`dvcRoomMap`). Derived on each read, never stored; the Data collection
+  page lists it (Room map) for Josh to check.
+  (3) Find's Room picker (`room=`): no pick is each resort's cheapest room
+  that sleeps the party, smallest kind first; a pick keeps that kind only. A
+  resort with no room that fits is left out and counted ("N resorts have no
+  room that sleeps everyone"). At a DVC resort with no matched room yet, a
+  studio at column 0 stands in, as Find priced before rooms.
+  (4) A DVC option's rental and night shaping use the cheapest of its
+  room's matched columns over the nights (`cheapestColumn`). Only a
+  standard room has a cash rate; a bigger room's sleeping is Unknown until
+  a later change prices it.
 - **Trips is a set of tabs, one job each** (PRD §16, D69 proposed). One
   page grew past a thousand lines, so `src/app/(app)/trips/` holds a page
   per job under `TripsHeader` (`shared.tsx`): Find (`/trips`, the explorer,

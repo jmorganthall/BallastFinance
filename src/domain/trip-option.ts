@@ -38,6 +38,7 @@
 
 import { addDays, addMonths, assertCivilDate, compareDates, type CivilDate } from './dates'
 import { dvcOptionHint, type DvcFindInput, type DvcOptionHint } from './dvc-find'
+import { roomKindFrom, STANDARD_ROOM, type RoomKind, type StayRoom } from './room'
 import { monthLabel, monthOf, shiftMonth, type CalendarCell, type CalendarMonth } from './park-data'
 import { measureWindows, pickTop, windowReasons, type MeasuredWindow, type MeasureInput } from './explore'
 import type { Cents } from './money'
@@ -118,6 +119,8 @@ export interface ExplorerSearch {
   parks: ThemePark[] | null
   /** How to drive: straight through, a night on the way down, or one each way; null is the family's shape. */
   drive: DriveChoice | null
+  /** The room kind (D75); null is each resort's cheapest room that sleeps everyone. */
+  room: RoomKind | null
   /**
    * The first of the months Find's date grid shows ("2027-03"); null is the
    * month of `from`. Earlier and Later move it; it never changes the dates
@@ -363,6 +366,7 @@ export function explorerSearchFrom(
     people: countFrom(params),
     parks: parks ? ADD_ON_PARKS.filter((p) => parks.includes(PARK_CODES[p])) : null,
     drive,
+    room: roomKindFrom(params.room),
     month,
   }
 }
@@ -583,8 +587,8 @@ export function partyCosts(input: Pick<FixedCostInput, 'party' | 'addOns' | 'ref
   return parts
 }
 
-/** Sleeping as a part: the resort nights and the nights on the road, labelled by its least sure night. */
-export function sleepingPart(price: WindowPrice): CostPart {
+/** Sleeping as a part: the resort nights and the nights on the road, labelled by its least sure night; the room first when one is named (D75). */
+export function sleepingPart(price: WindowPrice, room?: Pick<StayRoom, 'words'>): CostPart {
   const l = price.lodging
   const road = price.roadNights > 0 ? `, ${plural(price.roadNights, 'night', 'nights')} on the way at ${formatCents(price.roadNightCents)}` : ''
   return {
@@ -593,7 +597,7 @@ export function sleepingPart(price: WindowPrice): CostPart {
     cents: price.cents,
     certainty: l.certainty,
     varies: true,
-    detail: `${plural(l.nights, 'night', 'nights')} at the resort, ${priceWords(price)}${road}`,
+    detail: `${room ? `${room.words}, ` : ''}${plural(l.nights, 'night', 'nights')} at the resort, ${priceWords(price)}${road}`,
     asOf: l.oldestAsOf,
     sourceUrl: null,
   }
@@ -625,12 +629,14 @@ export interface TripOption {
    * never in its total or its rank; set only on the options Find shows.
    */
   dvc?: DvcOptionHint | null
+  /** The room priced (D75). */
+  room: StayRoom
 }
 
 export interface ExplorerInput extends Omit<MeasureInput, 'from' | 'lastStart' | 'priceOf' | 'parkDays'> {
   search: ExplorerSearch
-  /** The resorts the narrowing keeps, each with its night grid. */
-  stays: readonly { resort: PlacedResort; grid: NightGrid }[]
+  /** Every resort with a room for the search (D75), each with that room and its night grid; no room is a standard room, as Find priced before rooms. */
+  stays: readonly { resort: PlacedResort; room?: StayRoom; grid: NightGrid }[]
   roadNightCents: Cents
   costs: FixedCostInput
   weights?: WeekWeights
@@ -875,6 +881,15 @@ export function windowChoices(options: readonly TripOption[], sort: ExplorerSort
 }
 
 /**
+ * A bigger room's nights (D75): no published cash rate covers them yet
+ * (resortings.com publishes the standard room only), so each night is
+ * Unknown rather than the studio's price.
+ */
+function noCashRate(grid: NightGrid): NightGrid {
+  return { stay: grid.stay, today: grid.today, costOf: (date) => ({ date, winner: null, stale: false, disagrees: null }) }
+}
+
+/**
  * Every window in the dates at every resort kept, priced in full and
  * ranked. The engine gathers the facts and builds each resort's grid once;
  * this decides.
@@ -910,8 +925,9 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
     for (const stay of input.stays) {
       const id = stay.resort.resort.id
       const isKept = keptIds.has(id)
-      const price = windowPriceOnGrid(m, stay.grid, input.roadNightCents)
-      const sleeping = sleepingPart(price)
+      const room = stay.room ?? STANDARD_ROOM
+      const price = windowPriceOnGrid(m, room.kind === 'standard' ? stay.grid : noCashRate(stay.grid), input.roadNightCents)
+      const sleeping = sleepingPart(price, stay.room)
       const parts = [sleeping, ...fixed]
       const known = parts.filter((p) => p.cents !== null)
       const totalCents = sleeping.cents === null ? null : known.reduce((s, p) => s + p.cents!, 0)
@@ -934,6 +950,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
         varyingCents: sleeping.cents,
         certainty: sleeping.certainty,
         words: shapeWords(m),
+        room,
       })
     }
   }
@@ -964,7 +981,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   const focused = search.focus ? [...scored].sort((a, b) => byTotal(a, b) || a.resort.resort.name.localeCompare(b.resort.resort.name)) : []
   // The DVC hint goes only on what Find shows, after ranking, so it can never move a rank or a total.
   const dvcInput = input.dvc
-  const withDvc = (o: TripOption): TripOption => (dvcInput === undefined ? o : { ...o, dvc: dvcOptionHint(o.window.resortNights, o.resort.resort, dvcInput) })
+  const withDvc = (o: TripOption): TripOption => (dvcInput === undefined ? o : { ...o, dvc: dvcOptionHint(o.window.resortNights, o.resort.resort, dvcInput, o.room.columns) })
   const choices = search.focus ? [] : windowChoices(scored, search.sort, input.limit ?? BEST_WEEKS_SHOWN).map((c) => ({ ...c, cheapest: withDvc(c.cheapest) }))
   return {
     top: top.map(withDvc),
@@ -1058,6 +1075,7 @@ function laterParams(search: ExplorerSearch): [string, string][] {
   }
   if (search.parks) out.push(['parks', search.parks.map((p) => PARK_CODES[p]).join(',')])
   if (search.drive) out.push(['stop', search.drive])
+  if (search.room) out.push(['room', search.room])
   if (search.month) out.push(['month', search.month])
   if (search.focus) {
     out.push(['park', search.focus.firstParkDate])
@@ -1073,7 +1091,7 @@ function laterParams(search: ExplorerSearch): [string, string][] {
  */
 export function explorerHref(
   search: ExplorerSearch,
-  change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus' | 'people' | 'parks' | 'drive' | 'month'>> = {},
+  change: Partial<Pick<ExplorerSearch, 'narrowing' | 'sort' | 'addOns' | 'focus' | 'people' | 'parks' | 'drive' | 'room' | 'month'>> = {},
 ): string {
   const s: ExplorerSearch = { ...search, ...change }
   const q = new URLSearchParams()
@@ -1193,6 +1211,8 @@ export interface ExplorerView extends ExplorerResult {
   lightningLanePerDay: Record<LightningLaneChoice, Cents | null>
   /** Guests who need a ticket: everyone but under 3. */
   guests: number
+  /** Resorts the chips keep that have no room sleeping everyone, or none of the picked kind (D75): left out. */
+  roomless: number
   drive: DriveEstimate | null
   /** Who this search prices, by band, and who usually goes. */
   people: PartyCount
@@ -1206,8 +1226,10 @@ export function deltaWords(cents: Cents): string {
 }
 
 /** What "Make this a trip" starts: the dates laid out, named for the month and the resort. */
-export function optionTripHref(o: Pick<TripOption, 'window' | 'resort'>): string {
-  const name = `${exploreTripName(o.window)}, ${o.resort.resort.name.replace(/^Disney's\s+/, '')}`
+export function optionTripHref(o: Pick<TripOption, 'window' | 'resort'> & { room?: Pick<StayRoom, 'kind' | 'words'> }): string {
+  // A bigger room is in the name until trips carry a resort and a room (D75).
+  const room = o.room && o.room.kind !== 'standard' ? `, ${o.room.words}` : ''
+  const name = `${exploreTripName(o.window)}, ${o.resort.resort.name.replace(/^Disney's\s+/, '')}${room}`
   return `/trips/new?start=${o.window.startDate}&end=${o.window.endDate}&layout=${shapeCode(o.window)}&name=${encodeURIComponent(name)}#new-trip`
 }
 

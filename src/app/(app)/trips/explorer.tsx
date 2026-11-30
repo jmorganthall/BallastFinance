@@ -37,6 +37,8 @@ import {
   PARK_LABELS,
   parksWords,
   PARTY_BAND_MAX,
+  ROOM_KIND_WORDS,
+  ROOM_KINDS,
   partyCountWords,
   findGrid,
   findMonths,
@@ -133,7 +135,7 @@ export function FindSearch({ view }: { view: ExplorerView }) {
   return (
     <Form key={explorerHref(search)} action="/trips" scroll={false}>
       {/* Two to a row on a phone and a tablet, one row from xl; capped so the fields never stretch across a wide screen. */}
-      <div className="grid max-w-5xl grid-cols-2 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,8rem)_minmax(0,14rem)_auto]">
+      <div className="grid max-w-6xl grid-cols-2 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,7rem)_minmax(0,13rem)_minmax(0,13rem)_auto]">
         <label className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
           Leave on or after
           <input name="from" type="date" defaultValue={search.from} className={field} />
@@ -150,6 +152,18 @@ export function FindSearch({ view }: { view: ExplorerView }) {
           People
           <PeoplePicker view={view} />
         </div>
+        <label className="block min-w-0 text-xs text-[var(--color-ink-soft)]">
+          Room
+          {/* Google Flights' cabin class (D75): no pick is each resort's cheapest room that sleeps everyone. */}
+          <select name="room" defaultValue={search.room === null ? '' : search.room} className={field}>
+            <option value="">Cheapest that fits</option>
+            {ROOM_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {ROOM_KIND_WORDS[k]}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="col-span-2 flex items-end xl:col-span-1">
           {/*
             "Searching…" while a search loads. next/form sends a search as a navigation, not a form action, so
@@ -183,7 +197,7 @@ export function FindSearch({ view }: { view: ExplorerView }) {
 }
 
 /** The keys the search bar sets itself; a new search also starts its date grid at its own first month. */
-const SEARCH_BAR_FIELDS: readonly string[] = ['from', 'to', 'days', 'under', 'definite', 'adults', 'kids', 'under3', 'month']
+const SEARCH_BAR_FIELDS: readonly string[] = ['from', 'to', 'days', 'under', 'definite', 'adults', 'kids', 'under3', 'room', 'month']
 
 const applyButton = 'mt-2 w-full rounded-lg bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-[var(--color-on-fill)]'
 
@@ -508,22 +522,34 @@ export function StartGrid({ view, calendars }: { view: ExplorerView; calendars: 
   )
 }
 
+/** "2 resorts left out: none has a 1 bedroom that sleeps 5." (D75) */
+export function roomlessWords(view: Pick<ExplorerView, 'roomless' | 'guests' | 'search'>): string | null {
+  if (view.roomless === 0) return null
+  const room = view.search.room ? `a ${ROOM_KIND_WORDS[view.search.room].toLowerCase()}` : 'a room'
+  return `${view.roomless} ${view.roomless === 1 ? 'resort' : 'resorts'} left out: none has ${room} that sleeps ${view.guests}.`
+}
+
 /** The dates, best or cheapest first, each with the cheapest resort that fits; a tap opens them. */
 export function WindowList({ view }: { view: ExplorerView }) {
   const { search } = view
+  const roomless = roomlessWords(view)
   if (view.choices.length === 0) {
     return (
       <p className="mt-4 text-sm text-[var(--color-ink-soft)]">
         {view.resorts === 0
-          ? view.universalLeftOut
-            ? 'No Disney resort fits these chips, and Universal has no park data or prices in Ballast yet.'
-            : 'No resort fits these chips.'
+          ? roomless !== null
+            ? `No resort fits these chips and this room. ${roomless}`
+            : view.universalLeftOut
+              ? 'No Disney resort fits these chips, and Universal has no park data or prices in Ballast yet.'
+              : 'No resort fits these chips.'
           : 'No trip fits: try wider dates, fewer park days, or a higher ceiling.'}
       </p>
     )
   }
   return (
-    // One column, two side by side on a wide screen (read across, best first); the 1px gap over the line colour draws the dividers, and an odd last one spans both.
+    <>
+    {roomless !== null ? <p className="mt-4 text-xs text-[var(--color-ink-soft)]">{roomless}</p> : null}
+    {/* One column, two side by side on a wide screen (read across, best first); the 1px gap over the line colour draws the dividers, and an odd last one spans both. */}
     <ol className={`${loading} mt-4 grid gap-px overflow-hidden rounded-xl border border-[var(--color-line)] bg-[var(--color-line)] 2xl:grid-cols-2 2xl:[&>li:last-child:nth-child(odd)]:col-span-2`}>
       {view.choices.map((c) => {
         const o = c.cheapest
@@ -542,7 +568,7 @@ export function WindowList({ view }: { view: ExplorerView }) {
               <span className="sm:shrink-0 sm:text-right">
                 <span className="block text-lg font-semibold">{o.totalCents === null ? 'No price yet' : `from ${formatCents(o.totalCents)}`}</span>
                 <span className="block text-xs text-[var(--color-ink-soft)]">
-                  {resortWords(o.resort.resort.name)} · {CERTAINTY_WORDS[o.certainty]}
+                  {resortWords(o.resort.resort.name)} · {o.room.words} · {o.totalCents === null && o.room.kind !== 'standard' ? 'no cash rate for this room yet' : CERTAINTY_WORDS[o.certainty]}
                 </span>
                 {o.dvc && o.dvc.rental ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcRentalWords(o.dvc.rental)}</span> : null}
                 {o.dvc && o.dvc.availability ? <span className="block text-xs text-[var(--color-ink-soft)]">{dvcOpenWords(o.dvc.availability)}</span> : null}
@@ -555,6 +581,7 @@ export function WindowList({ view }: { view: ExplorerView }) {
         )
       })}
     </ol>
+    </>
   )
 }
 
