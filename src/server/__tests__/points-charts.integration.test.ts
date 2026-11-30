@@ -60,7 +60,7 @@ describeDb("Disney's points charts", () => {
     expect(asked[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
     expect(asked[0]!.headers).not.toHaveProperty('origin')
     expect(asked[0]!.headers).not.toHaveProperty('referer')
-    expect(first).toMatchObject({ read: 1, unchanged: 0, failed: [] })
+    expect(first).toMatchObject({ read: 1, reread: 0, unchanged: 0, failed: [] })
     const chart = first.pull!.charts[0]!
     expect(chart.failures).toEqual([])
     expect(chart.resorts).toEqual([
@@ -72,6 +72,13 @@ describeDb("Disney's points charts", () => {
     expect((await engine.pendingPointsPull())!.charts).toHaveLength(1)
     await expect(db.update(schema.sourcePulls).set({ body: 'JVBERi0x' }).where(eq(schema.sourcePulls.id, chart.pullId))).rejects.toThrow()
 
+    // The same file while its chart still waits: read again from the raw pull, held once, nothing new landed.
+    const again = await engine.pullPointCharts({ fetchImpl: fake, addresses: [ADDRESS] })
+    expect(again).toMatchObject({ read: 0, reread: 1, unchanged: 0, failed: [] })
+    expect(again.pull!.charts).toHaveLength(1)
+    expect(again.pull!.charts[0]).toMatchObject({ pullId: chart.pullId, failures: [] })
+    expect((await engine.pendingPointsPull())!.charts).toHaveLength(1)
+
     // Kept: one row per night, naming the pull and the chart's own name for the resort.
     expect(await engine.keepPointsPull()).toEqual({ nights: 365, resorts: 1, leftOut: 0 })
     expect(await engine.pendingPointsPull()).toBeNull()
@@ -82,7 +89,7 @@ describeDb("Disney's points charts", () => {
     expect(row).toMatchObject({ pullId: chart.pullId, sourceName: expect.stringMatching(/^Disney['’]s Polynesian Villas & Bungalows/), chartKind: 'dvc' })
 
     // The same file again: kept raw already, nothing held.
-    expect(await engine.pullPointCharts({ fetchImpl: fake, addresses: [ADDRESS] })).toEqual({ pull: null, read: 0, unchanged: 1, failed: [] })
+    expect(await engine.pullPointCharts({ fetchImpl: fake, addresses: [ADDRESS] })).toEqual({ pull: null, read: 0, reread: 0, unchanged: 1, failed: [] })
     expect(await engine.pendingPointsPull()).toBeNull()
 
     // Disney's month figure for the resort, then a Saturday and a Monday shaped by the kept chart.
@@ -100,7 +107,7 @@ describeDb("Disney's points charts", () => {
   it('says which charts could not be read, and holds nothing for them', async () => {
     const down = (async () => new Response('Service Unavailable', { status: 503 })) as unknown as typeof fetch
     const done = await engine.pullPointCharts({ fetchImpl: down, enabled: true, addresses: [ADDRESS] })
-    expect(done).toEqual({ pull: null, read: 0, unchanged: 0, failed: ['2027_POLYV.pdf answered 503'] })
+    expect(done).toEqual({ pull: null, read: 0, reread: 0, unchanged: 0, failed: ['2027_POLYV.pdf answered 503'] })
     const html = (async () => new Response('<html>moved</html>', { status: 200 })) as unknown as typeof fetch
     expect((await engine.pullPointCharts({ fetchImpl: html, enabled: true, addresses: [ADDRESS] })).failed).toEqual(['2027_POLYV.pdf did not answer with a PDF'])
   })

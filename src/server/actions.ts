@@ -1427,7 +1427,13 @@ export async function pullPointChartsAction(): Promise<void> {
   const failed = done.value && done.value.failed.length > 0 ? ` ${done.value.failed.length} could not be read: ${done.value.failed.slice(0, 3).join('; ')}.` : ''
   const message =
     done.message ??
-    (done.value && done.value.read === 0 ? `Disney's points charts are the same as last time, so there is nothing new to keep.${failed}` : failed.trim() === '' ? null : failed.trim())
+    (done.value && done.value.read === 0
+      ? done.value.reread > 0
+        ? `Disney's points charts are the same as last time. The ${done.value.reread} waiting to be kept were read again.${failed}`
+        : `Disney's points charts are the same as last time, so there is nothing new to keep.${failed}`
+      : failed.trim() === ''
+        ? null
+        : failed.trim())
   backToTrips(message, 'saved=1', '#night-cost')
 }
 

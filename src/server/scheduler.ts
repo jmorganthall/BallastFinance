@@ -206,7 +206,7 @@ async function pullPointsCharts(): Promise<void> {
   const done = await engine.pullPointCharts()
   for (const line of done.failed) console.error(`[cron:points-charts] ${line}`)
   if (done.read === 0) {
-    console.log(`[cron:points-charts] ${done.unchanged} charts unchanged`)
+    console.log(`[cron:points-charts] ${done.unchanged} charts unchanged, ${done.reread} waiting read again`)
     return
   }
   const kept = await engine.keepPointsPull()
