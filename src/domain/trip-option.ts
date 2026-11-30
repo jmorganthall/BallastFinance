@@ -683,15 +683,19 @@ export interface StartPrice {
   trip: TripMarkDay[]
 }
 
-/** How a day of a start's trip is shown when the start is pointed at on Find's grid. */
-export type TripMark = 'travel' | 'park' | 'quick_park'
+/**
+ * How a day of a start's trip is shown when the start is pointed at on
+ * Find's grid. The mark names a page attribute matched by Tailwind, so it
+ * holds no underscore: Tailwind reads one as a space.
+ */
+export type TripMark = 'travel' | 'park' | 'short'
 
-export const TRIP_MARKS: readonly TripMark[] = ['travel', 'park', 'quick_park']
+export const TRIP_MARKS: readonly TripMark[] = ['travel', 'park', 'short']
 
 export const TRIP_MARK_WORDS: Record<TripMark, string> = {
   travel: 'Travel day',
   park: 'Park day',
-  quick_park: 'Short park day',
+  short: 'Half travel, half park',
 }
 
 export interface TripMarkDay {
@@ -699,9 +703,11 @@ export interface TripMarkDay {
   mark: TripMark
 }
 
+const MARK_OF_ROLE: Record<ShapedDay['role'], TripMark> = { leave_evening: 'travel', travel: 'travel', park: 'park', quick_park: 'short' }
+
 /** A trip's days as the grid marks them: leaving in the evening is travel too. */
 export function tripMarks(days: readonly ShapedDay[]): TripMarkDay[] {
-  return days.map((d) => ({ date: d.date, mark: d.role === 'leave_evening' ? 'travel' : d.role }))
+  return days.map((d) => ({ date: d.date, mark: MARK_OF_ROLE[d.role] }))
 }
 
 /** The trip's days for the page to read on hover: "2027-01-03:travel 2027-01-04:park". */
