@@ -47,6 +47,7 @@ import {
   weekdayName,
   TRIP_MARK_WORDS,
   TRIP_MARKS,
+  TRIP_MARK_HALVES,
   tripMarksAttr,
   type CalendarMonth,
   type CostPart,
@@ -441,23 +442,49 @@ const LEVEL_CLASS: Record<StartLevel, string> = {
 
 /**
  * A day of the trip a start's price is for, while the start is pointed at
- * (trip-hover.tsx sets data-trip-mark on the day): travel in the caution
- * amber, park days in the accent blue, and a short park day, half travel
- * and half park, split: amber on top, blue below. A tint and an inner
- * border, so the school shading and the busy bar still show.
+ * (trip-hover.tsx sets data-trip-mark on the day), drawn as two halves:
+ * the top is the morning and the bottom the afternoon and evening. Travel
+ * is the caution amber and the parks the accent blue, each a tint with an
+ * inner border so the school shading and the busy bar still show. A half
+ * at home is left clear, and the half after it gets a border all round.
  */
-const TRIP_MARK_OVERLAY =
-  'pointer-events-none absolute inset-0 hidden ' +
-  'group-data-[trip-mark=travel]:block group-data-[trip-mark=travel]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=travel]:shadow-[inset_0_0_0_3px_var(--color-caution)] ' +
-  'group-data-[trip-mark=park]:block group-data-[trip-mark=park]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=park]:shadow-[inset_0_0_0_3px_var(--color-accent)] ' +
-  'group-data-[trip-mark=short]:block group-data-[trip-mark=short]:bg-[linear-gradient(to_bottom,color-mix(in_oklch,var(--color-caution)_30%,transparent)_50%,color-mix(in_oklch,var(--color-accent)_30%,transparent)_50%)] group-data-[trip-mark=short]:border-[3px] group-data-[trip-mark=short]:[border-image:linear-gradient(to_bottom,var(--color-caution)_50%,var(--color-accent)_50%)_1]'
+const AMBER = 'bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)]'
+const BLUE = 'bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)]'
+const MORNING_HALF =
+  'pointer-events-none absolute inset-x-0 top-0 hidden h-1/2 ' +
+  'group-data-[trip-mark=travel]:block group-data-[trip-mark=travel]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=travel]:shadow-[inset_3px_0_0_var(--color-caution),inset_-3px_0_0_var(--color-caution),inset_0_3px_0_var(--color-caution)] ' +
+  'group-data-[trip-mark=arrive]:block group-data-[trip-mark=arrive]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=arrive]:shadow-[inset_3px_0_0_var(--color-caution),inset_-3px_0_0_var(--color-caution),inset_0_3px_0_var(--color-caution)] ' +
+  'group-data-[trip-mark=park]:block group-data-[trip-mark=park]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=park]:shadow-[inset_3px_0_0_var(--color-accent),inset_-3px_0_0_var(--color-accent),inset_0_3px_0_var(--color-accent)] ' +
+  'group-data-[trip-mark=depart]:block group-data-[trip-mark=depart]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=depart]:shadow-[inset_3px_0_0_var(--color-accent),inset_-3px_0_0_var(--color-accent),inset_0_3px_0_var(--color-accent)]'
+const EVENING_HALF =
+  'pointer-events-none absolute inset-x-0 bottom-0 hidden h-1/2 ' +
+  'group-data-[trip-mark=travel]:block group-data-[trip-mark=travel]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=travel]:shadow-[inset_3px_0_0_var(--color-caution),inset_-3px_0_0_var(--color-caution),inset_0_-3px_0_var(--color-caution)] ' +
+  'group-data-[trip-mark=depart]:block group-data-[trip-mark=depart]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=depart]:shadow-[inset_3px_0_0_var(--color-caution),inset_-3px_0_0_var(--color-caution),inset_0_-3px_0_var(--color-caution)] ' +
+  'group-data-[trip-mark=evening]:block group-data-[trip-mark=evening]:bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] group-data-[trip-mark=evening]:shadow-[inset_0_0_0_3px_var(--color-caution)] ' +
+  'group-data-[trip-mark=park]:block group-data-[trip-mark=park]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=park]:shadow-[inset_3px_0_0_var(--color-accent),inset_-3px_0_0_var(--color-accent),inset_0_-3px_0_var(--color-accent)] ' +
+  'group-data-[trip-mark=arrive]:block group-data-[trip-mark=arrive]:bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] group-data-[trip-mark=arrive]:shadow-[inset_3px_0_0_var(--color-accent),inset_-3px_0_0_var(--color-accent),inset_0_-3px_0_var(--color-accent)]'
 
-/** The legend's swatch for each mark, drawn as the day is. */
-const TRIP_MARK_SWATCH: Record<TripMark, string> = {
-  travel: 'bg-[color-mix(in_oklch,var(--color-caution)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-caution)]',
-  park: 'bg-[color-mix(in_oklch,var(--color-accent)_30%,transparent)] shadow-[inset_0_0_0_2px_var(--color-accent)]',
-  short:
-    'border-2 bg-[linear-gradient(to_bottom,color-mix(in_oklch,var(--color-caution)_30%,transparent)_50%,color-mix(in_oklch,var(--color-accent)_30%,transparent)_50%)] [border-image:linear-gradient(to_bottom,var(--color-caution)_50%,var(--color-accent)_50%)_1]',
+/** The legend's halves, drawn as the day's are. */
+const SWATCH_MORNING: Record<'travel' | 'park', string> = {
+  travel: `${AMBER} shadow-[inset_2px_0_0_var(--color-caution),inset_-2px_0_0_var(--color-caution),inset_0_2px_0_var(--color-caution)]`,
+  park: `${BLUE} shadow-[inset_2px_0_0_var(--color-accent),inset_-2px_0_0_var(--color-accent),inset_0_2px_0_var(--color-accent)]`,
+}
+const SWATCH_EVENING: Record<'travel' | 'park', string> = {
+  travel: `${AMBER} shadow-[inset_2px_0_0_var(--color-caution),inset_-2px_0_0_var(--color-caution),inset_0_-2px_0_var(--color-caution)]`,
+  park: `${BLUE} shadow-[inset_2px_0_0_var(--color-accent),inset_-2px_0_0_var(--color-accent),inset_0_-2px_0_var(--color-accent)]`,
+}
+const SWATCH_EVENING_ALONE = `${AMBER} shadow-[inset_0_0_0_2px_var(--color-caution)]`
+
+function TripMarkSwatch({ mark }: { mark: TripMark }) {
+  const { morning, evening } = TRIP_MARK_HALVES[mark]
+  const top = morning === null ? '' : SWATCH_MORNING[morning]
+  const bottom = evening === null ? '' : morning === null ? SWATCH_EVENING_ALONE : SWATCH_EVENING[evening]
+  return (
+    <span aria-hidden="true" className="inline-flex h-4 w-5 flex-col overflow-hidden rounded-sm border border-[var(--color-line)]">
+      <span className={`h-1/2 ${top}`} />
+      <span className={`h-1/2 ${bottom}`} />
+    </span>
+  )
 }
 
 const pager = 'inline-flex min-h-11 items-center rounded-lg border border-[var(--color-line)] px-3 text-sm hover:bg-[var(--color-accent-soft)]'
@@ -528,10 +555,10 @@ export function StartGrid({ view, calendars }: { view: ExplorerView; calendars: 
         have no school, striped days we cannot go, and the cheapest third of the prices are in bold green.
       </p>
       <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--color-ink-soft)]">
-        <span>Point at a day to see the trip its price is for:</span>
+        <span>Point at a day to see the trip its price is for, the top of each day the morning and the bottom the evening:</span>
         {TRIP_MARKS.map((m) => (
           <span key={m} className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className={`inline-block h-3.5 w-5 rounded-sm ${TRIP_MARK_SWATCH[m]}`} />
+            <TripMarkSwatch mark={m} />
             {TRIP_MARK_WORDS[m]}
           </span>
         ))}
@@ -576,7 +603,8 @@ export function StartGrid({ view, calendars }: { view: ExplorerView; calendars: 
                       className="group relative h-16 overflow-hidden bg-[var(--color-card)] tabular-nums sm:h-20 2xl:h-24"
                       style={d.cell.noSchool ? NO_SCHOOL : undefined}
                     >
-                      <span aria-hidden="true" className={TRIP_MARK_OVERLAY} />
+                      <span aria-hidden="true" className={MORNING_HALF} />
+                      <span aria-hidden="true" className={EVENING_HALF} />
                       <FindDayCell day={d} href={d.price === null ? null : explorerHref(search, { focus: d.price.window })} />
                     </div>
                   ),
