@@ -148,6 +148,24 @@ describe('paid on credit: the ledger', () => {
       { on: '2026-11-29', kind: 'paid_from_plans', amountCents: 12000 },
     ])
   })
+  it('takes the move when the card was paid first, and ends where moving first ends', () => {
+    const ledger = ledgerOf({
+      events: log([
+        spend('s1', 'tickets', 'disney', 12000, 'delta'),
+        { id: 'p1', kind: 'credit_paid', on: '2026-11-28', payload: { debt_id: 'delta', charge_ids: ['s1'], amount_cents: 12000 } },
+        {
+          id: 'm1',
+          kind: 'credit_moved',
+          on: '2026-11-29',
+          payload: { from_reserve_account_id: 'disney', to_reserve_account_id: 'bills', charge_ids: ['s1'], amount_cents: 12000 },
+        },
+      ]),
+      lineItems: items,
+      debts,
+    })
+    expect(ledger.creditCharges[0]).toMatchObject({ paidOn: '2026-11-28', moved: { on: '2026-11-29', toAccountId: 'bills' } })
+    expect(ledger.spendsSinceCount).toEqual([{ accountId: 'disney', amountCents: 12000 }])
+  })
 })
 
 const charge = (over: Partial<CreditCharge> & Pick<CreditCharge, 'chargeId' | 'lineItemId' | 'accountId' | 'debtId' | 'amountCents'>): CreditCharge => ({
@@ -163,7 +181,7 @@ const charge = (over: Partial<CreditCharge> & Pick<CreditCharge, 'chargeId' | 'l
 describe('paid on credit: the to-dos', () => {
   const bills = { kind: 'reserve_account' as const, accountId: 'bills' }
 
-  it('asks for one move per account, however many charges, before any payment', () => {
+  it('asks for one move per account and one payment per card, side by side', () => {
     const todos = creditTodos({
       charges: [
         charge({ chargeId: 'a', lineItemId: 'tickets', accountId: 'disney', debtId: 'delta', amountCents: 12000 }),
@@ -173,14 +191,21 @@ describe('paid on credit: the to-dos', () => {
       bills,
       names,
     })
-    expect(todos).toHaveLength(1)
+    expect(todos.map((t) => [t.kind, t.amountCents])).toEqual([
+      ['move_to_bills', 19500],
+      ['pay_card', 2500],
+      ['pay_card', 17000],
+    ])
     expect(todos[0]).toMatchObject({ kind: 'move_to_bills', fromAccountId: 'disney', amountCents: 19500 })
     expect(creditTodoSentence(todos[0]!)).toBe(
-      'Move $195.00 from Disney into Joint checking to pay off what went on Delta Reserve and Amex.',
+      'Move $195.00 from Disney into Joint checking, for the payment to Delta Reserve and Amex.',
+    )
+    expect(creditTodoSentence(todos[2]!)).toBe(
+      'Make an ad hoc payment of $170.00 to Delta Reserve from Joint checking, for what plans put on it.',
     )
   })
 
-  it('asks for one payment per card once its moves are done', () => {
+  it('drops a move once it is done and keeps the payment', () => {
     const moved = { on: '2026-11-28', toAccountId: 'bills' }
     const todos = creditTodos({
       charges: [
@@ -193,12 +218,15 @@ describe('paid on credit: the to-dos', () => {
     })
     expect(todos.map((t) => [t.kind, t.amountCents])).toEqual([
       ['move_to_bills', 2500],
+      ['pay_card', 2500],
       ['pay_card', 52000],
     ])
-    expect(creditTodoSentence(todos[1]!)).toBe('Pay $520.00 to Delta Reserve from Joint checking, for what went on it from plans.')
+    expect(creditTodoSentence(todos[2]!)).toBe(
+      'Make an ad hoc payment of $520.00 to Delta Reserve from Joint checking, for what plans put on it.',
+    )
   })
 
-  it('holds a card\'s payment while any charge on it still waits to be moved', () => {
+  it('never holds a card\'s payment back for a move still to do', () => {
     const todos = creditTodos({
       charges: [
         charge({ chargeId: 'a', lineItemId: 'tickets', accountId: 'disney', debtId: 'delta', amountCents: 12000, moved: { on: '2026-11-28', toAccountId: 'bills' } }),
@@ -207,7 +235,21 @@ describe('paid on credit: the to-dos', () => {
       bills,
       names,
     })
-    expect(todos.map((t) => t.kind)).toEqual(['move_to_bills'])
+    expect(todos.map((t) => [t.kind, t.amountCents])).toEqual([
+      ['move_to_bills', 40000],
+      ['pay_card', 52000],
+    ])
+  })
+
+  it('still asks for the move when the card was paid first', () => {
+    const todos = creditTodos({
+      charges: [
+        charge({ chargeId: 'a', lineItemId: 'tickets', accountId: 'disney', debtId: 'delta', amountCents: 12000, paidOn: '2026-11-29', paidAtMicros: '1' }),
+      ],
+      bills,
+      names,
+    })
+    expect(todos.map((t) => [t.kind, t.amountCents])).toEqual([['move_to_bills', 12000]])
   })
 
   it('skips the move for a plan held in the bills account', () => {
@@ -224,16 +266,17 @@ describe('paid on credit: the to-dos', () => {
   it('asks nothing for what is paid, and names the bills account in words until it is said', () => {
     const todos = creditTodos({
       charges: [
-        charge({ chargeId: 'a', lineItemId: 'tickets', accountId: 'disney', debtId: 'delta', amountCents: 12000, paidOn: '2026-11-29', paidAtMicros: '1' }),
+        charge({ chargeId: 'a', lineItemId: 'tickets', accountId: 'disney', debtId: 'delta', amountCents: 12000, moved: { on: '2026-11-28', toAccountId: null }, paidOn: '2026-11-29', paidAtMicros: '1' }),
         charge({ chargeId: 'b', lineItemId: 'tires', accountId: 'car', debtId: 'delta', amountCents: 40000 }),
       ],
       bills: null,
       names,
     })
-    expect(todos).toHaveLength(1)
-    expect(creditTodoSentence(todos[0]!)).toBe(
-      'Move $400.00 from Car upkeep into the account you pay bills from to pay off what went on Delta Reserve.',
-    )
+    expect(todos).toHaveLength(2)
+    expect(todos.map(creditTodoSentence)).toEqual([
+      'Move $400.00 from Car upkeep into the account you pay bills from, for the payment to Delta Reserve.',
+      'Make an ad hoc payment of $400.00 to Delta Reserve from the account you pay bills from, for what plans put on it.',
+    ])
   })
 
   it('reads the bills account setting, and nothing else, as one', () => {

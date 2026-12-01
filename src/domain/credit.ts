@@ -6,8 +6,12 @@
  * 1. **Move** what the plan spent out of the plan's account into the account
  *    the household pays bills from (the bills account), one move per account
  *    however many charges it covers.
- * 2. **Pay** the card from the bills account, one payment per card however
- *    many charges it covers.
+ * 2. **Pay** the card from the bills account, one ad hoc payment per card
+ *    however many charges it covers.
+ *
+ * They are two to-dos, side by side from the moment the charge is recorded,
+ * each with its own Done (asked for by the household on Dec 1, 2026: one
+ * to-do that only named the move hid the payment until the move was done).
  *
  * A charge is a spend like any other (it comes off the plan's round and the
  * account's money today the moment it is recorded); what it adds is the card
@@ -160,16 +164,17 @@ export function billsAccountName(bills: BillsAccount | null, accounts: ReadonlyM
 }
 
 /**
- * The to-dos the charges still open call for, in a fixed order (moves by
- * account name, then payments by card name):
+ * The to-dos the charges call for, in a fixed order (moves by account name,
+ * then payments by card name). The two are separate and both are asked at
+ * once; neither waits on the other:
  *
- * - **Move**: every charge not yet moved or paid whose plan's account is not
- *   the bills account, summed per account, so seven charges out of one
- *   account are one move.
- * - **Pay**: once nothing on a card still waits to be moved, every charge on
- *   it not yet paid, summed per card, so it is one payment. A charge whose
- *   plan's account is the bills account needs no move and goes straight to
- *   the payment.
+ * - **Move**: every charge not yet moved whose plan's account is not the
+ *   bills account, summed per account, so seven charges out of one account
+ *   are one move. A card paid first still leaves its move to do: the money
+ *   has not left the plan's account.
+ * - **Pay**: every charge not yet paid, summed per card, so it is one ad hoc
+ *   payment. A charge whose plan's account is the bills account needs no
+ *   move, only the payment.
  */
 export function creditTodos(args: {
   charges: readonly CreditCharge[]
@@ -179,7 +184,7 @@ export function creditTodos(args: {
   const { charges, bills, names } = args
   const billsAccountId = bills?.kind === 'reserve_account' ? bills.accountId : null
   const billsName = billsAccountName(bills, names.accounts)
-  const open = charges.filter((c) => c.paidOn === null)
+  const unpaid = charges.filter((c) => c.paidOn === null)
   const needsMove = (c: CreditCharge) => c.moved === null && (c.accountId === undefined || c.accountId !== billsAccountId)
   const line = (c: CreditCharge): CreditChargeLine => ({
     chargeId: c.chargeId,
@@ -191,16 +196,14 @@ export function creditTodos(args: {
   const sum = (list: readonly CreditCharge[]) => list.reduce((total, c) => total + c.amountCents, 0)
 
   const moves = new Map<Id, CreditCharge[]>()
-  for (const c of open.filter(needsMove)) {
+  for (const c of charges.filter(needsMove)) {
     // A charge whose account cannot be known has nowhere to move from; it
-    // waits on nothing and goes to the payment like one in the bills account.
+    // is asked only for its payment, like one in the bills account.
     if (c.accountId === undefined) continue
     moves.set(c.accountId, [...(moves.get(c.accountId) ?? []), c])
   }
-  const waitingOnMove = new Set([...moves.values()].flat().map((c) => c.debtId))
   const payments = new Map<Id, CreditCharge[]>()
-  for (const c of open) {
-    if (waitingOnMove.has(c.debtId)) continue
+  for (const c of unpaid) {
     payments.set(c.debtId, [...(payments.get(c.debtId) ?? []), c])
   }
 
@@ -249,13 +252,13 @@ export function creditTodoSentenceParts(todo: CreditTodo): SentencePart[] {
     return [
       t(`Move ${amount} from ${todo.fromAccountName} into `),
       { text: todo.toName, target: true },
-      t(` to pay off what went on ${joinNames(cards)}.`),
+      t(`, for the payment to ${joinNames(cards)}.`),
     ]
   }
   return [
-    t(`Pay ${amount} to `),
+    t(`Make an ad hoc payment of ${amount} to `),
     { text: todo.debtName, target: true },
-    t(` from ${todo.fromName}, for what went on it from plans.`),
+    t(` from ${todo.fromName}, for what plans put on it.`),
   ]
 }
 

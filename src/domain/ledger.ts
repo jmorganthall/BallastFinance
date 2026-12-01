@@ -303,7 +303,9 @@ export function ledgerOf(facts: LedgerFacts): Ledger {
         if (!parsed.success) break
         for (const chargeId of parsed.data.charge_ids) {
           const charge = charges.get(chargeId)
-          if (charge && charge.moved === null && charge.paidOn === null) {
+          // A move done after the card was paid still counts: the two are
+          // separate to-dos and either can be done first.
+          if (charge && charge.moved === null) {
             charge.moved = { on: row.on, toAccountId: parsed.data.to_reserve_account_id }
           }
         }
