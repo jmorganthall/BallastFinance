@@ -65,13 +65,13 @@ describe('explore', () => {
     }
   })
 
-  it('measures how busy over the park days only', () => {
-    // Packed on the travel days around a quiet Sat-Mon, quiet everywhere else.
-    const crowd = [level('2026-11-07', 2), level('2026-11-08', 2), level('2026-11-09', 2), level('2026-11-06', 10), level('2026-11-10', 10)]
+  it('measures how busy over the ticket days only: the quick park day counts, the road days do not', () => {
+    // Packed on the evening we leave and the day home, quiet on the quick Fri and the full Sat-Mon.
+    const crowd = [level('2026-11-06', 2), level('2026-11-07', 2), level('2026-11-08', 2), level('2026-11-09', 2), level('2026-11-05', 10), level('2026-11-10', 10)]
     const r = run({ busyness: { crowdLevels: crowd }, priceOf: () => cost(0) })
     const w = r.top.find((t) => t.firstParkDate === '2026-11-07')!
     expect(w.crowdAverage).toBe(2)
-    expect(w.daysWithData).toBe(3)
+    expect(w.daysWithData).toBe(4)
   })
 
   it('leaves out a window that touches a day we cannot go, the evening we leave included', () => {
@@ -80,11 +80,11 @@ describe('explore', () => {
     expect(r.top.some((w) => w.days.some((d) => d.date === '2026-11-12'))).toBe(false)
   })
 
-  it('names a holiday the window uses, and says when the evening drive saves a school day', () => {
+  it('names a holiday the window uses, and says when the evening drive turns a school travel day into a quick park day', () => {
     const r = run({ limit: 50 })
     const thanksgiving = r.top.find((w) => w.uses.includes('Thanksgiving Day'))
     expect(thanksgiving?.reasons.some((x) => x.startsWith('uses Thanksgiving Day'))).toBe(true)
-    expect(r.top.some((w) => w.reasons.includes('the evening drive saves a school day'))).toBe(true)
+    expect(r.top.some((w) => w.reasons.includes('the evening drive turns a school travel day into a quick park day'))).toBe(true)
   })
 
   it('never lists two windows that overlap: the same trip moved a day is not another choice', () => {

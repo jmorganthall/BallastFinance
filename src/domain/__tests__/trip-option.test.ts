@@ -41,6 +41,7 @@ import {
   tripMarks,
   tripMarksAttr,
   TRIP_MARKS,
+  TRIP_MARK_HALVES,
   usualDriveChoice,
   explorerDatesFrom,
   findDayWords,
@@ -517,15 +518,28 @@ describe('the options, ranked', () => {
       expect(at(420, true, 3, 5)).toBeNull()
     })
 
-    it('marks an evening departure as travel, and writes the trip for the page', () => {
-      const trip = tripMarks([
+    it('marks each half of a day, morning on top, and writes the trip for the page', () => {
+      // A split drive down needed by school: leave in the evening, the morning leg, then the parks.
+      const down = tripMarks([
         { date: '2027-01-02', role: 'leave_evening' },
         { date: '2027-01-03', role: 'quick_park' },
         { date: '2027-01-04', role: 'park' },
         { date: '2027-01-05', role: 'travel' },
       ])
-      expect(trip.map((d) => d.mark)).toEqual(['travel', 'short', 'park', 'travel'])
-      expect(tripMarksAttr(trip)).toBe('2027-01-02:travel 2027-01-03:short 2027-01-04:park 2027-01-05:travel')
+      expect(down.map((d) => d.mark)).toEqual(['evening', 'arrive', 'park', 'travel'])
+      expect(tripMarksAttr(down)).toBe('2027-01-02:evening 2027-01-03:arrive 2027-01-04:park 2027-01-05:travel')
+      // A night each way: leave in the evening, a travel day, the parks, the last one ending on the road.
+      const both = tripMarks([
+        { date: '2027-01-01', role: 'leave_evening' },
+        { date: '2027-01-02', role: 'travel' },
+        { date: '2027-01-03', role: 'park' },
+        { date: '2027-01-04', role: 'quick_park' },
+        { date: '2027-01-05', role: 'travel' },
+      ])
+      expect(both.map((d) => d.mark)).toEqual(['evening', 'travel', 'park', 'depart', 'travel'])
+      expect(TRIP_MARK_HALVES.evening).toEqual({ morning: null, evening: 'travel' })
+      expect(TRIP_MARK_HALVES.arrive).toEqual({ morning: 'travel', evening: 'park' })
+      expect(TRIP_MARK_HALVES.depart).toEqual({ morning: 'park', evening: 'travel' })
       // Tailwind reads an underscore in group-data-[trip-mark=...] as a space, so a mark never holds one.
       for (const m of TRIP_MARKS) expect(m).toMatch(/^[a-z-]+$/)
     })
@@ -534,10 +548,14 @@ describe('the options, ranked', () => {
       const r = exploreOptions(input())
       for (const [start, price] of Object.entries(r.byStart)) {
         expect(price.trip[0]!.date).toBe(start)
-        expect(price.trip[0]!.mark).toBe('travel')
+        expect(['travel', 'evening']).toContain(price.trip[0]!.mark)
         expect(price.trip[price.trip.length - 1]!.mark).toBe('travel')
-        expect(price.trip.filter((d) => d.mark !== 'travel')).toHaveLength(price.window.parkDays)
-        expect(price.trip.find((d) => d.mark !== 'travel')!.date).toBe(price.window.firstParkDate)
+        // The full park days are the window's; a quick day each side is on top of them.
+        const full = price.trip.filter((d) => d.mark === 'park')
+        expect(full).toHaveLength(price.window.parkDays)
+        expect(full[0]!.date).toBe(price.window.firstParkDate)
+        const quick = price.trip.filter((d) => d.mark === 'arrive' || d.mark === 'depart')
+        for (const q of quick) expect(Object.values(TRIP_MARK_HALVES[q.mark])).toContain('park')
       }
     })
   })

@@ -10,6 +10,7 @@ import {
   DEFAULT_TRIP_SHAPE,
   driversWords,
   easyStretchMinutes,
+  layoutFromCode,
   parseParkDays,
   shapeSchoolDaysMissed,
   shapeWindow,
@@ -69,24 +70,27 @@ describe('the easy stretch and the settings', () => {
 })
 
 describe('the way down', () => {
-  it('splits when the travel day would cost school and the morning leg is easy: the arrival day is a quick park day', () => {
+  it('splits when the travel day would cost school and the morning leg is easy: that day becomes a quick park day', () => {
     const w = shape()
-    expect(w.down).toBe('split_quick')
+    expect(w.down).toBe('split')
     expect(w.downReason).toBe('needed')
-    expect(roles(w)).toEqual(['11-06 leave_evening', '11-07 quick_park', '11-08 park', '11-09 travel'])
+    expect(roles(w)).toEqual(['11-05 leave_evening', '11-06 quick_park', '11-07 park', '11-08 park', '11-09 travel'])
+    // The quick day is on top of the full park days, and a ticket day.
     expect(w.parkDays).toBe(2)
-    expect(w.resortNights).toEqual(['2026-11-07', '2026-11-08'])
+    expect(w.ticketDays).toBe(3)
+    expect(w.resortNights).toEqual(['2026-11-06', '2026-11-07', '2026-11-08'])
     expect(w.roadNights).toBe(1)
-    // Leaving Friday after school costs nothing; driving home on Monday costs a day.
-    expect(shapeSchoolDaysMissed(w, weekdaySchool)).toBe(1)
-    expect(shapeWords(w)).toBe('leave Fri evening → quick park day Sat · 2 park days (first quick) · home Mon')
+    // Leaving Thursday after school costs nothing; the quick Friday and driving home on Monday cost a day each.
+    expect(shapeSchoolDaysMissed(w, weekdaySchool)).toBe(2)
+    expect(shapeWords(w)).toBe('leave Thu evening → quick park day Fri · 2 park days · home Mon')
   })
 
-  it('splits by preference when it is free: leave the evening before the travel day, arrive on it', () => {
+  it('splits by preference when it is free: leave the evening before, the morning leg, then the parks that afternoon', () => {
     const w = shape({ isSchoolDay: noSchool })
     expect(w.down).toBe('split')
     expect(w.downReason).toBe('preferred')
-    expect(roles(w)).toEqual(['11-05 leave_evening', '11-06 travel', '11-07 park', '11-08 park', '11-09 travel'])
+    expect(roles(w)).toEqual(['11-05 leave_evening', '11-06 quick_park', '11-07 park', '11-08 park', '11-09 travel'])
+    expect(w.ticketDays).toBe(3)
     expect(w.resortNights).toEqual(['2026-11-06', '2026-11-07', '2026-11-08'])
     expect(w.roadNights).toBe(1)
   })
@@ -94,16 +98,20 @@ describe('the way down', () => {
   it('does a full travel day when the family does not split by preference, or the evening is a day we cannot go', () => {
     expect(shape({ isSchoolDay: noSchool, splitWhenFree: false }).down).toBe('full')
     expect(shape({ isSchoolDay: noSchool, isCantGo: (d) => d === '2026-11-05' }).down).toBe('full')
-    expect(roles(shape({ isSchoolDay: noSchool, splitWhenFree: false }))).toEqual(['11-06 travel', '11-07 park', '11-08 park', '11-09 travel'])
+    const w = shape({ isSchoolDay: noSchool, splitWhenFree: false })
+    expect(roles(w)).toEqual(['11-06 travel', '11-07 park', '11-08 park', '11-09 travel'])
+    expect(w.ticketDays).toBe(2)
   })
 
-  it('always splits a drive longer than two easy stretches, but no quick day when the morning leg is long too', () => {
+  it('always splits a drive longer than two easy stretches, each way, with a quick park day each side', () => {
     const w = shape({ driveMinutes: 540, splitWhenFree: false })
     expect(w.down).toBe('split')
     expect(w.downReason).toBe('ceiling')
     expect(w.home).toBe('split')
-    // The Friday travel day still costs school; nothing could save it.
-    expect(shapeSchoolDaysMissed(w, weekdaySchool)).toBe(2)
+    expect(roles(w)).toEqual(['11-05 leave_evening', '11-06 quick_park', '11-07 park', '11-08 park', '11-09 quick_park', '11-10 travel'])
+    expect(w.ticketDays).toBe(4)
+    // The quick Friday, the quick Monday and Tuesday home are school days.
+    expect(shapeSchoolDaysMissed(w, weekdaySchool)).toBe(3)
   })
 
   it('drives a short trip the evening before, after school, and sleeps at the resort', () => {
@@ -111,6 +119,7 @@ describe('the way down', () => {
     expect(w.down).toBe('evening')
     expect(w.roadNights).toBe(0)
     expect(w.resortNights[0]).toBe('2026-11-06')
+    expect(w.ticketDays).toBe(2)
     expect(shapeSchoolDaysMissed(w, weekdaySchool)).toBe(1)
   })
 
@@ -122,14 +131,16 @@ describe('the way down', () => {
 })
 
 describe('the way home', () => {
-  it('splits by preference only on a long trip: the last park day is quick and home the next morning', () => {
+  it('splits by preference only on a long trip: a quick park day after the full ones, then home the next morning', () => {
     expect(shape({ parkDays: 4, isSchoolDay: noSchool }).home).toBe('full')
     const w = shape({ parkDays: 5, isSchoolDay: noSchool })
     expect(w.home).toBe('split')
-    expect(w.days.at(-2)).toEqual({ date: '2026-11-11', role: 'quick_park' })
-    expect(w.resortNights.at(-1)).toBe('2026-11-10')
+    expect(w.days.at(-2)).toEqual({ date: '2026-11-12', role: 'quick_park' })
+    expect(w.days.at(-1)).toEqual({ date: '2026-11-13', role: 'travel' })
+    expect(w.resortNights.at(-1)).toBe('2026-11-11')
     expect(w.roadNights).toBe(2)
-    expect(shapeWords(w)).toBe('leave Thu evening, arrive Fri · 5 park days (last quick) · leave Wed evening, home Thu')
+    expect(w.ticketDays).toBe(7)
+    expect(shapeWords(w)).toBe('leave Thu evening → quick park day Fri · 5 park days · quick park day Thu, leave that evening → home Fri')
   })
 
   it('is never split for need: the morning drive still uses the day', () => {
@@ -156,5 +167,15 @@ describe('usual drivers (Nov 29, 2026: a Driver box on each person)', () => {
 
   it('makes the easy stretch two hours a ticked driver', () => {
     expect(easyStretchMinutes({ easyStretchMinutes: null }, usualDrivers(DEFAULT_TRIP_SHAPE, [shelby]).count)).toBe(120)
+  })
+})
+
+describe('laying a trip out from its shape', () => {
+  it('drives the morning of the quick day after the night on the way, and leaves the evening of the quick day home', () => {
+    const days = layoutFromCode('2026-11-05', '2026-11-11', 'EQPPPQT')!
+    expect(days.map((d) => d.park)).toEqual(['travel', 'rest', 'rest', 'rest', 'rest', 'rest', 'travel'])
+    expect(days[1]!.notes).toBe('Drive the rest of the way this morning, then a quick park day.')
+    expect(days[5]!.notes).toBe('Quick park day, then drive this evening and stop for the night.')
+    expect(days[2]!.notes).toBe('')
   })
 })

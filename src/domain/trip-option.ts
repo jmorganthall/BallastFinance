@@ -183,7 +183,7 @@ export function usualDriveChoice(input: {
       isSchoolDay: () => false,
       isCantGo: () => false,
     })
-    const down = w.down === 'split' || w.down === 'split_quick'
+    const down = w.down === 'split'
     const home = w.home === 'split'
     if (!down && !home) return 'straight'
     if (down && !home) return 'up'
@@ -722,17 +722,37 @@ export interface StartPrice {
 
 /**
  * How a day of a start's trip is shown when the start is pointed at on
- * Find's grid. The mark names a page attribute matched by Tailwind, so it
- * holds no underscore: Tailwind reads one as a space.
+ * Find's grid, as two halves: the top is the morning, the bottom the
+ * afternoon and evening. The mark names a page attribute matched by
+ * Tailwind, so it holds no underscore: Tailwind reads one as a space.
+ *
+ *   travel   a whole travel day
+ *   park     a whole park day
+ *   evening  home in the morning, on the road in the evening (we leave after school)
+ *   arrive   the morning leg of a split drive, then the parks (a quick first park day)
+ *   depart   the parks, then on the road in the evening (a quick last park day)
  */
-export type TripMark = 'travel' | 'park' | 'short'
+export type TripMark = 'travel' | 'park' | 'evening' | 'arrive' | 'depart'
 
-export const TRIP_MARKS: readonly TripMark[] = ['travel', 'park', 'short']
+export const TRIP_MARKS: readonly TripMark[] = ['travel', 'park', 'evening', 'arrive', 'depart']
 
 export const TRIP_MARK_WORDS: Record<TripMark, string> = {
   travel: 'Travel day',
   park: 'Park day',
-  short: 'Half travel, half park',
+  evening: 'Leave in the evening',
+  arrive: 'Drive in the morning, then park',
+  depart: 'Park, then drive in the evening',
+}
+
+/** What each half of a marked day is: null is a half at home. */
+export type DayHalf = 'travel' | 'park' | null
+
+export const TRIP_MARK_HALVES: Record<TripMark, { morning: DayHalf; evening: DayHalf }> = {
+  travel: { morning: 'travel', evening: 'travel' },
+  park: { morning: 'park', evening: 'park' },
+  evening: { morning: null, evening: 'travel' },
+  arrive: { morning: 'travel', evening: 'park' },
+  depart: { morning: 'park', evening: 'travel' },
 }
 
 export interface TripMarkDay {
@@ -740,11 +760,20 @@ export interface TripMarkDay {
   mark: TripMark
 }
 
-const MARK_OF_ROLE: Record<ShapedDay['role'], TripMark> = { leave_evening: 'travel', travel: 'travel', park: 'park', quick_park: 'short' }
-
-/** A trip's days as the grid marks them: leaving in the evening is travel too. */
+/**
+ * A trip's days as the grid marks them. A quick park day right after the
+ * evening we leave is the arrival (the morning leg, then the parks); any
+ * other quick park day is the last one, ending on the road home.
+ */
 export function tripMarks(days: readonly ShapedDay[]): TripMarkDay[] {
-  return days.map((d) => ({ date: d.date, mark: MARK_OF_ROLE[d.role] }))
+  return days.map((d, i) => {
+    if (d.role === 'leave_evening') return { date: d.date, mark: 'evening' }
+    if (d.role === 'quick_park') {
+      const afterLeaving = i > 0 && days[i - 1]!.role === 'leave_evening'
+      return { date: d.date, mark: afterLeaving ? 'arrive' : 'depart' }
+    }
+    return { date: d.date, mark: d.role === 'park' ? 'park' : 'travel' }
+  })
 }
 
 /** The trip's days for the page to read on hover: "2027-01-03:travel 2027-01-04:park". */
@@ -1007,7 +1036,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   let excludedByCertainty = 0
   for (const m of eligible) {
     const { blackedOut: _, ...window } = m
-    const fixed = fixedFor(m.parkDays, m.days.length)
+    const fixed = fixedFor(m.ticketDays, m.days.length)
     for (const stay of input.stays) {
       const id = stay.resort.resort.id
       const isKept = keptIds.has(id)
