@@ -10,6 +10,7 @@ import {
   DEFAULT_TRIP_SHAPE,
   driversWords,
   easyStretchMinutes,
+  layoutFromCode,
   parseParkDays,
   shapeSchoolDaysMissed,
   shapeWindow,
@@ -166,5 +167,15 @@ describe('usual drivers (Nov 29, 2026: a Driver box on each person)', () => {
 
   it('makes the easy stretch two hours a ticked driver', () => {
     expect(easyStretchMinutes({ easyStretchMinutes: null }, usualDrivers(DEFAULT_TRIP_SHAPE, [shelby]).count)).toBe(120)
+  })
+})
+
+describe('laying a trip out from its shape', () => {
+  it('drives the morning of the quick day after the night on the way, and leaves the evening of the quick day home', () => {
+    const days = layoutFromCode('2026-11-05', '2026-11-11', 'EQPPPQT')!
+    expect(days.map((d) => d.park)).toEqual(['travel', 'rest', 'rest', 'rest', 'rest', 'rest', 'travel'])
+    expect(days[1]!.notes).toBe('Drive the rest of the way this morning, then a quick park day.')
+    expect(days[5]!.notes).toBe('Quick park day, then drive this evening and stop for the night.')
+    expect(days[2]!.notes).toBe('')
   })
 })

@@ -58,8 +58,9 @@ describeDb('explore', () => {
   })
 
   it('ranks in the family shape from the household facts: a quiet typed week first, a blackout left out, school counted', async () => {
-    // Quiet over Sat Nov 14 - Mon Nov 16, packed every other day of November.
-    const levels = Array.from({ length: 30 }, (_, i) => ({ date: `2026-11-${String(i + 1).padStart(2, '0')}`, park: 'other' as const, level: i + 1 >= 14 && i + 1 <= 16 ? 1 : 9 }))
+    // Quiet over the quick park day Fri Nov 13 and the full days Sat Nov 14 - Mon Nov 16,
+    // packed every other day of November.
+    const levels = Array.from({ length: 30 }, (_, i) => ({ date: `2026-11-${String(i + 1).padStart(2, '0')}`, park: 'other' as const, level: i + 1 >= 13 && i + 1 <= 16 ? 1 : 9 }))
     await engine.recordCrowdLevels(levels, { destination: 'wdw', source: 'typed', fetchedOn: TODAY })
     await engine.setBlackoutDates([{ from: '2026-12-01', to: '2027-12-31', label: 'Not this year' }])
     await engine.addSchoolDayOff({ date: '2026-11-13', label: 'Teacher day', schoolYear: '2026-27' })

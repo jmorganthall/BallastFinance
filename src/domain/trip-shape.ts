@@ -312,8 +312,11 @@ const ROLE_NOTE: Record<ShapeDayRole, string> = {
   leave_evening: 'Leave this evening, after school: an easy stretch, then a night on the way.',
   travel: '',
   park: '',
-  quick_park: 'Quick park day.',
+  quick_park: 'Quick park day, then drive this evening and stop for the night.',
 }
+
+/** The quick day the morning after the night on the way: the drive first, then the parks. */
+const ARRIVE_NOTE = 'Drive the rest of the way this morning, then a quick park day.'
 
 /**
  * The trip's days from a code, or nothing when the code does not fit the
@@ -327,7 +330,8 @@ export function layoutFromCode(startDate: CivilDate, endDate: CivilDate, code: s
   if (compareDates(addDays(startDate, letters.length - 1), endDate) !== 0) return null
   return [...letters].map((letter, i) => {
     const role = CODE_ROLE[letter]!
-    return { date: addDays(startDate, i), park: role === 'park' || role === 'quick_park' ? 'rest' : 'travel', notes: ROLE_NOTE[role] }
+    const notes = role === 'quick_park' && letters[i - 1] === 'E' ? ARRIVE_NOTE : ROLE_NOTE[role]
+    return { date: addDays(startDate, i), park: role === 'park' || role === 'quick_park' ? 'rest' : 'travel', notes }
   })
 }
 
