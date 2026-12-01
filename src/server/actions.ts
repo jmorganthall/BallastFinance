@@ -369,14 +369,17 @@ export async function saveBillsAccountAction(formData: FormData): Promise<void> 
   const { EngineError } = await import('@/server/engine')
   const accountId = String(formData.get('bills_account_id') ?? '').trim()
   const name = String(formData.get('bills_account_name') ?? '').trim()
+  // Asked on This week too, while it has not been said; only there comes back there.
+  const onThisWeek = formData.get('back') === '/'
   try {
+    if (!accountId && name === '') throw new EngineError('Pick one of your accounts, or name the one you pay bills from.')
     await engine.setBillsAccount(accountId ? { kind: 'reserve_account', accountId } : { kind: 'named', name })
   } catch (error) {
     if (!(error instanceof EngineError)) throw error
-    redirect(`/settings?error=${encodeURIComponent(error.message)}`)
+    redirect(`${onThisWeek ? '/' : '/settings'}?error=${encodeURIComponent(error.message)}`)
   }
   afterWrite()
-  redirect('/settings?saved=1')
+  redirect(onThisWeek ? '/' : '/settings?saved=1')
 }
 
 export async function confirmMoveBetweenAction(formData: FormData): Promise<void> {

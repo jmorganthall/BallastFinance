@@ -15,13 +15,13 @@ import {
   saveNudgeSettingsAction,
   saveTransferRoundingAction,
   saveTransferWeekdayAction,
-  saveBillsAccountAction,
   setSimplifiNamesAction,
   signOutAction,
 } from '@/server/actions'
 import { formatCents, WEEKDAY_NAMES } from '@/domain'
 import { SheetImport } from './sheet-import'
 import { UpdateCard } from './update-card'
+import { BillsAccountForm } from '@/components/bills-account-form'
 
 export const dynamic = 'force-dynamic'
 
@@ -116,39 +116,7 @@ export default async function SettingsPage({
         Paying a card for a plan
       </h2>
       <Card className="mb-6">
-        <form action={saveBillsAccountAction} className="space-y-4">
-          <label className="block text-sm font-medium">
-            We pay bills from
-            <select
-              name="bills_account_id"
-              defaultValue={bills?.kind === 'reserve_account' ? bills.accountId : ''}
-              className={field}
-            >
-              <option value="">An account Ballast does not hold (name it below)</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block text-sm font-medium">
-            Its name
-            <input
-              name="bills_account_name"
-              defaultValue={bills?.kind === 'named' ? bills.name : ''}
-              placeholder="Joint checking"
-              className={field}
-            />
-            <span className="mt-1 block text-xs font-normal text-[var(--color-ink-soft)]">
-              When a plan&apos;s spend goes on a card, This week asks you to move the plan&apos;s money here and
-              then pay the card from here.
-            </span>
-          </label>
-          <button type="submit" className="w-full rounded-xl border border-[var(--color-line)] px-4 py-3 font-medium">
-            Save
-          </button>
-        </form>
+        <BillsAccountForm accounts={accounts} bills={bills} />
       </Card>
 
       <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">
