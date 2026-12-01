@@ -1,7 +1,7 @@
 /**
  * Paid on credit (asked for by the household on Nov 27, 2026), against a live
  * database: a plan's spend goes on a card, This week asks for one move to the
- * bills account and then one payment to the card, and the card shows the
+ * bills account and one ad hoc payment to the card, side by side, and the card shows the
  * charge until it is paid while the payoff math never sees it.
  */
 
@@ -93,7 +93,7 @@ describeDb('paid on credit', () => {
     await expect(engine.recordSpend({ lineItemId: ticketsId, amountCents: 100, debtId: carId })).rejects.toThrow(EngineError)
   })
 
-  it('records the charges as spends, shows them on the card, and asks for one move', async () => {
+  it('records the charges as spends, shows them on the card, and asks for one move and one payment', async () => {
     await engine.recordSpend({ lineItemId: ticketsId, amountCents: 12000, debtId: deltaId })
     await engine.recordSpend({ lineItemId: hotelId, amountCents: 5000, debtId: deltaId })
 
@@ -103,8 +103,9 @@ describeDb('paid on credit', () => {
     expect(card.onCardFromPlansCents).toBe(17000)
 
     const todos = await credit()
-    expect(todos).toHaveLength(1)
+    expect(todos).toHaveLength(2)
     expect(todos[0]!.todo).toMatchObject({ kind: 'move_to_bills', fromAccountId: disneyId, amountCents: 17000, toName: 'Joint checking' })
+    expect(todos[1]!.todo).toMatchObject({ kind: 'pay_card', debtId: deltaId, amountCents: 17000, fromName: 'Joint checking' })
     expect((await engine.view()).household.caughtUp).toBe(false)
   })
 
@@ -115,7 +116,7 @@ describeDb('paid on credit', () => {
     ).rejects.toThrow(EngineError)
   })
 
-  it('after the move asks for one payment, and the charges can no longer be taken back', async () => {
+  it('after the move the payment is still asked, and the charges can no longer be taken back', async () => {
     const todo = (await credit())[0]!.todo
     await engine.confirmCreditMove({ fromAccountId: disneyId, chargeIds: todo.charges.map((c) => c.chargeId) })
 
@@ -133,7 +134,7 @@ describeDb('paid on credit', () => {
   })
 
   it('after the payment the card is back to its balance and nothing is left to do', async () => {
-    const todo = (await credit())[0]!.todo
+    const todo = (await credit()).find((t) => t.todo.kind === 'pay_card')!.todo
     await engine.confirmCreditPayoff({ debtId: deltaId, chargeIds: todo.charges.map((c) => c.chargeId) })
 
     expect(await credit()).toEqual([])

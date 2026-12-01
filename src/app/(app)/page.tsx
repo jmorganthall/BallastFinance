@@ -167,8 +167,8 @@ function DerivedTodoCard({ todo, today }: { todo: DerivedTodo; today: CivilDate 
 
 /**
  * What plans put on a card still calls for (paid on credit): move the money
- * to the bills account, then pay the card, each once for every charge it
- * covers. The amount is the to-do's, so there is no box: "Done" says it was
+ * to the bills account, and make an ad hoc payment to the card, two to-dos
+ * shown side by side, each once for every charge it covers. The amount is the to-do's, so there is no box: "Done" says it was
  * done as written, for the charges listed.
  */
 function CreditTodoCard({ todo, today }: { todo: CreditTodo; today: CivilDate }) {
@@ -373,6 +373,11 @@ export default async function ThisWeekPage({
     ? allCloseOuts.find((p) => roundKey(p.lineItemId, p.dueDate) === snoozed && p.snoozedUntil)
     : undefined
   const snoozeOn = snoozeDays(today, transferWeekday)
+  // Cards and lines of credit, for "Paid from debt" on "Did this get spent?".
+  const cards = debtState.debts
+    .map((v) => v.debt)
+    .filter((d) => d.category === 'consumer')
+    .map((d) => ({ id: d.id, name: d.name }))
 
   // Accounts a move or a spend marked done has changed since they were last
   // counted (D34): the position already carries the money and says so
@@ -499,6 +504,7 @@ export default async function ThisWeekPage({
                   today={today}
                   snoozeOn={snoozeOn}
                   latestSnooze={latestSnoozeDay(today)}
+                  cards={cards}
                   error={errorItem === roundKey(prompt.lineItemId, prompt.dueDate) ? snoozeError : null}
                 />
               </li>

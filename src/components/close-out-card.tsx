@@ -7,6 +7,11 @@
  * money stays held -- nothing about a snooze reaches a figure. The same card
  * is on This week and, snoozed or not, on the plan's own page, where a
  * snoozed one can be answered early or woken up.
+ *
+ * "Paid from debt" records the same spend as "It went on a card" on the
+ * plan's page (paid on credit, `src/domain/credit.ts`): it comes off the
+ * round the same way, and This week then asks for the move into the bills
+ * account and the ad hoc payment to the card, as two to-dos.
  */
 
 import { Card, humanDate, Money, Pill, When, Zzz, Problem } from '@/components/ui'
@@ -33,6 +38,7 @@ export function CloseOutCard({
   snoozeOn,
   latestSnooze,
   packageId,
+  cards = [],
   error,
 }: {
   prompt: CloseOutPrompt
@@ -43,6 +49,8 @@ export function CloseOutCard({
   latestSnooze: CivilDate
   /** Set on a plan's page, so the forms come back to it. */
   packageId?: string
+  /** Cards and lines of credit the spend can go on, for "Paid from debt". None hides it. */
+  cards?: readonly { id: string; name: string }[]
   error?: string | null
 }) {
   const snoozed = prompt.snoozedUntil
@@ -111,6 +119,57 @@ export function CloseOutCard({
         Less than <Money cents={prompt.needsCents} /> keeps the rest held for more spending. More than that
         finishes it, and the extra comes out of what this account holds for other plans.
       </p>
+
+      {cards.length > 0 ? (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
+            Paid from debt
+          </summary>
+          <form action={recordSpendAction} className="mt-2 space-y-2">
+            {back}
+            <input type="hidden" name="on_card" value="yes" />
+            <label className="block text-xs text-[var(--color-ink-soft)]">
+              Which card or line of credit
+              <select
+                name="debt_id"
+                defaultValue=""
+                required
+                className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
+              >
+                <option value="" disabled>
+                  Pick the card
+                </option>
+                {cards.map((card) => (
+                  <option key={card.id} value={card.id}>
+                    {card.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex items-end gap-2">
+              <label className="flex-1 text-xs text-[var(--color-ink-soft)]">
+                How much went on it
+                <input
+                  name="actual_amount"
+                  inputMode="decimal"
+                  defaultValue={formatCents(prompt.needsCents).replace('$', '').replace(/,/g, '')}
+                  className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
+                />
+              </label>
+              <button
+                type="submit"
+                className="rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium"
+              >
+                Record it
+              </button>
+            </div>
+          </form>
+          <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+            It counts as spent like any spend. This week then asks for two things: move the money into the account
+            you pay bills from, and make an ad hoc payment to the card for the same amount.
+          </p>
+        </details>
+      ) : null}
 
       <div className="mt-4">
         <form action={finishRoundAction}>

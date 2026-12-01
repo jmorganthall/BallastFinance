@@ -346,6 +346,7 @@ async function PackageDetailPageRead({
                   snoozeOn={snoozeOn}
                   latestSnooze={latestSnoozeDay(today)}
                   packageId={id}
+                  cards={cards}
                   error={errorItem === roundKey(prompt.lineItemId, prompt.dueDate) ? snoozeError : null}
                 />
               </li>
@@ -500,8 +501,9 @@ async function PackageDetailPageRead({
                             ))}
                           </select>
                           <span className="mt-1 block text-xs font-normal text-[var(--color-ink-soft)]">
-                            This week will ask you to move it into the account you pay bills from, then pay the card,
-                            one move and one payment however many charges.
+                            This week will ask you to move it into the account you pay bills from and to make an ad hoc
+                            payment to the card: two to-dos, one move per account and one payment per card however
+                            many charges.
                           </span>
                         </label>
                       </div>

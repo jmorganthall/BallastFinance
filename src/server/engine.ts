@@ -1706,7 +1706,7 @@ export class Engine {
 
   /**
    * What plans put on cards still calls for (`creditTodos`): one move per
-   * plans' account into the bills account, then one payment per card. Given
+   * plans' account into the bills account and one payment per card, side by side. Given
    * a transaction, it reads inside it (a write checking what is open now).
    */
   async creditTodos(db?: Conn): Promise<CreditTodo[]> {
