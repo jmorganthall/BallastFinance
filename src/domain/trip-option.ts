@@ -183,7 +183,7 @@ export function usualDriveChoice(input: {
       isSchoolDay: () => false,
       isCantGo: () => false,
     })
-    const down = w.down === 'split' || w.down === 'split_quick'
+    const down = w.down === 'split'
     const home = w.home === 'split'
     if (!down && !home) return 'straight'
     if (down && !home) return 'up'
@@ -1036,7 +1036,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   let excludedByCertainty = 0
   for (const m of eligible) {
     const { blackedOut: _, ...window } = m
-    const fixed = fixedFor(m.parkDays, m.days.length)
+    const fixed = fixedFor(m.ticketDays, m.days.length)
     for (const stay of input.stays) {
       const id = stay.resort.resort.id
       const isKept = keptIds.has(id)

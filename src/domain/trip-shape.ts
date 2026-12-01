@@ -2,28 +2,32 @@
  * The family's trip shape (PRD D55): how many park days, a travel day each
  * side, and when a drive is split into an evening leg and a morning.
  *
- * Length is park days, never nights. Around them, each window is laid out
- * by these rules, S being the easy stretch and D the drive one way:
+ * Length is full park days, never nights. A night on the road gives a
+ * quick park day on top of them (Josh, Dec 1, 2026: "We really want a
+ * full 3 park days and the half day is day 4"), and a quick day is a
+ * ticket day. Around the full park days, each window is laid out by these
+ * rules, S being the easy stretch and D the drive one way:
  *
  *   way down
  *     needed     the full travel day would be a school day or a day we
  *                cannot go, and the morning leg (D - S) is no longer than
- *                S: leave the evening before, a night on the road, and the
- *                arrival day is a quick park day (it counts as a park day)
- *     ceiling    D > 2S: always split; the arrival day stays a travel day
- *     preferred  D > S, the family splits when it is free, and the evening
- *                before the travel day is not a day we cannot go: leave
- *                that evening, a night on the road, arrive on the travel day
- *     otherwise  a full travel day
- *   a drive no longer than S is done the evening before, after school, and
- *   the night is at the resort
+ *                S: the school day is lost either way, so split and make
+ *                it a quick park day
+ *     ceiling    D > 2S: always split
+ *     preferred  D > S and the family splits when it is free
+ *   a split leaves the evening two days before the first full park day,
+ *   after school, with a night on the road; the next day is the morning
+ *   leg, then the parks that afternoon (a quick park day), then the full
+ *   park days. Otherwise a drive no longer than S is done the evening
+ *   before, after school, and the night is at the resort, and anything
+ *   else is a full travel day.
  *
  *   way home (never needed: the morning drive still uses the day)
- *     ceiling    D > 2S: the last park day ends in the evening (it is
- *                quick), a night on the road, home the next morning
+ *     ceiling    D > 2S: after the full park days, a quick park day ends
+ *                in the evening on the road, a night on the way, and home
+ *                the next morning
  *     preferred  the same, when D > S, the family splits when it is free,
- *                and the trip has HOME_SPLIT_MIN_PARK_DAYS or more, because
- *                on a short trip a quick last day costs a real park day
+ *                and the trip has HOME_SPLIT_MIN_PARK_DAYS or more
  *     otherwise  a full travel day
  *
  * Leaving after school costs no school day, so the evening a split leaves
@@ -130,7 +134,7 @@ export interface ShapedDay {
   role: ShapeDayRole
 }
 
-export type DownLeg = 'full' | 'evening' | 'split_quick' | 'split'
+export type DownLeg = 'full' | 'evening' | 'split'
 export type HomeLeg = 'full' | 'split'
 
 /** How a search says to drive: a night on the road on the way down, on the way home, both or neither. */
@@ -144,9 +148,12 @@ export interface ShapedWindow {
   startDate: CivilDate
   /** The day we get home. */
   endDate: CivilDate
+  /** The first full park day. */
   firstParkDate: CivilDate
-  /** Quick days included (D55 (3)). */
+  /** Full park days; a quick day on a split is on top of them. */
   parkDays: number
+  /** Days in the parks, quick ones too: what tickets are bought for. */
+  ticketDays: number
   days: ShapedDay[]
   /** The nights at the resort, by the date each night starts. */
   resortNights: CivilDate[]
@@ -164,7 +171,7 @@ export interface ShapeDayFacts {
 }
 
 /**
- * One window of the family's shape, its park days starting on
+ * One window of the family's shape, its full park days starting on
  * firstParkDate, laid out by the rules at the top of this file.
  */
 export function shapeWindow(
@@ -190,8 +197,8 @@ export function shapeWindow(
     if (!input.isCantGo(travelDown)) down = 'evening'
   } else if (drive !== null && s > 0) {
     const fullCosts = input.isSchoolDay(travelDown) || input.isCantGo(travelDown)
-    if (fullCosts && drive - s <= s && !input.isCantGo(travelDown)) {
-      down = 'split_quick'
+    if (fullCosts && drive - s <= s && !input.isCantGo(addDays(p1, -2))) {
+      down = 'split'
       downReason = 'needed'
     } else if (drive > 2 * s) {
       down = 'split'
@@ -214,39 +221,39 @@ export function shapeWindow(
     if (legs.down === 'split' && !input.isCantGo(addDays(p1, -2))) {
       if (down !== 'split') downReason = 'preferred'
       down = 'split'
-    } else if (legs.down === 'full' && (down === 'split' || down === 'split_quick')) {
+    } else if (legs.down === 'full' && down === 'split') {
       down = 'full'
       downReason = null
     }
     home = legs.home
   }
 
+  // A night on the road ends in a quick park day each side of the full ones: on the way
+  // down, the morning leg and then the parks; on the way home, the parks and then the
+  // evening leg. Either is on top of the full park days.
   const days: ShapedDay[] = []
-  if (down === 'split_quick' || down === 'evening') days.push({ date: travelDown, role: 'leave_evening' })
-  if (down === 'split') days.push({ date: addDays(p1, -2), role: 'leave_evening' }, { date: travelDown, role: 'travel' })
+  if (down === 'split') days.push({ date: addDays(p1, -2), role: 'leave_evening' }, { date: travelDown, role: 'quick_park' })
+  if (down === 'evening') days.push({ date: travelDown, role: 'leave_evening' })
   if (down === 'full') days.push({ date: travelDown, role: 'travel' })
-  for (let i = 0; i < n; i++) {
-    const date = addDays(p1, i)
-    const quick = (i === 0 && down === 'split_quick') || (i === n - 1 && home === 'split')
-    days.push({ date, role: quick ? 'quick_park' : 'park' })
-  }
-  const homeDay = addDays(lastPark, 1)
+  for (let i = 0; i < n; i++) days.push({ date: addDays(p1, i), role: 'park' })
+  if (home === 'split') days.push({ date: addDays(lastPark, 1), role: 'quick_park' })
+  const homeDay = addDays(lastPark, home === 'split' ? 2 : 1)
   days.push({ date: homeDay, role: 'travel' })
 
-  // The nights at the resort run from the day we arrive to the night before we leave it.
-  const arrive = down === 'split_quick' ? p1 : travelDown
-  const lastNight = home === 'split' ? addDays(lastPark, -1) : lastPark
+  // The nights at the resort run from the day we arrive, the day before the first full park
+  // day however we drive, to the last full park day's night.
   const resortNights: CivilDate[] = []
-  for (let d = arrive; compareDates(d, lastNight) <= 0; d = addDays(d, 1)) resortNights.push(d)
+  for (let d = travelDown; compareDates(d, lastPark) <= 0; d = addDays(d, 1)) resortNights.push(d)
 
   return {
     startDate: days[0]!.date,
     endDate: homeDay,
     firstParkDate: p1,
     parkDays: n,
+    ticketDays: days.filter((d) => d.role === 'park' || d.role === 'quick_park').length,
     days,
     resortNights,
-    roadNights: (down === 'split' || down === 'split_quick' ? 1 : 0) + (home === 'split' ? 1 : 0),
+    roadNights: (down === 'split' ? 1 : 0) + (home === 'split' ? 1 : 0),
     down,
     home,
     downReason,
@@ -267,19 +274,21 @@ function dayName(date: CivilDate): string {
 }
 
 /**
- * The window in words: "Thu evening → quick park day Fri · 3 park days ·
+ * The window in words: "leave Thu evening → quick park day Fri · 3 park days ·
  * home Mon". Plain enough for the list; the dates themselves are said by
  * the screen.
  */
 export function shapeWords(window: ShapedWindow): string {
   const parts: string[] = []
-  const quickFirst = window.down === 'split_quick'
-  if (window.down === 'split_quick') parts.push(`leave ${dayName(window.startDate)} evening → quick park day ${dayName(window.firstParkDate)}`)
-  else if (window.down === 'split') parts.push(`leave ${dayName(window.startDate)} evening, arrive ${dayName(addDays(window.firstParkDate, -1))}`)
+  if (window.down === 'split') parts.push(`leave ${dayName(window.startDate)} evening → quick park day ${dayName(addDays(window.firstParkDate, -1))}`)
   else if (window.down === 'evening') parts.push(`drive ${dayName(window.startDate)} evening`)
   else parts.push(`drive ${dayName(window.startDate)}`)
-  parts.push(`${window.parkDays} park ${window.parkDays === 1 ? 'day' : 'days'}${quickFirst || window.home === 'split' ? ` (${quickFirst && window.home === 'split' ? 'first and last quick' : quickFirst ? 'first quick' : 'last quick'})` : ''}`)
-  parts.push(window.home === 'split' ? `leave ${dayName(addDays(window.endDate, -1))} evening, home ${dayName(window.endDate)}` : `home ${dayName(window.endDate)}`)
+  parts.push(`${window.parkDays} park ${window.parkDays === 1 ? 'day' : 'days'}`)
+  parts.push(
+    window.home === 'split'
+      ? `quick park day ${dayName(addDays(window.endDate, -1))}, leave that evening → home ${dayName(window.endDate)}`
+      : `home ${dayName(window.endDate)}`,
+  )
   return parts.join(' · ')
 }
 

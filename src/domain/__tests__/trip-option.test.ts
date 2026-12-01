@@ -550,10 +550,12 @@ describe('the options, ranked', () => {
         expect(price.trip[0]!.date).toBe(start)
         expect(['travel', 'evening']).toContain(price.trip[0]!.mark)
         expect(price.trip[price.trip.length - 1]!.mark).toBe('travel')
-        // A day with parks in either half is a park day, quick or not.
-        const parks = price.trip.filter((d) => Object.values(TRIP_MARK_HALVES[d.mark]).includes('park'))
-        expect(parks).toHaveLength(price.window.parkDays)
-        expect(parks[0]!.date).toBe(price.window.firstParkDate)
+        // The full park days are the window's; a quick day each side is on top of them.
+        const full = price.trip.filter((d) => d.mark === 'park')
+        expect(full).toHaveLength(price.window.parkDays)
+        expect(full[0]!.date).toBe(price.window.firstParkDate)
+        const quick = price.trip.filter((d) => d.mark === 'arrive' || d.mark === 'depart')
+        for (const q of quick) expect(Object.values(TRIP_MARK_HALVES[q.mark])).toContain('park')
       }
     })
   })

@@ -80,11 +80,11 @@ describe('explore', () => {
     expect(r.top.some((w) => w.days.some((d) => d.date === '2026-11-12'))).toBe(false)
   })
 
-  it('names a holiday the window uses, and says when the evening drive saves a school day', () => {
+  it('names a holiday the window uses, and says when the evening drive turns a school travel day into a quick park day', () => {
     const r = run({ limit: 50 })
     const thanksgiving = r.top.find((w) => w.uses.includes('Thanksgiving Day'))
     expect(thanksgiving?.reasons.some((x) => x.startsWith('uses Thanksgiving Day'))).toBe(true)
-    expect(r.top.some((w) => w.reasons.includes('the evening drive saves a school day'))).toBe(true)
+    expect(r.top.some((w) => w.reasons.includes('the evening drive turns a school travel day into a quick park day'))).toBe(true)
   })
 
   it('never lists two windows that overlap: the same trip moved a day is not another choice', () => {

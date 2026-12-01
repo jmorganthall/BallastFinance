@@ -206,7 +206,7 @@ export function windowReasons(m: MeasuredWindow, priceReason: string): string[] 
   if (m.uses.length > 0) reasons.push(`uses ${m.uses.slice(0, 2).join(' and ')}${m.uses.length > 2 ? ` and ${m.uses.length - 2} more` : ''}`)
   reasons.push(priceReason)
   reasons.push(schoolReason(m.schoolDaysMissed))
-  if (m.downReason === 'needed') reasons.push('the evening drive saves a school day')
+  if (m.downReason === 'needed') reasons.push('the evening drive turns a school travel day into a quick park day')
   if (!m.driveKnown) reasons.push('drive not looked up yet')
   return reasons
 }
