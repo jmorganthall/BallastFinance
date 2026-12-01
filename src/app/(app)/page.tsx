@@ -14,6 +14,7 @@ import { requireEngine } from '@/server/session'
 import { Card, Empty, humanDate, Money, PageHeader, Pill, When, Zzz, Problem } from '@/components/ui'
 import { AccountPositionCard } from '@/components/account-position'
 import { CloseOutCard } from '@/components/close-out-card'
+import { BillsAccountForm } from '@/components/bills-account-form'
 import { SmartSavingCard } from '@/components/smart-saving'
 import { MoneySince } from '@/components/money-since'
 import { BalancesRecorded, CountField, ItsForms } from '@/components/count-field'
@@ -355,16 +356,25 @@ export default async function ThisWeekPage({
 }) {
   const { balances, snoozed, until, snooze_error: snoozeError, item: errorItem, error } = await searchParams
   const { engine, viewer } = await requireEngine()
-  const [{ position, debts: debtState, household }, allCloseOuts, commitments, tripToDos, transferWeekday] =
-    await engine.reading((e) =>
-      Promise.all([
-        e.view(),
-        e.closeOutPrompts(),
-        e.openCommitmentsByAccount(),
-        e.comingUpTripTasks(3),
-        e.transferWeekday(),
-      ]),
-    )
+  const [
+    { position, debts: debtState, household },
+    allCloseOuts,
+    commitments,
+    tripToDos,
+    transferWeekday,
+    bills,
+    reserveAccounts,
+  ] = await engine.reading((e) =>
+    Promise.all([
+      e.view(),
+      e.closeOutPrompts(),
+      e.openCommitmentsByAccount(),
+      e.comingUpTripTasks(3),
+      e.transferWeekday(),
+      e.billsAccount(),
+      e.listReserveAccounts(),
+    ]),
+  )
   const today = engine.today()
   // A snoozed "did this get spent?" is off this screen until it wakes (D38);
   // the one just snoozed stays as a line with an undo, so a slip is cheap.
@@ -518,6 +528,20 @@ export default async function ThisWeekPage({
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">
             To do
           </h2>
+          {bills === null && todos.some((item) => item.from === 'credit') ? (
+            <Card className="mb-4 border-[var(--color-behind)]">
+              <p className="font-medium">Which account do you pay bills from?</p>
+              <p className="mt-1 mb-4 text-sm text-[var(--color-ink-soft)]">
+                The card to-dos below move money there and pay the card from there. Tell Ballast once and they
+                name it.
+              </p>
+              <BillsAccountForm
+                accounts={reserveAccounts.map((a) => ({ id: a.id, name: a.name }))}
+                bills={null}
+                back="/"
+              />
+            </Card>
+          ) : null}
           <ul className="space-y-4">
             {todos.map((item) => (
               <li key={item.key}>
