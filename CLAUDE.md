@@ -440,6 +440,19 @@ principles, and they are non-negotiable.
   ("chase.com ↗") beside the name and the debt's page "Open chase.com ↗",
   each in a new tab with `rel="noopener noreferrer"`; Ballast never fetches
   it.
+- **Balances over time, `/balances`** (asked for by the household on Dec 24,
+  2026; not yet in the PRD). Every account count (`balance_confirmed`, kept
+  per account in `Ledger.countHistory`) and every balance stated for a debt
+  (the `stated` entries of `Ledger.debtHistory`) is a point; payments between
+  statements are not, so the line only joins figures someone checked.
+  `balanceHistory` in `src/domain/balance-history.ts`, read through
+  `Engine.balanceHistory()`, keeps one point a day (the later recorded),
+  and adds the totals held and owed: each line's latest figure on each day
+  any line moved, each line from its own first point, never guessed
+  backwards (`allCountedFrom` says when a total first counts every line).
+  The chart is `src/components/balance-history-chart.tsx`, stepped inline SVG
+  flat to today. The line is picked by GET (`?show=owed|held|account:<id>|debt:<id>`,
+  `balanceSeriesFor`). Nothing is stored.
 - **A debt can carry a standing transfer offer, worked out only when asked**
   (PRD D61, design `docs/superpowers/specs/2026-11-12-transfer-offers-design.md`).
   `debts.transfer_offer` (migration 0030, `TransferOffer` in `debt.ts`) is a

@@ -114,6 +114,8 @@ export interface Ledger {
   snoozes: CloseOutSnooze[]
   /** Each account's latest count. */
   counts: { accountId: Id; amountCents: Cents; on: CivilDate }[]
+  /** Per account, every count, in the order recorded (the balance history reads it). */
+  countHistory: Map<Id, { amountCents: Cents; on: CivilDate }[]>
   /** Every confirmed "set the transfer", oldest first. */
   transfers: ConfirmedTransfer[]
   /** Moves marked done since each account's latest count, one entry per move, signed. */
@@ -184,6 +186,7 @@ export function ledgerOf(facts: LedgerFacts): Ledger {
   const roundLog: RoundLogEntry[] = []
   const snoozes: CloseOutSnooze[] = []
   const counts = new Map<Id, { amountCents: Cents; on: CivilDate }>()
+  const countHistory = new Map<Id, { amountCents: Cents; on: CivilDate }[]>()
   const moves = new Map<Id, Cents[]>()
   const spends = new Map<Id, Cents>()
   const transfers: ConfirmedTransfer[] = []
@@ -237,6 +240,10 @@ export function ledgerOf(facts: LedgerFacts): Ledger {
       case 'balance_confirmed': {
         const accountId = p.reserve_account_id as Id
         counts.set(accountId, { amountCents: p.amount_cents as Cents, on: row.on })
+        countHistory.set(accountId, [
+          ...(countHistory.get(accountId) ?? []),
+          { amountCents: p.amount_cents as Cents, on: row.on },
+        ])
         // A count includes everything recorded before it.
         moves.delete(accountId)
         spends.delete(accountId)
@@ -387,6 +394,7 @@ export function ledgerOf(facts: LedgerFacts): Ledger {
     roundLog,
     snoozes,
     counts: [...counts].map(([accountId, c]) => ({ accountId, ...c })),
+    countHistory,
     transfers,
     movesSinceCount: [...moves].flatMap(([accountId, list]) => list.map((amountCents) => ({ accountId, amountCents }))),
     spendsSinceCount: [...spends].map(([accountId, amountCents]) => ({ accountId, amountCents })),

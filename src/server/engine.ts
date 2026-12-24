@@ -62,6 +62,8 @@ import {
   type UpdateAttempt,
 } from '@/server/self-update'
 import {
+  balanceHistory,
+  type BalanceHistory,
   parseResortingsPrices,
   RESORTINGS_SOURCE,
   rateSwings,
@@ -3370,6 +3372,22 @@ export class Engine {
    * person stated, each payment marked done (on the form or a to-do), each
    * change to its terms. Read from the event log; nothing is stored for it.
    */
+  /**
+   * Balances over time: each account's counts and each debt's stated
+   * balances, with what is held and what is owed added up
+   * (`balanceHistory` in `src/domain/balance-history.ts`). Read from the event
+   * log; nothing is stored for it.
+   */
+  async balanceHistory(): Promise<BalanceHistory> {
+    const [ledger, accounts, debts] = await Promise.all([this.ledger(), this.listReserveAccounts(), this.listDebts()])
+    return balanceHistory({
+      accounts: accounts.map((a) => ({ id: a.id, name: a.name })),
+      counts: ledger.countHistory,
+      debts: debts.map((d) => ({ id: d.id, name: d.name })),
+      debtHistory: ledger.debtHistory,
+    })
+  }
+
   async debtHistory(debtId: Id): Promise<DebtHistoryEntry[]> {
     return (await this.ledger()).debtHistory.get(debtId) ?? []
   }

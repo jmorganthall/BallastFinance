@@ -193,6 +193,11 @@ export default async function DebtsPage({
               ? `On these payments the last one is paid off by ${humanDate(totals.lastPayoffDate)}.`
               : 'At least one is never paid off on the payment set up now.'}
           </p>
+          <p className="mt-2 text-sm">
+            <Link href="/balances?show=owed" className="underline">
+              See how it has changed
+            </Link>
+          </p>
         </Card>
       ) : null}
 

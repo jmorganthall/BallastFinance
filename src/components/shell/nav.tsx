@@ -36,6 +36,7 @@ export const EVERY_WEEK_ITEMS: readonly NavItem[] = [
 export const MORE_ITEMS: readonly NavItem[] = [
   { href: '/income', label: 'Income', icon: 'income' },
   { href: '/recurring', label: 'Recurring', icon: 'recurring' },
+  { href: '/balances', label: 'Balances over time', icon: 'history' },
   { href: '/trips', label: 'Trips', icon: 'trips' },
   { href: '/debts/equity', label: 'What could we buy?', icon: 'house' },
   { href: '/settings', label: 'Settings', icon: 'settings' },
@@ -54,6 +55,8 @@ const ICONS = {
   income: 'M3 7h18v10H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 10v4M18 10v4',
   // Two arrows chasing round.
   recurring: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
+  // A line rising and falling over an axis.
+  history: 'M3 3v18h18M7 15l4-4 3 3 6-7',
   // A suitcase.
   trips: 'M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 7h16v12H4zM8 7v12M16 7v12',
   // A house.
