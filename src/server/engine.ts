@@ -240,6 +240,7 @@ import {
   type IssuedInstruction,
   type OutstandingInstruction,
   type AllocationPlan,
+  type FunMoneyRelease,
   type AllocationRule,
   type Shortfall,
   type Debt,
@@ -2890,6 +2891,7 @@ export class Engine {
     floorCents: Cents,
     rules?: AllocationRule[],
     cover?: readonly Shortfall[],
+    funMoney?: FunMoneyRelease,
   ): Promise<AllocationPlan> {
     return planAllocation({
       floorCents,
@@ -2897,6 +2899,7 @@ export class Engine {
       rules: rules ?? (await this.allocationRules()),
       today: this.today(),
       cover,
+      funMoney,
     })
   }
 
@@ -2919,9 +2922,11 @@ export class Engine {
     sourceAccountId?: Id
     /** Shortfalls to cover first, off the top, before the split. */
     cover?: readonly Shortfall[]
+    /** The fun money all at once, or in two halves (the default). */
+    funMoney?: FunMoneyRelease
   }): Promise<{ plan: AllocationPlan; instructionIds: Id[] }> {
     const today = this.today()
-    const plan = await this.previewAllocation(input.floorCents, input.rules, input.cover)
+    const plan = await this.previewAllocation(input.floorCents, input.rules, input.cover, input.funMoney)
 
     if (plan.netCents <= 0) return { plan, instructionIds: [] }
 
@@ -2976,7 +2981,8 @@ export class Engine {
       if (share.amountCents <= 0) continue
 
       if (share.destination === 'lifestyle') {
-        // Released in halves so it is not spent all at once (PRD §6).
+        // In halves so it is not spent all at once (PRD §6), or in one when
+        // the person picked that for this share-out.
         for (const release of plan.lifestyleReleases) {
           if (release.amountCents <= 0) continue
           instructionIds.push(
@@ -2988,9 +2994,11 @@ export class Engine {
               purpose: 'share_out',
               availableOn: release.releaseOn,
               note:
-                release.releaseOn === today
-                  ? 'The first half of the fun money, available now.'
-                  : 'The second half of the fun money, held back so it is not all spent at once.',
+                plan.lifestyleReleases.length === 1
+                  ? 'All of the fun money, available now.'
+                  : release.releaseOn === today
+                    ? 'The first half of the fun money, available now.'
+                    : 'The second half of the fun money, held back so it is not all spent at once.',
             }),
           )
         }
@@ -3087,6 +3095,7 @@ export class Engine {
           percent: s.percent,
           amount_cents: s.amountCents,
         })),
+        fun_money_release: input.funMoney ?? 'halves',
         instruction_set: instructionIds,
       },
     })

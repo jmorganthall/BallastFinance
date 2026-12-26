@@ -731,7 +731,7 @@ export async function runAllocationAction(formData: FormData): Promise<void> {
   const raw = String(formData.get('floor') ?? '').trim()
   if (raw === '') return
 
-  const { checkSplit, parseAmountToCents, typedSplit } = await import('@/domain')
+  const { checkSplit, FUN_MONEY_FIELD, funMoneyReleaseFrom, parseAmountToCents, typedSplit } = await import('@/domain')
   let floorCents: number
   try {
     floorCents = parseAmountToCents(raw)
@@ -755,6 +755,7 @@ export async function runAllocationAction(formData: FormData): Promise<void> {
     floorCents,
     rules,
     cover,
+    funMoney: funMoneyReleaseFrom(formData.get(FUN_MONEY_FIELD)),
     ...(from ? { sourceAccountId: from } : {}),
   })
   afterWrite()

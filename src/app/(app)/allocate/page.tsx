@@ -8,7 +8,8 @@
  * Preview is a GET, so the back button behaves: nothing is recorded until the
  * confirm button is pressed. The percentages can be changed for this one
  * share-out (`split-editor.tsx`); they live in the address like the amount,
- * and the usual ones stay in Settings.
+ * and the usual ones stay in Settings. So does the choice of the fun money all
+ * at once or in two halves.
  */
 
 import { requireEngine } from '@/server/session'
@@ -20,6 +21,8 @@ import {
   checkSplit,
   debtTopUps,
   formatCents,
+  FUN_MONEY_FIELD,
+  funMoneyReleaseFrom,
   isUsualSplit,
   parseAmountToCents,
   percentField,
@@ -88,7 +91,9 @@ async function AllocatePageRead({
   const rules = checkSplit(standing, typedSplit(standing, (field) => params[field]), 0).rules ?? standing
   const changed = !isUsualSplit(standing, rules)
 
-  const plan = floorCents !== null ? await engine.previewAllocation(floorCents, rules, cover) : null
+  const funMoney = funMoneyReleaseFrom(params[FUN_MONEY_FIELD])
+
+  const plan = floorCents !== null ? await engine.previewAllocation(floorCents, rules, cover, funMoney) : null
 
   // The debt share is not "some money at debt": the optimizer names which debts,
   // in the same order the Debts screen shows, and it is the same call the
@@ -175,6 +180,7 @@ async function AllocatePageRead({
                 <input key={rule.destination} type="hidden" name={percentField(rule.destination)} value={rule.percent} />
               ))
             : null}
+          {funMoney === 'once' ? <input type="hidden" name={FUN_MONEY_FIELD} value={funMoney} /> : null}
           <label className="block text-sm font-medium">
             {source
               ? `How much of the extra in ${source.name} to share out?`
@@ -321,19 +327,13 @@ async function AllocatePageRead({
               standing={standing}
               rules={rules}
               splitCents={plan.splitCents}
+              funMoney={funMoney}
               funMoneyNote={
                 plan.lifestyleReleases.length === 2
-                  ? `Released in two halves so it does not all go at once: ${formatCents(plan.lifestyleReleases[0]!.amountCents)} now, then ${formatCents(plan.lifestyleReleases[1]!.amountCents)} on ${humanDate(plan.lifestyleReleases[1]!.releaseOn)}.`
+                  ? `${formatCents(plan.lifestyleReleases[0]!.amountCents)} now, then ${formatCents(plan.lifestyleReleases[1]!.amountCents)} on ${humanDate(plan.lifestyleReleases[1]!.releaseOn)}.`
                   : ''
               }
-              debt={
-                optimised ? (
-                  <Card className="mt-4">
-                    <h2 className="font-semibold">Paying off debt</h2>
-                    <DebtShare optimised={optimised} />
-                  </Card>
-                ) : null
-              }
+              debt={optimised ? <DebtShare optimised={optimised} /> : null}
               action={runAllocationAction}
             >
               <input type="hidden" name="floor" value={floor} />
