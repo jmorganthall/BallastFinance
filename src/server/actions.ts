@@ -731,13 +731,19 @@ export async function runAllocationAction(formData: FormData): Promise<void> {
   const raw = String(formData.get('floor') ?? '').trim()
   if (raw === '') return
 
-  const { parseAmountToCents } = await import('@/domain')
+  const { checkSplit, parseAmountToCents, typedSplit } = await import('@/domain')
   let floorCents: number
   try {
     floorCents = parseAmountToCents(raw)
   } catch {
     redirect('/allocate?error=amount')
   }
+
+  // This share-out's own split, when it was changed on the page; the usual one
+  // otherwise. The usual one in Settings is never touched from here.
+  const standing = await engine.allocationRules()
+  const { rules } = checkSplit(standing, typedSplit(standing, (field) => formData.get(field)), floorCents)
+  if (!rules) redirect('/allocate?error=split')
 
   // When this is the extra a check-in found in a reserve account, the run
   // also asks for it to be moved out of there.
@@ -747,6 +753,7 @@ export async function runAllocationAction(formData: FormData): Promise<void> {
   const cover = await engine.chosenShortfalls(formData.getAll('fill').map(String))
   await engine.runAllocation({
     floorCents,
+    rules,
     cover,
     ...(from ? { sourceAccountId: from } : {}),
   })
