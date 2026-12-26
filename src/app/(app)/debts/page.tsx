@@ -11,9 +11,10 @@
 
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
-import { Card, Empty, humanDate, Money, PageHeader, Pill } from '@/components/ui'
+import { Card, Empty, humanDate, Money, PageHeader, Pill, When } from '@/components/ui'
 import { setPriorityWeightAction, updateDebtBalanceAction } from '@/server/actions'
 import {
+  annualFeeFor,
   debtFormValuesOf,
   debtLinkSite,
   debtTotals,
@@ -48,12 +49,14 @@ export default async function DebtsPage({
   const weight = w !== undefined && Number.isFinite(Number(w)) ? Number(w) : standingWeight
   const isPreview = Math.abs(weight - standingWeight) > 0.001
 
-  const [ladder, debtState, debts, today] = await engine.reading((e) =>
+  const [ladder, debtState, debts, today, annualFees, fees] = await engine.reading((e) =>
     Promise.all([
       e.debtLadder(weight),
       e.debtStatuses(),
       e.listDebts(),
       Promise.resolve(e.today()),
+      e.annualFees(),
+      e.annualFeeSetup(),
     ]),
   )
   // The debts the payoff order leaves out, so one can be brought back.
@@ -118,7 +121,8 @@ export default async function DebtsPage({
       cumulativeCostCents: rung.cumulativeCostCents,
       cumulativeFreedCents: rung.cumulativeFreedPerMonthCents,
       breakEvenMonths: rung.breakEvenMonths,
-      initial: debtFormValuesOf(rung.debt),
+      annualFee: annualFeeFor(annualFees, rung.debt.id),
+      initial: debtFormValuesOf(rung.debt, annualFeeFor(annualFees, rung.debt.id)),
     }
   })
 
@@ -207,7 +211,7 @@ export default async function DebtsPage({
             <p>Add one below and Ballast will work out the payoff order.</p>
           </Empty>
           <div className="mt-4">
-            <DebtTable rows={rows} today={today} />
+            <DebtTable rows={rows} today={today} fees={fees} />
           </div>
         </>
       ) : (
@@ -254,7 +258,7 @@ export default async function DebtsPage({
           </Card>
 
           <div className="xl:col-span-2 xl:row-start-2">
-            <DebtTable rows={rows} today={today} />
+            <DebtTable rows={rows} today={today} fees={fees} />
           </div>
 
           <Card className="mt-8 xl:col-start-2 xl:row-start-1 xl:mt-0 xl:mb-4">
@@ -354,6 +358,13 @@ export default async function DebtsPage({
                       {debt.state === 'paid_off'
                         ? `paid off ${humanDate(debt.balanceAsOf)}`
                         : `nothing left after the payments since ${humanDate(debt.balanceAsOf)}`}
+                      {annualFees.has(debt.id) ? (
+                        <>
+                          {' · '}
+                          <Money cents={annualFees.get(debt.id)!.amountCents} /> annual fee,{' '}
+                          <When date={annualFees.get(debt.id)!.nextOn} today={today} />
+                        </>
+                      ) : null}
                     </span>
                   </div>
                   <form action={updateDebtBalanceAction} className="mt-2 flex items-end gap-2">

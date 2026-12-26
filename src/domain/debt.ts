@@ -1135,6 +1135,7 @@ const TERM_WORDS: Record<string, string> = {
   asset_id: 'home or vehicle it is secured on',
   link_url: 'link',
   transfer_offer: 'transfer offer',
+  annual_fee: 'annual fee',
 }
 
 /** Which terms a `debt_updated` event changed, in plain words. */

@@ -204,6 +204,27 @@ export async function updateLineItemAction(formData: FormData): Promise<void> {
   redirect(`/packages/${packageId}?saved=1`)
 }
 
+/** How an annual fee is saved for: its account and Saving since. The fee itself is changed on the card. */
+export async function updateAnnualFeePartAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { EngineError } = await import('@/server/engine')
+  const lineItemId = String(formData.get('line_item_id'))
+  const packageId = String(formData.get('package_id'))
+  const reserveAccountId = String(formData.get('reserve_account') ?? '')
+  const choice = readTimelineChoices(formData)[lineItemId]
+  try {
+    await engine.updateLineItem(lineItemId, {
+      ...(reserveAccountId ? { reserveAccountId } : {}),
+      ...(choice ? { timelineStart: choice.kind, timelineStartDate: choice.date ?? null } : {}),
+    })
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+    redirect(`/packages/${packageId}?error=${encodeURIComponent(error.message)}`)
+  }
+  afterWrite()
+  redirect(`/packages/${packageId}?saved=1`)
+}
+
 export async function addLineItemAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parseAmountOrNull } = await import('@/domain')
@@ -565,6 +586,35 @@ export async function recordSpendAction(formData: FormData): Promise<void> {
   redirect(back)
 }
 
+/** "It was charged": a card's annual fee went on its card, which the engine reads from the part. */
+export async function recordAnnualFeeAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { EngineError } = await import('@/server/engine')
+  const { parseAmountOrNull } = await import('@/domain')
+  const { lineItemId, roundDue, key } = roundOf(formData)
+  const back = snoozeBack(formData)
+  // A plan's page may have no question to say it under (a fee charged early), so there it goes at the top.
+  const fail = (message: string): never =>
+    redirect(
+      back === '/'
+        ? `/?snooze_error=${encodeURIComponent(message)}&item=${key}`
+        : `${back}?error=${encodeURIComponent(message)}`,
+    )
+
+  const raw = String(formData.get('actual_amount') ?? '').trim()
+  const amountCents = raw === '' ? undefined : parseAmountOrNull(raw)
+  if (amountCents === null) return fail('Enter what was charged, like 95.')
+  if (!roundDue) return fail('That annual fee is not open any more.')
+  try {
+    await engine.recordAnnualFeeCharged({ lineItemId, roundDue, amountCents })
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+    fail(error.message)
+  }
+  afterWrite()
+  redirect(back)
+}
+
 /** "Finish" (D53 (3)): the round is done; whatever it still held stays in the account. */
 export async function finishRoundAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
@@ -721,10 +771,13 @@ export async function createDebtAction(
 ): Promise<DebtFormState> {
   const { engine } = await requireEngine()
   const { debtFormValuesFrom, parseDebtForm, DebtDataError } = await import('@/domain')
+  const { EngineError } = await import('@/server/engine')
 
   // The browser already ran this same validator; running it again here is what
   // makes the browser's check a convenience rather than the only guard.
-  const parsed = parseDebtForm(debtFormValuesFrom((name) => formData.get(name)))
+  const parsed = parseDebtForm(debtFormValuesFrom((name) => formData.get(name)), {
+    feeNeedsAccount: (await engine.annualFeePlan()) === null,
+  })
   if (!parsed.ok) return { problems: parsed.problems, saved: previous.saved }
 
   try {
@@ -732,7 +785,7 @@ export async function createDebtAction(
   } catch (error) {
     // A rejected debt comes back as a readable message on the page rather than
     // a crash; the rate guard exists to be seen, not to break the form.
-    if (error instanceof DebtDataError) {
+    if (error instanceof DebtDataError || error instanceof EngineError) {
       return { problems: [{ field: 'form', message: error.message }], saved: previous.saved }
     }
     throw error
@@ -756,7 +809,9 @@ export async function updateDebtAction(
   const { EngineError } = await import('@/server/engine')
   const debtId = String(formData.get('debt_id') ?? '')
 
-  const parsed = parseDebtForm(debtFormValuesFrom((name) => formData.get(name)))
+  const parsed = parseDebtForm(debtFormValuesFrom((name) => formData.get(name)), {
+    feeNeedsAccount: (await engine.annualFeePlan()) === null,
+  })
   if (!parsed.ok) return { problems: parsed.problems, saved: previous.saved }
 
   try {
@@ -774,6 +829,31 @@ export async function updateDebtAction(
     throw error
   }
 
+  afterWrite()
+  return { problems: [], saved: previous.saved + 1 }
+}
+
+/** A card's annual fee from its own page: set, changed, or taken off. */
+export async function setAnnualFeeAction(previous: DebtFormState, formData: FormData): Promise<DebtFormState> {
+  const { engine } = await requireEngine()
+  const { debtFormValuesFrom, parseAnnualFee } = await import('@/domain')
+  const { EngineError } = await import('@/server/engine')
+  const debtId = String(formData.get('debt_id') ?? '')
+  const problems: DebtFormState['problems'] = []
+  const fee = formData.has('take_off')
+    ? null
+    : parseAnnualFee(
+        debtFormValuesFrom((name) => formData.get(name)),
+        { needsAccount: (await engine.annualFeePlan()) === null },
+        (field, message) => problems.push({ field, message }),
+      )
+  if (problems.length > 0) return { problems, saved: previous.saved }
+  try {
+    await engine.setAnnualFee(debtId, fee)
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+    return { problems: [{ field: 'form', message: error.message }], saved: previous.saved }
+  }
   afterWrite()
   return { problems: [], saved: previous.saved + 1 }
 }

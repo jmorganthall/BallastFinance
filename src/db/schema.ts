@@ -29,6 +29,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 
 /** Integer cents. Signed, because reductions and refunds are legal. */
@@ -351,9 +352,19 @@ export const lineItems = pgTable(
      * 'typed'. A fact; the timeline that runs from it is derived.
      */
     timelineStartDate: date('timeline_start_date'),
+    /**
+     * The card whose annual fee this part is: the part is the fee, its one
+     * stored copy, and it is changed from the card. null means: not an annual
+     * fee (or its card has since been removed, which also retires the part).
+     */
+    feeDebtId: uuid('fee_debt_id').references((): AnyPgColumn => debts.id, { onDelete: 'set null' }),
   },
   (t) => [
     index('line_items_package_idx').on(t.packageId),
+    // A card has one annual fee at a time; a fee taken off stays behind, retired.
+    uniqueIndex('line_items_one_fee_per_debt')
+      .on(t.feeDebtId)
+      .where(sql`${t.feeDebtId} is not null and ${t.state} <> 'retired'`),
     // A one-off has no last time it came round, so its timeline starts at commit.
     check(
       'line_items_one_off_starts_at_commit',

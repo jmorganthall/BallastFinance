@@ -55,6 +55,11 @@ export interface CloseOutPrompt {
    * all the same, because nothing about a snooze reaches the position.
    */
   snoozedUntil: CivilDate | null
+  /**
+   * The card whose annual fee this is, which asks "was it charged?" instead
+   * (`annual-fee.ts`); null for every other part.
+   */
+  annualFee: { debtId: Id; cardName: string } | null
 }
 
 /**
@@ -110,6 +115,7 @@ export function closeOutPrompts(args: {
           const snooze = latest.get(`${item.id}:${round.dueDate}`)
           return snooze && compareDates(snooze.until, args.today) > 0 ? snooze.until : null
         })(),
+        annualFee: item.feeDebtId ? { debtId: item.feeDebtId, cardName: item.label } : null,
       }))
     })
     .sort((a, b) => b.daysOverdue - a.daysOverdue || a.label.localeCompare(b.label))
@@ -122,6 +128,13 @@ export function closeOutPrompts(args: {
  */
 export function closeOutDrift(args: { plannedCents: Cents; actualCents: Cents }): Cents {
   return args.plannedCents - args.actualCents
+}
+
+/** What the question is about: "Gas", or "Sapphire annual fee (2026)" for a card's, the round's suffix last. */
+export function closeOutTitle(prompt: Pick<CloseOutPrompt, 'label' | 'annualFee'>): string {
+  if (!prompt.annualFee) return prompt.label
+  const { cardName } = prompt.annualFee
+  return `${cardName} annual fee${prompt.label.slice(cardName.length)}`
 }
 
 /** The questions still asking today: everything not snoozed (D38). */

@@ -11,6 +11,7 @@
  */
 
 import { assertCivilDate, type CivilDate } from './dates'
+import { annualFeeValuesOf, parseAnnualFee, type AnnualFee, type AnnualFeeInput, type AnnualFeeValues } from './annual-fee'
 import { parseAmountOrNull, parsePercentOrNull, type Cents } from './money'
 import {
   DebtDataError,
@@ -24,7 +25,7 @@ import {
 } from './debt'
 
 /** Exactly what the form's boxes hold, as typed. */
-export interface DebtFormValues {
+export interface DebtFormValues extends AnnualFeeValues {
   name: string
   category: string
   balance: string
@@ -85,6 +86,8 @@ export interface DebtInput {
   linkUrl: string | null
   /** A standing offer to move money onto it, or null (D61). */
   transferOffer: TransferOffer | null
+  /** What it charges once a year, or null for no annual fee. */
+  annualFee: AnnualFeeInput | null
 }
 
 export const EMPTY_DEBT_FORM: DebtFormValues = {
@@ -114,6 +117,10 @@ export const EMPTY_DEBT_FORM: DebtFormValues = {
   offer_fee_min: '',
   offer_by: '',
   offer_charged_back: 'no',
+  has_fee: false,
+  fee_amount: '',
+  fee_date: '',
+  fee_account: '',
 }
 
 const CATEGORIES: readonly DebtCategory[] = ['consumer', 'auto', 'mortgage']
@@ -122,7 +129,8 @@ export type DebtFormResult =
   | { ok: true; input: DebtInput }
   | { ok: false; problems: DebtFormProblem[] }
 
-export function parseDebtForm(values: DebtFormValues): DebtFormResult {
+/** `feeNeedsAccount`: no annual fees plan yet, so the first fee says where its money is kept. */
+export function parseDebtForm(values: DebtFormValues, options: { feeNeedsAccount?: boolean } = {}): DebtFormResult {
   const problems: DebtFormProblem[] = []
   const problem = (field: DebtFormField, message: string) => problems.push({ field, message })
 
@@ -246,6 +254,11 @@ export function parseDebtForm(values: DebtFormValues): DebtFormResult {
   }
 
   const transferOffer = values.has_offer ? parseOffer(values, aprBasisPoints, category, problem) : null
+  // Only a card or a line of credit charges one; another kind's hidden boxes say nothing.
+  const annualFee =
+    values.has_fee && category === 'consumer'
+      ? parseAnnualFee(values, { needsAccount: options.feeNeedsAccount ?? false }, problem)
+      : null
 
   if (problems.length > 0) return { ok: false, problems }
 
@@ -264,6 +277,7 @@ export function parseDebtForm(values: DebtFormValues): DebtFormResult {
       paymentDay,
       linkUrl: link.ok ? link.url : null,
       transferOffer,
+      annualFee,
     },
   }
 }
@@ -366,6 +380,7 @@ export function parseTryCard(
     balance: '0',
     has_promo: false,
     has_offer: true,
+    has_fee: false,
     link: '',
   }
   const parsed = parseDebtForm(values)
@@ -428,7 +443,7 @@ export function debtLinkSite(url: string): string {
   }
 }
 
-/** A stored debt, as the boxes would show it: the inverse of parseDebtForm. */
+/** A stored debt and its annual fee, as the boxes would show them: the inverse of parseDebtForm. */
 export function debtFormValuesOf(debt: {
   name: string
   category: DebtCategory
@@ -441,7 +456,7 @@ export function debtFormValuesOf(debt: {
   paymentDay?: number | null
   linkUrl?: string | null
   transferOffer?: TransferOffer | null
-}): DebtFormValues {
+}, annualFee: AnnualFee | null): DebtFormValues {
   const dollars = (cents: Cents) => (cents / 100).toFixed(2)
   const percent = (basisPoints: number) => (basisPoints / 100).toFixed(2).replace(/\.?0+$/, '')
   const rule = debt.minPaymentRule
@@ -465,6 +480,7 @@ export function debtFormValuesOf(debt: {
     promo_started: promo?.startDate ?? '',
     link: debt.linkUrl ?? '',
     ...offerValuesOf(debt.transferOffer ?? null),
+    ...annualFeeValuesOf(annualFee),
   }
 }
 
@@ -525,5 +541,9 @@ export function debtFormValuesFrom(get: (name: string) => unknown): DebtFormValu
     offer_fee_min: text('offer_fee_min'),
     offer_by: text('offer_by'),
     offer_charged_back: text('offer_charged_back') || 'no',
+    has_fee: flag('has_fee'),
+    fee_amount: text('fee_amount'),
+    fee_date: text('fee_date'),
+    fee_account: text('fee_account'),
   }
 }

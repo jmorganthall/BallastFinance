@@ -12,11 +12,16 @@
  * plan's page (paid on credit, `src/domain/credit.ts`): it comes off the
  * round the same way, and This week then asks for the move into the bills
  * account and the ad hoc payment to the card, as two to-dos.
+ *
+ * A card's annual fee (`src/domain/annual-fee.ts`) asks "was it charged?"
+ * instead: its card is known, so one tap puts it there.
  */
 
+import Link from 'next/link'
 import { Card, humanDate, Money, Pill, When, Zzz, Problem } from '@/components/ui'
 import {
   addDays,
+  closeOutTitle,
   formatCents,
   SNOOZE_CHOICE_WORDS,
   type CivilDate,
@@ -25,6 +30,7 @@ import {
 } from '@/domain'
 import {
   finishRoundAction,
+  recordAnnualFeeAction,
   recordSpendAction,
   snoozeCloseOutAction,
   wakeCloseOutAction,
@@ -54,6 +60,7 @@ export function CloseOutCard({
   error?: string | null
 }) {
   const snoozed = prompt.snoozedUntil
+  const fee = prompt.annualFee
   // Every form names the round: the part and the round's due date (D53).
   const back = (
     <>
@@ -66,7 +73,7 @@ export function CloseOutCard({
     <Card className={snoozed ? 'border-dashed' : 'border-[var(--color-behind)]'}>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="font-medium">{prompt.label}</p>
+          <p className="font-medium">{closeOutTitle(prompt)}</p>
           <p className="mt-0.5 text-sm text-[var(--color-ink-soft)]">
             <When date={prompt.dueDate} today={today} as="due" />
           </p>
@@ -97,30 +104,63 @@ export function CloseOutCard({
         )}
       </p>
 
-      <form action={recordSpendAction} className="mt-4 flex items-end gap-2">
-        {back}
-        <label className="flex-1 text-xs text-[var(--color-ink-soft)]">
-          How much went out
-          <input
-            name="actual_amount"
-            inputMode="decimal"
-            defaultValue={formatCents(prompt.needsCents).replace('$', '').replace(/,/g, '')}
-            className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
-          />
-        </label>
-        <button
-          type="submit"
-          className="rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium"
-        >
-          Record spend
-        </button>
-      </form>
-      <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
-        Less than <Money cents={prompt.needsCents} /> keeps the rest held for more spending. More than that
-        finishes it, and the extra comes out of what this account holds for other plans.
-      </p>
+      {fee ? (
+        <>
+          <form action={recordAnnualFeeAction} className="mt-4 flex items-end gap-2">
+            {back}
+            <label className="flex-1 text-xs text-[var(--color-ink-soft)]">
+              How much was charged
+              <input
+                name="actual_amount"
+                inputMode="decimal"
+                defaultValue={formatCents(prompt.needsCents).replace('$', '').replace(/,/g, '')}
+                className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
+              />
+            </label>
+            <button
+              type="submit"
+              className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-on-fill)]"
+            >
+              It was charged
+            </button>
+          </form>
+          <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+            It goes on {fee.cardName}. This week then asks for two things: move the money into the account you pay
+            bills from, and pay the card. A new amount from now on?{' '}
+            <Link href={`/debts/${fee.debtId}#annual-fee`} className="text-[var(--color-accent)] underline underline-offset-4">
+              Change it on the card
+            </Link>
+            .
+          </p>
+        </>
+      ) : (
+        <>
+          <form action={recordSpendAction} className="mt-4 flex items-end gap-2">
+            {back}
+            <label className="flex-1 text-xs text-[var(--color-ink-soft)]">
+              How much went out
+              <input
+                name="actual_amount"
+                inputMode="decimal"
+                defaultValue={formatCents(prompt.needsCents).replace('$', '').replace(/,/g, '')}
+                className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
+              />
+            </label>
+            <button
+              type="submit"
+              className="rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium"
+            >
+              Record spend
+            </button>
+          </form>
+          <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+            Less than <Money cents={prompt.needsCents} /> keeps the rest held for more spending. More than that
+            finishes it, and the extra comes out of what this account holds for other plans.
+          </p>
+        </>
+      )}
 
-      {cards.length > 0 ? (
+      {cards.length > 0 && !fee ? (
         <details className="mt-4">
           <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
             Paid from debt
@@ -183,7 +223,8 @@ export function CloseOutCard({
             }
             className="rounded-lg border border-[var(--color-line)] px-3 py-2 text-sm font-medium"
           >
-            {prompt.needsCents > 0 ? `Finish it; ${formatCents(prompt.needsCents)} stays in the account` : 'Finish it'}
+            {fee ? 'It was waived' : 'Finish it'}
+            {prompt.needsCents > 0 ? `; ${formatCents(prompt.needsCents)} stays in the account` : ''}
           </button>
         </form>
       </div>
@@ -206,7 +247,7 @@ export function CloseOutCard({
       ) : (
         <details className="mt-4">
           <summary className="cursor-pointer text-sm text-[var(--color-ink-soft)] underline underline-offset-4">
-            Not spent yet? Snooze it
+            {fee ? 'Not charged yet?' : 'Not spent yet?'} Snooze it
           </summary>
           <form action={snoozeCloseOutAction} className="mt-2 space-y-2">
             {back}
@@ -253,7 +294,9 @@ export function CloseOutCard({
       {error ? <Problem className="mt-2">{error}</Problem> : null}
       {!snoozed ? (
         <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
-          Until it is finished, what it still holds stays counted in your totals.
+          {fee
+            ? 'Until you say, its money stays held.'
+            : 'Until it is finished, what it still holds stays counted in your totals.'}
         </p>
       ) : null}
     </Card>

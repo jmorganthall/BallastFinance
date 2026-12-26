@@ -20,6 +20,7 @@ import { MoneySince } from '@/components/money-since'
 import { BalancesRecorded, CountField, ItsForms } from '@/components/count-field'
 import {
   awakeCloseOuts,
+  closeOutTitle,
   roundKey,
   debtTodoSentenceParts,
   creditTodoSentenceParts,
@@ -488,7 +489,7 @@ export default async function ThisWeekPage({
         <Card className="mb-6 flex items-center justify-between gap-4 border-dashed">
           <p className="text-sm">
             <Zzz className="mr-1 text-[var(--color-accent)]" />
-            {justSnoozed.label} is snoozed: it asks again{' '}
+            {closeOutTitle(justSnoozed)} is snoozed: it asks again{' '}
             <When date={justSnoozed.snoozedUntil} today={today} />. The money stays held.
           </p>
           <form action={wakeCloseOutAction}>

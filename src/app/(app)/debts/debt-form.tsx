@@ -11,7 +11,7 @@
  * message shown before submitting is the message the server would have sent.
  */
 
-import { useActionState, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useActionState, useEffect, useState, type FormEvent } from 'react'
 // The one module, not the whole domain: this runs in the browser, and the
 // validator is all the form needs from it.
 import {
@@ -23,15 +23,14 @@ import {
 import { shareFromStatement } from '@/domain/debt'
 import { parseAmountOrNull, parsePercentOrNull } from '@/domain/money'
 import type { DebtFormState } from '@/server/actions'
+import { AnnualFeeFields } from './annual-fee-fields'
+import type { AnnualFeeSetup } from '@/domain/annual-fee'
+import { Field, fieldClass, okBorder } from './field'
 
 type Problem = { field: string; message: string }
 
 const INITIAL: DebtFormState = { problems: [], saved: 0 }
 
-const fieldClass =
-  'mt-1 w-full rounded-lg border bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]'
-const okBorder = 'border-[var(--color-line)]'
-const badBorder = 'border-[var(--color-behind)]'
 
 export function DebtForm({
   action,
@@ -39,6 +38,7 @@ export function DebtForm({
   debtId,
   submitLabel = 'Add this debt',
   onSaved,
+  fees,
 }: {
   action: (previous: DebtFormState, formData: FormData) => Promise<DebtFormState>
   /** Editing an existing debt: the boxes start from what is stored. */
@@ -46,6 +46,8 @@ export function DebtForm({
   debtId?: string
   submitLabel?: string
   onSaved?: () => void
+  /** The plan annual fees join, or the accounts the first one can start it in. */
+  fees: AnnualFeeSetup
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL)
   const [values, setValues] = useState<DebtFormValues>(initial ?? EMPTY_DEBT_FORM)
@@ -79,7 +81,7 @@ export function DebtForm({
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
-    const result = parseDebtForm(values)
+    const result = parseDebtForm(values, { feeNeedsAccount: fees.plan === null })
     if (!result.ok) {
       event.preventDefault()
       setProblems(result.problems)
@@ -396,6 +398,27 @@ export function DebtForm({
         </>
       ) : null}
 
+      {/* What it charges once a year: a part of the annual fees plan. */}
+      {values.category === 'consumer' ? (
+        <>
+          <label className="flex min-h-11 items-center gap-4 text-sm font-medium">
+            <input
+              type="checkbox"
+              name="has_fee"
+              checked={values.has_fee}
+              onChange={(e) => set('has_fee', e.target.checked)}
+              className="h-5 w-5 shrink-0"
+            />
+            It has an annual fee
+          </label>
+          {values.has_fee ? (
+            <div className="space-y-4 rounded-lg border border-[var(--color-line)] p-3">
+              <AnnualFeeFields values={values} set={set} problemFor={problemFor} fees={fees} />
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
       {/* A standing offer to move money onto it (D61): a card's or a line of credit's. */}
       {values.category === 'consumer' ? (
         <>
@@ -502,11 +525,6 @@ export function DebtForm({
 }
 
 /**
- * A labelled box with its own complaint underneath. The render-prop hands the
- * control its class and the aria wiring, so every box reports a problem the
- * same way to a screen reader as it does to the eye.
- */
-/**
  * "Work it out from a statement" (PRD D51): the percentage a card's minimum
  * uses, from one statement's balance, minimum, interest and fees. It fills
  * the Percentage box and stores nothing; its boxes have no names, so the
@@ -609,43 +627,5 @@ function ShareFromStatement({
         </p>
       ) : null}
     </details>
-  )
-}
-
-function Field({
-  label,
-  hint,
-  problem,
-  children,
-}: {
-  label: string
-  hint?: string
-  problem?: string
-  children: (attrs: {
-    className: string
-    'aria-invalid': boolean | undefined
-    'aria-describedby': string | undefined
-  }) => ReactNode
-}) {
-  const id = useId()
-  const describedBy = problem ? `${id}-problem` : hint ? `${id}-hint` : undefined
-  return (
-    <label className="block text-sm font-medium">
-      {label}
-      {children({
-        className: `${fieldClass} ${problem ? badBorder : okBorder}`,
-        'aria-invalid': problem ? true : undefined,
-        'aria-describedby': describedBy,
-      })}
-      {problem ? (
-        <span id={`${id}-problem`} className="mt-1 block text-xs font-normal text-[var(--color-behind)]">
-          {problem}
-        </span>
-      ) : hint ? (
-        <span id={`${id}-hint`} className="mt-1 block text-xs font-normal text-[var(--color-ink-soft)]">
-          {hint}
-        </span>
-      ) : null}
-    </label>
   )
 }
