@@ -63,6 +63,6 @@ household honest about the move and the payment.
 ## Limits
 
 - A charge cannot be taken back once its money is moved or the card paid.
-- No undo for the move or the payment, like the other to-dos (D62 is not
-  built yet).
+- No undo for the move or the payment yet: D62's Undo covers the savings
+  to-dos.
 - Interest on a charge is not modelled: it is paid right away.

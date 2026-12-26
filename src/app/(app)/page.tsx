@@ -40,15 +40,24 @@ import {
   type OutstandingInstruction,
   type SentencePart,
   type Weekday,
+  donePressSentence,
+  DONE_ITS_FIELD,
+  doneLatelyRows,
+  doneOutcomeOf,
+  seenPressId,
+  type DoneLatelyRow,
+  type DoneOutcome,
+  type DoneParams,
+  todoKey,
+  type DonePress,
 } from '@/domain'
 import {
   confirmBalancesAction,
   confirmCreditMoveAction,
   confirmCreditPayoffAction,
   confirmInstructionAction,
-  confirmMoveBetweenAction,
-  confirmMoveInAction,
-  confirmTransferAction,
+  markTodoDoneAction,
+  undoDoneAction,
   endInstructionAction,
   raiseDebtPaymentAction,
   setDealChargedBackAction,
@@ -119,43 +128,65 @@ function CreatedOn({
 const plain = (cents: number) => formatCents(cents).replace('$', '').replace(/,/g, '')
 
 /**
- * A to-do the position derived (D35). Marking it done records what the
- * person says they did, at the amount in the box, and the run-forward uses
- * it from then on.
+ * A to-do the position derived (D35). Done records what the person says
+ * they did (D62): the box starts empty with no hint, a figure typed there is
+ * recorded with Record (or Enter), and "Done: it's $X", in a small form of
+ * its own so Enter in the box never sends it, records exactly the figure it
+ * shows. The form names the to-do it was shown, so a press on a page opened
+ * before someone else's records nothing.
  */
-function DerivedTodoCard({ todo, today }: { todo: DerivedTodo; today: CivilDate }) {
+function DerivedTodoCard({
+  todo,
+  today,
+  isNew,
+  seenPress,
+}: {
+  todo: DerivedTodo
+  today: CivilDate
+  isNew: boolean
+  /** The newest press on its accounts when this page was read: one newer than it makes the page out of date. */
+  seenPress: string
+}) {
   const amount = todo.kind === 'set_transfer' ? todo.toCents : todo.amountCents
+  const key = todoKey(todo)
+  const transfer = todo.kind === 'set_transfer'
   return (
     <Card className={todo.blocking ? '' : 'border-dashed'}>
+      {isNew ? (
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-ink-soft)]">
+          <Pill tone="accent">New</Pill>
+          Because of what was just recorded.
+        </p>
+      ) : null}
       <Parts parts={derivedTodoSentenceParts(todo, humanDate)} today={today} />
-      <form
-        action={
-          todo.kind === 'move_between'
-            ? confirmMoveBetweenAction
-            : todo.kind === 'move_in'
-              ? confirmMoveInAction
-              : confirmTransferAction
-        }
-        className="mt-4 flex items-end gap-2"
-      >
-        <input type="hidden" name="reserve_account_id" value={todo.accountId} />
-        {todo.kind === 'move_between' ? (
-          <input type="hidden" name="from_account_id" value={todo.fromAccountId} />
-        ) : null}
-        <label className="flex-1 text-xs text-[var(--color-ink-soft)]">
-          {todo.kind === 'set_transfer' ? 'What the transfer is now, per week' : 'How much you moved'}
+      <form action={markTodoDoneAction} className="mt-4">
+        <input type="hidden" name="todo" value={key} />
+        <input type="hidden" name="seen" value={seenPress} />
+        <label htmlFor={`amount-${key}`} className="block text-xs text-[var(--color-ink-soft)]">
+          {transfer ? 'What the transfer is now, per week' : 'How much you moved'}
+        </label>
+        <div className="mt-1 flex items-stretch gap-2">
           <input
+            id={`amount-${key}`}
             name="amount"
             inputMode="decimal"
-            defaultValue={plain(amount)}
-            className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-ink)]"
           />
-        </label>
+          <button type="submit" className="shrink-0 rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium">
+            Record
+          </button>
+        </div>
+      </form>
+      <form action={markTodoDoneAction} className="mt-2">
+        <input type="hidden" name="todo" value={key} />
+        <input type="hidden" name="seen" value={seenPress} />
         <button
           type="submit"
-          className="rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium"
+          name={DONE_ITS_FIELD}
+          value={String(amount)}
+          className="w-full rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium"
         >
-          {todo.kind === 'set_transfer' && todo.reason === 'confirm' ? "That's it" : 'Done'}
+          {transfer ? `Done: it's ${formatCents(amount)}` : `Done: moved ${formatCents(amount)}`}
         </button>
       </form>
       {!todo.blocking ? (
@@ -164,6 +195,108 @@ function DerivedTodoCard({ todo, today }: { todo: DerivedTodo; today: CivilDate 
         </p>
       ) : null}
     </Card>
+  )
+}
+
+/** An Undo button for one press (D62). */
+function UndoPress({ press }: { press: DonePress }) {
+  return (
+    <form action={undoDoneAction}>
+      <input type="hidden" name="group" value={press.groupId} />
+      <button type="submit" className="shrink-0 rounded-lg px-3 py-2 text-sm text-[var(--color-ink-soft)] underline">
+        Undo
+      </button>
+    </form>
+  )
+}
+
+/**
+ * What the last press did (D62): recorded, with Undo, and how many new
+ * to-dos it brought; or that someone had already done it; or that nothing
+ * was recorded. Read from the address the action landed on and from Done
+ * lately, never stored.
+ */
+function DoneResult({ outcome, today }: { outcome: DoneOutcome; today: CivilDate }) {
+  switch (outcome.kind) {
+    case 'none':
+      return null
+    case 'refused':
+      return <Problem className="mb-6">{outcome.message}</Problem>
+    case 'recorded': {
+      const added = outcome.newTodoKeys.length
+      return (
+        <Card className="mb-6 flex items-start justify-between gap-4 bg-[var(--color-ahead-soft)]!">
+          <div>
+            <p className="font-medium text-[var(--color-ahead)]">Recorded: {donePressSentence(outcome.press)}.</p>
+            {added > 0 ? (
+              <p className="mt-1 text-sm">
+                {added === 1 ? 'It brought one new to-do, marked New below.' : `It brought ${added} new to-dos, marked New below.`}
+              </p>
+            ) : null}
+          </div>
+          {outcome.press.canUndo ? <UndoPress press={outcome.press} /> : null}
+        </Card>
+      )
+    }
+    case 'already':
+      return (
+        <Card className="mb-6 bg-[var(--color-caution-soft)]">
+          <p className="font-medium">
+            {outcome.press ? (
+              <>
+                Nothing was recorded this time: {outcome.press.by === 'You' ? 'you' : outcome.press.by} already recorded
+                &ldquo;{donePressSentence(outcome.press)}&rdquo; <When date={outcome.press.on} today={today} />.
+              </>
+            ) : (
+              'Nothing was recorded: the page you pressed was out of date.'
+            )}
+          </p>
+          <p className="mt-1 text-sm">
+            {outcome.stillToDo
+              ? 'What is still to do is below, up to date.'
+              : 'That to-do is no longer on the list, so there is nothing more to change at the bank for it.'}
+          </p>
+        </Card>
+      )
+    case 'nothing':
+      return (
+        <Card className="mb-6 bg-[var(--color-caution-soft)]">
+          <p className="font-medium">Nothing was recorded.</p>
+          <p className="mt-1 text-sm">
+            The box was empty or not an amount. Type what it is, or tap Done when the figure on it is right.
+          </p>
+        </Card>
+      )
+    case 'undone':
+      return (
+        <Card className="mb-6 border-dashed">
+          <p className="text-sm">Undone. It counts as if it had never been pressed, and the to-do is back if it is still needed.</p>
+        </Card>
+      )
+  }
+}
+
+/** What was marked done in the last week, by whom and when, with Undo while it can still be taken back (D62). */
+function DoneLately({ rows, today }: { rows: DoneLatelyRow[]; today: CivilDate }) {
+  return (
+    <section className="mb-6">
+      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">Done lately</h2>
+      <Card className="py-1">
+        <ul className="divide-y divide-[var(--color-line)]">
+          {rows.map((row) => (
+            <li key={row.groupId} className="flex items-center justify-between gap-4 py-3">
+              <div className="min-w-0">
+                <p>{donePressSentence(row)}</p>
+                <p className="text-xs text-[var(--color-ink-soft)]">
+                  {row.by} · <When date={row.on} today={today} />
+                </p>
+              </div>
+              {row.canUndo ? <UndoPress press={row} /> : null}
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </section>
   )
 }
 
@@ -353,9 +486,10 @@ export default async function ThisWeekPage({
     snooze_error?: string
     item?: string
     error?: string
-  }>
+  } & DoneParams>
 }) {
-  const { balances, snoozed, until, snooze_error: snoozeError, item: errorItem, error } = await searchParams
+  const params = await searchParams
+  const { balances, snoozed, until, snooze_error: snoozeError, item: errorItem, error } = params
   const { engine, viewer } = await requireEngine()
   const [
     { position, debts: debtState, household },
@@ -365,6 +499,8 @@ export default async function ThisWeekPage({
     transferWeekday,
     bills,
     reserveAccounts,
+    presses,
+    members,
   ] = await engine.reading((e) =>
     Promise.all([
       e.view(),
@@ -374,8 +510,14 @@ export default async function ThisWeekPage({
       e.transferWeekday(),
       e.billsAccount(),
       e.listReserveAccounts(),
+      e.donePresses(),
+      e.householdMembers(),
     ]),
   )
+  // What was marked done lately, by whom, and what the last press did (D62).
+  const doneLately = doneLatelyRows({ presses, members, accounts: reserveAccounts, viewerId: viewer.userId })
+  const outcome = doneOutcomeOf(params, doneLately)
+  const newKeys = new Set(outcome.kind === 'recorded' ? outcome.newTodoKeys : [])
   const today = engine.today()
   // A snoozed "did this get spent?" is off this screen until it wakes (D38);
   // the one just snoozed stays as a line with an undo, so a slip is cheap.
@@ -524,6 +666,10 @@ export default async function ThisWeekPage({
         </section>
       ) : null}
 
+      <div id="todo" className="scroll-mt-20">
+        <DoneResult outcome={outcome} today={today} />
+      </div>
+
       {anythingToDo ? (
         <section className="mb-6">
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">
@@ -547,7 +693,12 @@ export default async function ThisWeekPage({
             {todos.map((item) => (
               <li key={item.key}>
                 {item.from === 'position' ? (
-                  <DerivedTodoCard todo={item.todo} today={today} />
+                  <DerivedTodoCard
+                    todo={item.todo}
+                    today={today}
+                    isNew={newKeys.has(todoKey(item.todo))}
+                    seenPress={seenPressId(presses, item.todo)}
+                  />
                 ) : item.from === 'debt' ? (
                   <DebtTodoCard todo={item.todo} today={today} />
                 ) : item.from === 'credit' ? (
@@ -566,6 +717,8 @@ export default async function ThisWeekPage({
           ) : null}
         </section>
       ) : null}
+
+      {doneLately.length > 0 ? <DoneLately rows={doneLately} today={today} /> : null}
 
       {balances !== undefined ? <BalancesRecorded count={Number(balances) || 0} /> : null}
 

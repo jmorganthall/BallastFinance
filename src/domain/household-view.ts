@@ -29,6 +29,7 @@
 
 import { attentionHeadline, householdCaughtUp, type DebtStatuses, type DebtTodo } from './debt-status'
 import { creditTodoKey, type CreditTodo } from './credit'
+import { todoKey } from './done'
 import type { OutstandingInstruction } from './instructions'
 import type { DerivedTodo, HouseholdPosition } from './position'
 
@@ -84,7 +85,7 @@ export function householdView(args: {
     ...position.todos.map(
       (todo): HouseholdTodo => ({
         from: 'position',
-        key: todo.kind === 'move_between' ? `${todo.kind}:${todo.fromAccountId}:${todo.accountId}` : `${todo.kind}:${todo.accountId}`,
+        key: todoKey(todo),
         blocking: todo.blocking,
         todo,
       }),
