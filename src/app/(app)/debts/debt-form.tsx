@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * Add a debt.
+ * Everything about a debt: adding one on Debts, and editing one in place on
+ * its own page. The quick edit on a row of Debts is `debt-row-form.tsx`.
  *
  * Every box is controlled, so nothing typed here is ever lost: a slip is shown
  * next to the box it happened in, the rest of the form stays exactly as it was,
@@ -25,7 +26,7 @@ import { parseAmountOrNull, parsePercentOrNull } from '@/domain/money'
 import type { DebtFormState } from '@/server/actions'
 import { AnnualFeeFields } from './annual-fee-fields'
 import type { AnnualFeeSetup } from '@/domain/annual-fee'
-import { Field, fieldClass, okBorder } from './field'
+import { BalanceChecked, Field, fieldClass, okBorder } from './field'
 
 type Problem = { field: string; message: string }
 
@@ -39,6 +40,7 @@ export function DebtForm({
   submitLabel = 'Add this debt',
   onSaved,
   fees,
+  lastChecked,
 }: {
   action: (previous: DebtFormState, formData: FormData) => Promise<DebtFormState>
   /** Editing an existing debt: the boxes start from what is stored. */
@@ -48,6 +50,8 @@ export function DebtForm({
   onSaved?: () => void
   /** The plan annual fees join, or the accounts the first one can start it in. */
   fees: AnnualFeeSetup
+  /** Editing: how long ago the balance was checked, so it can be said to still be right. */
+  lastChecked?: string
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL)
   const [values, setValues] = useState<DebtFormValues>(initial ?? EMPTY_DEBT_FORM)
@@ -161,6 +165,7 @@ export function DebtForm({
             />
           )}
         </Field>
+        {lastChecked ? <BalanceChecked lastChecked={lastChecked} className="sm:col-start-2" /> : null}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -262,7 +267,7 @@ export function DebtForm({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[2fr_1fr]">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[2fr_1fr] sm:items-end">
         <Field label="What you actually pay each month (optional)" problem={problemFor('monthly_payment')}>
           {(a) => (
             <input
@@ -401,7 +406,7 @@ export function DebtForm({
       {/* What it charges once a year: a part of the annual fees plan. */}
       {values.category === 'consumer' ? (
         <>
-          <label className="flex min-h-11 items-center gap-4 text-sm font-medium">
+          <label id="annual-fee" className="flex min-h-11 scroll-mt-20 items-center gap-4 text-sm font-medium">
             <input
               type="checkbox"
               name="has_fee"

@@ -118,9 +118,6 @@ export default async function DebtsPage({
       payoffDate: projection.payoffDate,
       interestLeftCents: projection.payoffDate === null ? null : projection.totalInterestCents,
       interestLeftShare: null,
-      cumulativeCostCents: rung.cumulativeCostCents,
-      cumulativeFreedCents: rung.cumulativeFreedPerMonthCents,
-      breakEvenMonths: rung.breakEvenMonths,
       annualFee: annualFeeFor(annualFees, rung.debt.id),
       initial: debtFormValuesOf(rung.debt, annualFeeFor(annualFees, rung.debt.id)),
     }
@@ -167,8 +164,8 @@ export default async function DebtsPage({
           </h2>
           <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
             The payoff order is only as good as the balances it starts from. When you have a
-            statement handy, type the current balance in below and Ballast will note today as the
-            date it was last checked.
+            statement handy, press Edit on its row below and put the current balance in. Ballast
+            notes today as the date it was last checked.
           </p>
           <ul className="mt-2 space-y-1 text-sm">
             {stale.map((view) => (

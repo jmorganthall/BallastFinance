@@ -1398,7 +1398,7 @@ export class Engine {
         | 'timelineStartDate'
       >
     >,
-    /** Set only by the card's own annual fee (`setAnnualFee`), which is where a fee is changed. */
+    /** Set only by the card's own annual fee (`updateDebt`), which is where a fee is changed. */
     options: { fromCard?: boolean } = {},
   ): Promise<void> {
     const today = this.today()
@@ -1627,15 +1627,6 @@ export class Engine {
   async annualFeeSetup(): Promise<AnnualFeeSetup> {
     const [plan, accounts] = await Promise.all([this.annualFeePlan(), this.reserveAccountsForViewer()])
     return { plan, accounts: accounts.filter((a) => a.writable).map((a) => ({ id: a.id, name: a.name })) }
-  }
-
-  /**
-   * Set, change or take off (null) a card's annual fee, from the card's own
-   * page. The debt's form goes through createDebt and updateDebt, which do
-   * the same in their one transaction.
-   */
-  async setAnnualFee(debtId: Id, fee: AnnualFeeInput | null): Promise<void> {
-    await this.updateDebt(debtId, { annualFee: fee })
   }
 
   /**

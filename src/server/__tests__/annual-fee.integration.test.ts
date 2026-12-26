@@ -60,7 +60,7 @@ describeDb('annual fees', () => {
   })
 
   it('makes neither the card nor the plan when the first fee has nowhere to be kept', async () => {
-    await engine().setAnnualFee(sapphireId, null)
+    await engine().updateDebt(sapphireId, { annualFee: null })
     await engine().retirePackage((await plans())[0]!.id)
     await expect(engine().createDebt({ ...card('Gold'), annualFee: fee(32500, '2027-08-01') })).rejects.toThrow('Pick the account')
     expect((await engine().listDebts()).map((d) => d.name)).toEqual(['Sapphire'])
@@ -68,7 +68,7 @@ describeDb('annual fees', () => {
   })
 
   it('follows the card: amount, date, name; a term changed on its own leaves it be', async () => {
-    await engine().setAnnualFee(sapphireId, fee(12500, '2026-04-10'))
+    await engine().updateDebt(sapphireId, { annualFee: fee(12500, '2026-04-10') })
     await engine().updateDebt(sapphireId, { name: 'Sapphire Preferred' })
     expect(await parts()).toMatchObject([{ label: 'Sapphire Preferred', unitAmountCents: 12500, dueDate: '2027-04-10' }])
     expect((await engine().debtHistory(sapphireId)).flatMap((h) => (h.kind === 'terms' ? h.changed : [])).sort()).toEqual([
@@ -89,14 +89,14 @@ describeDb('annual fees', () => {
   })
 
   it('comes out of the plan when taken off, when the card is removed, and when it is no longer a card', async () => {
-    await engine().setAnnualFee(sapphireId, null)
+    await engine().updateDebt(sapphireId, { annualFee: null })
     expect(await parts()).toEqual([])
     // Put back, it joins the same plan.
-    await engine().setAnnualFee(sapphireId, fee(9500, '2027-03-10'))
+    await engine().updateDebt(sapphireId, { annualFee: fee(9500, '2027-03-10') })
     expect(await plans()).toHaveLength(1)
     await engine().updateDebt(sapphireId, { category: 'auto' })
     expect(await parts()).toEqual([])
-    await expect(engine().setAnnualFee(sapphireId, fee(9500, '2027-03-10'))).rejects.toThrow('Only a credit card')
+    await expect(engine().updateDebt(sapphireId, { annualFee: fee(9500, '2027-03-10') })).rejects.toThrow('Only a credit card')
     const gold = await engine().createDebt({ ...card('Gold'), annualFee: fee(32500, '2027-08-01') })
     await engine().removeDebt(gold.id)
     expect(await parts()).toEqual([])
@@ -111,7 +111,7 @@ describeDb('annual fees', () => {
     expect((await buildWeeklyDigest(input as never))!.body).toContain('Sapphire annual fee (2027)')
 
     // The date cannot be moved out from under the question.
-    await expect(due.setAnnualFee(sapphireId, fee(9500, '2027-05-01'))).rejects.toThrow('first')
+    await expect(due.updateDebt(sapphireId, { annualFee: fee(9500, '2027-05-01') })).rejects.toThrow('first')
 
     await due.recordAnnualFeeCharged({ lineItemId: prompt!.lineItemId, roundDue: '2027-03-10' })
     expect(await due.closeOutPrompts()).toEqual([])

@@ -578,7 +578,7 @@ async function PackageDetailPageRead({
                   <p className="mt-4 text-sm">
                     The amount and date are the card&apos;s.{' '}
                     <Link
-                      href={`/debts/${item.lineItem.feeDebtId}#annual-fee`}
+                      href={`/debts/${item.lineItem.feeDebtId}?edit=1#annual-fee`}
                       className="text-[var(--color-accent)] underline underline-offset-4"
                     >
                       Change the fee on {item.lineItem.label}

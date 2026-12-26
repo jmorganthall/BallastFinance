@@ -8,6 +8,11 @@
  * from `debtStatuses`, the months from `payoffSchedule`, the what-if from
  * `debtWhatIf` -- and nothing is stored for any of it.
  *
+ * It is a view that can be edited where it stands: "Edit" (`?edit=1`) puts the
+ * full form in place of the figures at the top, with removing the debt under
+ * it, and everything else stays on the page. A payment is recorded beside
+ * the figures it changes.
+ *
  * The what-if is a GET form, like the payoff-order slider: trying a number
  * changes nothing, and the result is an address that can be shared.
  */
@@ -15,13 +20,13 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { requireEngine } from '@/server/session'
-import { Card, Hint, humanDate, Money, PageHeader, Pill, When } from '@/components/ui'
+import { Card, Hint, humanDate, Money, PageHeader, Pill, Problem, When } from '@/components/ui'
 import { BalanceChart, PaymentSplitChart } from '@/components/debt-charts'
-import { AnnualFeeForm } from '../annual-fee-fields'
-import { setSimplifiNamesAction } from '@/server/actions'
+import { DebtEditor } from './debt-editor'
+import { confirmDebtPaymentAction, removeDebtAction, setSimplifiNamesAction } from '@/server/actions'
 import {
   annualFeeFor,
-  annualFeeValuesOf,
+  debtFormValuesOf,
   debtLinkSite,
   debtStatusLabel,
   debtStatusLine,
@@ -72,9 +77,9 @@ export default async function DebtPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ extra?: string; once?: string; saved?: string; error?: string }>
+  searchParams: Promise<{ extra?: string; once?: string; saved?: string; error?: string; edit?: string; paid?: string; pay_error?: string }>
 }) {
-  const [{ id }, { extra, once, saved, error }] = await Promise.all([params, searchParams])
+  const [{ id }, { extra, once, saved, error, edit, paid, pay_error: payError }] = await Promise.all([params, searchParams])
   const { engine } = await requireEngine()
   const [debts, debtState, ladder, history, targets, annualFees, fees] = await engine.reading((e) =>
     Promise.all([
@@ -115,6 +120,7 @@ export default async function DebtPage({
     .filter(Boolean)
     .join(' and ')
 
+  const editing = edit === '1'
   const deal = currentDeal(debt, today)
   const dealEnds = paidOff ? null : dealEndMark(debt, projection.payoffDate, today)
 
@@ -125,10 +131,18 @@ export default async function DebtPage({
           ← Payoff order
         </Link>
       </p>
-      <PageHeader
-        title={debt.name}
-        subtitle={`${KIND[debt.category] ?? debt.category}${rung ? ` · number ${rung.rank} in the payoff order` : ''}`}
-      />
+      <div className="flex items-start justify-between gap-4">
+        <PageHeader
+          title={debt.name}
+          subtitle={`${KIND[debt.category] ?? debt.category}${rung ? ` · number ${rung.rank} in the payoff order` : ''}`}
+        />
+        <Link
+          href={editing ? `/debts/${debt.id}` : `/debts/${debt.id}?edit=1`}
+          className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-[var(--color-line)] px-4 text-sm font-medium"
+        >
+          {editing ? 'Cancel' : 'Edit'}
+        </Link>
+      </div>
       {debt.transferOffer && debt.state === 'open' ? (
         <p className="-mt-2 mb-4 text-sm">
           Transfer offer: {offerWords(debt.transferOffer, debt.aprBasisPoints, formatCents, humanDate)} ·{' '}
@@ -150,109 +164,198 @@ export default async function DebtPage({
         kept whole, so a short card never leaves a gap beside a tall chart.
       */}
       <div className="xl:columns-2 xl:gap-4 [&>*]:break-inside-avoid">
-      {/* How it stands, and its deal. */}
-      <Card className="mb-4">
-        {view && view.status !== 'on_track' ? (
-          <div className="mb-4">
-            <Pill tone={view.status === 'short' ? 'behind' : 'caution'}>{debtStatusLabel(view)}</Pill>
-            <p className="mt-2 text-sm">
-              {debtStatusLine(view).map((part, i) =>
-                part.date ? <When key={i} date={part.date.on} today={today} /> : <span key={i}>{part.text}</span>,
-              )}{' '}
-              <Link href="/" className="text-[var(--color-accent)] underline underline-offset-4">
-                The fix is on This week.
-              </Link>
+      {/* How it stands, and its deal; or, while editing, everything about it as boxes. */}
+      {editing ? (
+        <div className="mb-4">
+          <DebtEditor
+            debtId={debt.id}
+            initial={debtFormValuesOf(debt, fee)}
+            fees={fees}
+            lastChecked={debt.balanceAsOf === today ? undefined : humanDate(debt.balanceAsOf)}
+          />
+          <details className="mt-4 text-sm">
+            <summary className="cursor-pointer text-[var(--color-behind)] underline underline-offset-4">Remove this debt</summary>
+            <form action={removeDebtAction} className="mt-2 rounded-xl bg-[var(--color-behind-soft)] p-4">
+              <input type="hidden" name="debt_id" value={debt.id} />
+              <p className="font-medium text-[var(--color-behind)]">Remove {debt.name} from Ballast?</p>
+              <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
+                It comes off the payoff order. What it said stays in the log.
+                {fee ? ` Its annual fee comes out of ${fee.planName}.` : ''}
+              </p>
+              <button
+                type="submit"
+                className="mt-4 min-h-11 rounded-lg bg-[var(--color-behind)] px-4 text-sm font-medium text-[var(--color-on-fill)]"
+              >
+                Yes, remove it
+              </button>
+            </form>
+          </details>
+        </div>
+      ) : (
+        <Card className="mb-4">
+          {view && view.status !== 'on_track' ? (
+            <div className="mb-4">
+              <Pill tone={view.status === 'short' ? 'behind' : 'caution'}>{debtStatusLabel(view)}</Pill>
+              <p className="mt-2 text-sm">
+                {debtStatusLine(view).map((part, i) =>
+                  part.date ? <When key={i} date={part.date.on} today={today} /> : <span key={i}>{part.text}</span>,
+                )}{' '}
+                <Link href="/" className="text-[var(--color-accent)] underline underline-offset-4">
+                  The fix is on This week.
+                </Link>
+              </p>
+            </div>
+          ) : paidOff ? (
+            <p className="mb-4 text-sm font-medium text-[var(--color-ahead)]">Paid off.</p>
+          ) : (
+            <p className="mb-4">
+              <Pill tone="ahead">On track</Pill>
             </p>
-          </div>
-        ) : paidOff ? (
-          <p className="mb-4 text-sm font-medium text-[var(--color-ahead)]">Paid off.</p>
-        ) : (
-          <p className="mb-4">
-            <Pill tone="ahead">On track</Pill>
-          </p>
-        )}
+          )}
 
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm sm:grid-cols-3">
-          <div>
-            <dt className="text-xs text-[var(--color-ink-soft)]">Balance</dt>
-            <dd className="font-medium tabular">
-              <Money cents={cardBalanceCents(debt)} />
-              {(debt.onCardFromPlansCents ?? 0) > 0 ? (
-                <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
-                  <Hint
-                    detail={`Plans put ${formatCents(debt.onCardFromPlansCents ?? 0)} on it that is not paid off yet. Their money is already set aside, so the payoff order leaves it out; it comes off when the payment to-do on This week is done.`}
-                  >
-                    {formatCents(debt.onCardFromPlansCents ?? 0)} from plans
-                  </Hint>
-                </span>
-              ) : null}
-              {debt.statedBalanceCents !== undefined && debt.statedBalanceCents !== debt.balanceCents ? (
-                <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
-                  <Hint
-                    detail={`The statement said ${formatCents(debt.statedBalanceCents)} on ${humanDate(debt.balanceAsOf)}; this is that less the payments since.`}
-                  >
-                    likely
-                  </Hint>
-                </span>
-              ) : (
-                <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
-                  checked <When date={debt.balanceAsOf} today={today} />
-                </span>
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-[var(--color-ink-soft)]">
-              <Hint detail="What it really costs right now, which is what the payoff order ranks by.">Rate</Hint>
-            </dt>
-            <dd className="font-medium tabular">
-              {rung ? percent(rung.effectiveAprBasisPoints) : percent(debt.aprBasisPoints)}
-              {rung && rung.effectiveAprBasisPoints !== debt.aprBasisPoints ? (
-                <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
-                  listed {percent(debt.aprBasisPoints)}
-                </span>
-              ) : null}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-[var(--color-ink-soft)]">Per month</dt>
-            <dd className="font-medium tabular">
-              {rung ? <Money cents={rung.paymentPerMonthCents} /> : '—'}
-              {debt.paymentDay ? (
-                <span className="block text-xs font-normal text-[var(--color-ink-soft)]">on the {ordinal(debt.paymentDay)}</span>
-              ) : null}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-[var(--color-ink-soft)]">Paid off by</dt>
-            <dd className="font-medium">
-              {projection.payoffDate ? humanDate(projection.payoffDate) : 'Never, at this payment'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-[var(--color-ink-soft)]">Interest left to pay</dt>
-            <dd className="font-medium tabular">
-              {projection.payoffDate ? <Money cents={projection.totalInterestCents} /> : '—'}
-            </dd>
-          </div>
-          {deal ? (
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm sm:grid-cols-3">
             <div>
-              <dt className="text-xs text-[var(--color-ink-soft)]">Deal</dt>
-              <dd className="font-medium">
-                {percent(deal.rateBasisPoints)} until {humanDate(deal.untilDate)}
-                <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
-                  {deal.chargedBack === false
-                    ? 'Interest is not charged back'
-                    : deal.chargedBack === true
-                      ? 'Interest is charged back if missed'
-                      : 'Charged back? Not checked yet'}
-                  {deal.startDate ? `, started ${humanDate(deal.startDate)}` : ''}
-                </span>
+              <dt className="text-xs text-[var(--color-ink-soft)]">Balance</dt>
+              <dd className="font-medium tabular">
+                <Money cents={cardBalanceCents(debt)} />
+                {(debt.onCardFromPlansCents ?? 0) > 0 ? (
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
+                    <Hint
+                      detail={`Plans put ${formatCents(debt.onCardFromPlansCents ?? 0)} on it that is not paid off yet. Their money is already set aside, so the payoff order leaves it out; it comes off when the payment to-do on This week is done.`}
+                    >
+                      {formatCents(debt.onCardFromPlansCents ?? 0)} from plans
+                    </Hint>
+                  </span>
+                ) : null}
+                {debt.statedBalanceCents !== undefined && debt.statedBalanceCents !== debt.balanceCents ? (
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
+                    <Hint
+                      detail={`The statement said ${formatCents(debt.statedBalanceCents)} on ${humanDate(debt.balanceAsOf)}; this is that less the payments since.`}
+                    >
+                      likely
+                    </Hint>
+                  </span>
+                ) : (
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
+                    checked <When date={debt.balanceAsOf} today={today} />
+                  </span>
+                )}
               </dd>
             </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-soft)]">
+                <Hint detail="What it really costs right now, which is what the payoff order ranks by.">Rate</Hint>
+              </dt>
+              <dd className="font-medium tabular">
+                {rung ? percent(rung.effectiveAprBasisPoints) : percent(debt.aprBasisPoints)}
+                {rung && rung.effectiveAprBasisPoints !== debt.aprBasisPoints ? (
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
+                    listed {percent(debt.aprBasisPoints)}
+                  </span>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-soft)]">Per month</dt>
+              <dd className="font-medium tabular">
+                {rung ? <Money cents={rung.paymentPerMonthCents} /> : '—'}
+                {debt.paymentDay ? (
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">on the {ordinal(debt.paymentDay)}</span>
+                ) : null}
+                {rung && rung.paymentPerMonthCents > rung.minimumPaymentCents ? (
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">min {formatCents(rung.minimumPaymentCents)}</span>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-soft)]">Paid off by</dt>
+              <dd className="font-medium">
+                {projection.payoffDate ? humanDate(projection.payoffDate) : 'Never, at this payment'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-soft)]">Interest left to pay</dt>
+              <dd className="font-medium tabular">
+                {projection.payoffDate ? <Money cents={projection.totalInterestCents} /> : '—'}
+              </dd>
+            </div>
+            {deal ? (
+              <div>
+                <dt className="text-xs text-[var(--color-ink-soft)]">Deal</dt>
+                <dd className="font-medium">
+                  {percent(deal.rateBasisPoints)} until {humanDate(deal.untilDate)}
+                  <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
+                    {deal.chargedBack === false
+                      ? 'Interest is not charged back'
+                      : deal.chargedBack === true
+                        ? 'Interest is charged back if missed'
+                        : 'Charged back? Not checked yet'}
+                    {deal.startDate ? `, started ${humanDate(deal.startDate)}` : ''}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
+            {debt.creditLimitCents ? (
+              <div>
+                <dt className="text-xs text-[var(--color-ink-soft)]">Credit limit</dt>
+                <dd className="font-medium tabular">
+                  <Money cents={debt.creditLimitCents} />
+                </dd>
+              </div>
+            ) : null}
+            {/* What it charges once a year, saved for in the annual fees plan. */}
+            {debt.category === 'consumer' ? (
+              <div>
+                <dt className="text-xs text-[var(--color-ink-soft)]">Annual fee</dt>
+                <dd className="font-medium tabular">
+                  {fee ? <Money cents={fee.amountCents} /> : 'None'}
+                  {fee ? (
+                    <span className="block text-xs font-normal text-[var(--color-ink-soft)]">
+                      <When date={fee.nextOn} today={today} />, saved in{' '}
+                      <Link href={`/packages/${fee.packageId}`} className="text-[var(--color-accent)] underline underline-offset-4">
+                        {fee.planName}
+                      </Link>
+                    </span>
+                  ) : null}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+          {rung ? (
+            <p className="mt-4 text-xs text-[var(--color-ink-soft)]">
+              Clearing everything down to here in the payoff order costs {formatCents(rung.cumulativeCostCents)} and frees{' '}
+              {formatCents(rung.cumulativeFreedPerMonthCents)} a month
+              {rung.breakEvenMonths !== null ? `, so it pays for itself in ${rung.breakEvenMonths} months.` : '.'}
+            </p>
           ) : null}
-        </dl>
-      </Card>
+
+          {paidOff ? null : (
+            <form action={confirmDebtPaymentAction} className="mt-4 flex items-end gap-2 border-t border-[var(--color-line)] pt-4">
+              <input type="hidden" name="debt_id" value={debt.id} />
+              <label className="flex-1 text-sm font-medium">
+                I paid
+                <input
+                  name="amount"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder={rung ? formatCents(rung.paymentPerMonthCents).replace('$', '') : '150'}
+                  className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-base font-normal text-[var(--color-ink)]"
+                />
+              </label>
+              <button type="submit" className="min-h-11 rounded-xl border border-[var(--color-line)] px-4 text-sm font-medium">
+                Record
+              </button>
+            </form>
+          )}
+          {payError ? (
+            <Problem className="mt-2">{payError}</Problem>
+          ) : paid ? (
+            <p role="status" className="mt-2 text-sm text-[var(--color-ahead)]">
+              Payment recorded. It is off the balance.
+            </p>
+          ) : null}
+        </Card>
+      )}
 
       {/* When it is gone. */}
       <section className="mb-4">
@@ -363,41 +466,6 @@ export default async function DebtPage({
             </details>
           </Card>
         </section>
-      ) : null}
-
-      {/* What it charges once a year, saved for in the annual fees plan. */}
-      {debt.category === 'consumer' ? (
-        <Card className="mb-4">
-          <h2 id="annual-fee" className="scroll-mt-4 text-sm font-semibold">
-            Annual fee
-          </h2>
-          {fee ? (
-            <p className="mt-1 text-sm">
-              <strong>
-                <Money cents={fee.amountCents} />
-              </strong>
-              , next charged <When date={fee.nextOn} today={today} />. Saving for it in{' '}
-              <Link href={`/packages/${fee.packageId}`} className="text-[var(--color-accent)] underline underline-offset-4">
-                {fee.planName}
-              </Link>
-              .
-            </p>
-          ) : (
-            <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
-              None. Add one and Ballast saves for it through the year.
-            </p>
-          )}
-          <details className="mt-2">
-            <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
-              {fee ? 'Change it' : 'Add an annual fee'}
-            </summary>
-            <AnnualFeeForm
-              debtId={debt.id}
-              initial={annualFeeValuesOf(fee)}
-              fees={fees}
-            />
-          </details>
-        </Card>
       ) : null}
 
       {/* What has happened to it. */}
