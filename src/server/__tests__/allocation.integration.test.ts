@@ -120,6 +120,18 @@ describeDb('allocation runs', () => {
     expect(await engine.outstandingInstructions()).toHaveLength(before.length - 1)
   })
 
+  it('shares one run out by its own split and leaves the usual one alone', async () => {
+    const usual = await engine.allocationRules()
+    const percents: Record<string, number> = { debt: 0, lifestyle: 0, long_term_savings: 60, emergency: 40 }
+    const rules = usual.map((r) => ({ ...r, percent: percents[r.destination]! }))
+    const { plan, instructionIds } = await engine.runAllocation({ floorCents: 135000, rules })
+    expect(plan.shares.map((s) => s.amountCents)).toEqual([0, 0, 60000, 40000])
+    expect(instructionIds).toHaveLength(2)
+    expect(await engine.allocationRules()).toEqual(usual)
+    // Taken back, so the tests after this one start where they did.
+    for (const instructionId of instructionIds) await engine.endInstruction({ instructionId })
+  })
+
   it('records nothing when the floor does not clear the buffer', async () => {
     const before = (await engine.outstandingInstructions()).length
     const { plan, instructionIds } = await engine.runAllocation({ floorCents: 30000 })

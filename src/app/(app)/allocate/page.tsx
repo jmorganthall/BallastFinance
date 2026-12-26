@@ -5,16 +5,27 @@
  * schedule, no nagging about a missed run -- you open this when you have just
  * looked at Simplifi.
  *
- * Preview is a GET so the flow needs no client JavaScript and the back button
- * behaves: nothing is recorded until the confirm button is pressed.
+ * Preview is a GET, so the back button behaves: nothing is recorded until the
+ * confirm button is pressed. The percentages can be changed for this one
+ * share-out (`split-editor.tsx`); they live in the address like the amount,
+ * and the usual ones stay in Settings.
  */
 
 import { requireEngine } from '@/server/session'
 import type { Engine } from '@/server/engine'
-import { Card, Money, PageHeader, Problem } from '@/components/ui'
+import { Card, humanDate, Money, PageHeader, Problem } from '@/components/ui'
 import { DebtShare } from '@/components/debt-share'
 import { runAllocationAction, updateDebtBalanceAction } from '@/server/actions'
-import { debtTopUps, formatCents, parseAmountToCents } from '@/domain'
+import {
+  checkSplit,
+  debtTopUps,
+  formatCents,
+  isUsualSplit,
+  parseAmountToCents,
+  percentField,
+  typedSplit,
+} from '@/domain'
+import { SplitEditor } from './split-editor'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,9 +41,10 @@ export default async function AllocatePage(props: Parameters<typeof AllocatePage
 async function AllocatePageRead({
   searchParams,
 }: {
-  searchParams: Promise<{ floor?: string; error?: string; from?: string; fill?: string | string[] }>
+  searchParams: Promise<{ [field: string]: string | string[] | undefined; floor?: string; error?: string; from?: string }>
 }, engine: Engine) {
-  const { floor, error, from, fill } = await searchParams
+  const params = await searchParams
+  const { floor, error, from, fill } = params
   const bufferCents = await engine.bufferCents()
 
   // The optional first step: what is short right now. Before a split has
@@ -70,7 +82,13 @@ async function AllocatePageRead({
     }
   }
 
-  const plan = floorCents !== null ? await engine.previewAllocation(floorCents, undefined, cover) : null
+  // The split typed for this share-out, else the usual one. An address that
+  // does not add up falls back to the usual one too.
+  const standing = await engine.allocationRules()
+  const rules = checkSplit(standing, typedSplit(standing, (field) => params[field]), 0).rules ?? standing
+  const changed = !isUsualSplit(standing, rules)
+
+  const plan = floorCents !== null ? await engine.previewAllocation(floorCents, rules, cover) : null
 
   // The debt share is not "some money at debt": the optimizer names which debts,
   // in the same order the Debts screen shows, and it is the same call the
@@ -152,6 +170,11 @@ async function AllocatePageRead({
       <Card className="mb-4">
         <form method="GET" className="space-y-4">
           {source ? <input type="hidden" name="from" value={source.id} /> : null}
+          {changed
+            ? rules.map((rule) => (
+                <input key={rule.destination} type="hidden" name={percentField(rule.destination)} value={rule.percent} />
+              ))
+            : null}
           <label className="block text-sm font-medium">
             {source
               ? `How much of the extra in ${source.name} to share out?`
@@ -215,6 +238,9 @@ async function AllocatePageRead({
 
         {error === 'amount' ? (
           <Problem className="mt-4">That did not look like an amount. Try something like 2500 or 2,500.00.</Problem>
+        ) : null}
+        {error === 'split' ? (
+          <Problem className="mt-4">The split has to add up to 100%. Nothing was added to your to-do list.</Problem>
         ) : null}
       </Card>
 
@@ -291,53 +317,31 @@ async function AllocatePageRead({
               </Card>
             ) : null}
 
-            <ul className="space-y-4">
-              {plan.shares
-                .filter((share) => share.amountCents > 0)
-                .map((share) => (
-                  <li key={share.destination}>
-                    <Card>
-                      <div className="flex items-baseline justify-between gap-4">
-                        <h2 className="font-semibold">{share.label}</h2>
-                        <span className="text-lg font-semibold tabular">
-                          <Money cents={share.amountCents} />
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
-                        {share.percent}% of what is being shared out
-                      </p>
-
-                      {share.destination === 'lifestyle' && plan.lifestyleReleases.length === 2 ? (
-                        <p className="mt-2 rounded-lg bg-[var(--color-surface)] p-2 text-sm">
-                          Released in two halves so it does not all go at once:{' '}
-                          {formatCents(plan.lifestyleReleases[0]!.amountCents)} now, then{' '}
-                          {formatCents(plan.lifestyleReleases[1]!.amountCents)} on{' '}
-                          {plan.lifestyleReleases[1]!.releaseOn}.
-                        </p>
-                      ) : null}
-
-                      {share.destination === 'debt' ? <DebtShare optimised={optimised} /> : null}
-                    </Card>
-                  </li>
-                ))}
-            </ul>
-
-            <form action={runAllocationAction} className="mt-6">
-              <input type="hidden" name="floor" value={floor ?? ''} />
+            <SplitEditor
+              standing={standing}
+              rules={rules}
+              splitCents={plan.splitCents}
+              funMoneyNote={
+                plan.lifestyleReleases.length === 2
+                  ? `Released in two halves so it does not all go at once: ${formatCents(plan.lifestyleReleases[0]!.amountCents)} now, then ${formatCents(plan.lifestyleReleases[1]!.amountCents)} on ${humanDate(plan.lifestyleReleases[1]!.releaseOn)}.`
+                  : ''
+              }
+              debt={
+                optimised ? (
+                  <Card className="mt-4">
+                    <h2 className="font-semibold">Paying off debt</h2>
+                    <DebtShare optimised={optimised} />
+                  </Card>
+                ) : null
+              }
+              action={runAllocationAction}
+            >
+              <input type="hidden" name="floor" value={floor} />
               {source ? <input type="hidden" name="from" value={source.id} /> : null}
               {cover.map((s) => (
                 <input key={keyOf(s)} type="hidden" name="fill" value={keyOf(s)} />
               ))}
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-on-fill)]"
-              >
-                Use this split
-              </button>
-            </form>
-            <p className="mt-2 text-center text-xs text-[var(--color-ink-soft)]">
-              Adds each move to your to-do list. Nothing happens until you say you have done it.
-            </p>
+            </SplitEditor>
           </>
         )
       ) : null}

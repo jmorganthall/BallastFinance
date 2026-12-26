@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   apportion,
+  checkSplit,
   DEFAULT_ALLOCATION_RULES,
+  isUsualSplit,
   planAllocation,
+  typedSplit,
   validateRules,
 } from '../allocation'
 
@@ -129,5 +132,44 @@ describe('edge cases that must not produce nonsense', () => {
     expect(plan.shares[0]!.amountCents).toBe(100000)
     expect(plan.shares[1]!.amountCents).toBe(0)
     expect(plan.lifestyleReleases).toEqual([])
+  })
+})
+
+describe("one share-out's own split", () => {
+  const usual = DEFAULT_ALLOCATION_RULES
+
+  it('is the usual one until something is typed', () => {
+    const got = checkSplit(usual, {}, 217751)
+    expect(got.rules).toEqual(usual)
+    expect(isUsualSplit(usual, got.rules!)).toBe(true)
+  })
+
+  it('shows exactly what the plan will hand out once it adds up', () => {
+    const typed = { debt: '33.3', lifestyle: '33.3%', long_term_savings: ' 33.4 ', emergency: '' }
+    const got = checkSplit(usual, typed, 217751)
+    expect(got.problem).toBe('')
+    expect(isUsualSplit(usual, got.rules!)).toBe(false)
+    const plan = planAllocation({ floorCents: 252751, bufferCents: 35000, rules: got.rules!, today: TODAY })
+    expect(got.rows.map((r) => r.amountCents)).toEqual(plan.shares.map((s) => s.amountCents))
+  })
+
+  it('says how far off it is, and what each percentage is worth meanwhile', () => {
+    const under = checkSplit(usual, { debt: '40' }, 200000)
+    expect([under.rules, under.totalPercent, under.problem]).toEqual([null, 90, '10% still to place.'])
+    expect(under.rows[0]!.amountCents).toBe(80000)
+    expect(checkSplit(usual, { debt: '62.5' }, 200000).problem).toBe('12.5% too much.')
+  })
+
+  it('refuses what is not a percentage, by name', () => {
+    for (const debt of ['-5', '101', 'lots', '1e1', '.']) {
+      const got = checkSplit(usual, { debt }, 200000)
+      expect(got.rules, debt).toBeNull()
+      expect(got.problem, debt).toBe('Paying off debt needs a percentage from 0 to 100.')
+    }
+  })
+
+  it('reads the boxes by name and ignores anything else', () => {
+    const fields: Record<string, unknown> = { percent_debt: '60', percent_lifestyle: ['1', '2'], percent_other: '5' }
+    expect(typedSplit(usual, (field) => fields[field])).toEqual({ debt: '60' })
   })
 })

@@ -100,6 +100,99 @@ export function validateRules(rules: readonly AllocationRule[]): void {
   }
 }
 
+/** The address and the form say one share-out's own split a box at a time, like `percent_debt=60`. */
+export function percentField(destination: AllocationDestination): string {
+  return `percent_${destination}`
+}
+
+export interface SplitRow {
+  destination: AllocationDestination
+  label: string
+  /** The percentage as typed. */
+  typed: string
+  /** Null means: what is typed is not a percentage. */
+  percent: number | null
+  amountCents: Cents
+}
+
+export interface SplitCheck {
+  rows: SplitRow[]
+  /** What the readable percentages add up to. */
+  totalPercent: number
+  /** The rules to share out by. Null means: they do not add up to 100% yet. */
+  rules: AllocationRule[] | null
+  /** What is in the way of using it, in words; empty when nothing is. */
+  problem: string
+}
+
+/** "33.5" and "33.5%" are percentages; "-5", "101" and "lots" are not. A blank box is none. */
+function parsePercent(typed: string): number | null {
+  const text = typed.trim().replace(/\s*%$/, '')
+  if (text === '') return 0
+  if (!/^(\d{1,3}(\.\d{0,2})?|\.\d{1,2})$/.test(text)) return null
+  const percent = Number(text)
+  return percent <= 100 ? percent : null
+}
+
+/**
+ * One share-out's split as it is being typed. The amounts are the plan's own
+ * (`apportion`) once it adds up to 100%, and each row's plain share until
+ * then, so a person sees what a percentage is worth while still balancing it.
+ */
+export function checkSplit(
+  standing: readonly AllocationRule[],
+  typed: Readonly<Partial<Record<AllocationDestination, string>>>,
+  splitCents: Cents,
+): SplitCheck {
+  const read = standing.map((rule) => {
+    const text = typed[rule.destination] ?? String(rule.percent)
+    return { rule, typed: text, percent: parsePercent(text) }
+  })
+  // Added in hundredths of a point, so 33.3 + 33.3 + 33.4 is exactly 100.
+  const hundredths = read.reduce((sum, r) => sum + Math.round((r.percent ?? 0) * 100), 0)
+  const unreadable = read.find((r) => r.percent === null)
+  const whole = !unreadable && hundredths === 10_000
+  const exact = whole ? apportion(splitCents, read.map((r) => r.percent ?? 0)) : null
+  const off = Math.abs(10_000 - hundredths) / 100
+
+  return {
+    rows: read.map((r, index) => ({
+      destination: r.rule.destination,
+      label: r.rule.label,
+      typed: r.typed,
+      percent: r.percent,
+      amountCents: exact?.[index] ?? Math.round((splitCents * (r.percent ?? 0)) / 100),
+    })),
+    totalPercent: hundredths / 100,
+    rules: whole ? read.map((r) => ({ ...r.rule, percent: r.percent ?? 0 })) : null,
+    problem: unreadable
+      ? `${unreadable.rule.label} needs a percentage from 0 to 100.`
+      : whole
+        ? ''
+        : hundredths < 10_000
+          ? `${off}% still to place.`
+          : `${off}% too much.`,
+  }
+}
+
+/** Whether a split is the household's usual one. */
+export function isUsualSplit(standing: readonly AllocationRule[], rules: readonly AllocationRule[]): boolean {
+  return standing.every((s) => rules.some((r) => r.destination === s.destination && r.percent === s.percent))
+}
+
+/** The split typed for this share-out, read by box name from an address or a form. */
+export function typedSplit(
+  standing: readonly AllocationRule[],
+  get: (field: string) => unknown,
+): Partial<Record<AllocationDestination, string>> {
+  const typed: Partial<Record<AllocationDestination, string>> = {}
+  for (const { destination } of standing) {
+    const value = get(percentField(destination))
+    if (typeof value === 'string') typed[destination] = value
+  }
+  return typed
+}
+
 export function planAllocation(args: {
   floorCents: Cents
   bufferCents?: Cents

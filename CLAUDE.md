@@ -523,6 +523,15 @@ principles, and they are non-negotiable.
   this debt" under it, and "I paid" sits with the figures. Both balance boxes
   start from the whole card (`cardBalanceCents`), and the balance is stated
   only when it was changed or "The statement agrees today" is ticked.
+- **A share-out's percentages can be changed for that one share-out** (asked
+  for by the household on Dec 26, 2026; not yet in the PRD). `SplitEditor`
+  (`allocate/split-editor.tsx`) has them in boxes; `checkSplit` in
+  `src/domain/allocation.ts` reads them and gives each amount as it is typed,
+  the plan's own once they add up to 100%. Then the address takes them
+  (`percent_debt=60`) and the server works out the debts and the fun money's
+  halves again; "Use this split" waits for that, and the engine's event keeps
+  the percentages used. The usual split (`allocation_split`) changes only in
+  Settings.
 - **Account scope restricts writes, never reads.** Both spouses see every
   reserve account and every balance, so a household total is never a partial
   picture. An `individual` account can only be renamed, funded, or
@@ -1196,7 +1205,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1372 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1378 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
