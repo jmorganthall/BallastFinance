@@ -674,6 +674,14 @@ principles, and they are non-negotiable.
   server-rendered with `?month=` and `?day=` links and colours busyness
   with the green-to-red scale `--color-busy-1..5` in `globals.css` (below);
   the number is printed too.
+- **A trip's day card shows the day's weather** (asked for by the household
+  on Dec 26, 2026; not yet in the PRD). `DayView.weather` is `blendWeather`
+  for the date, from the same one read of `park_weather` the park plan uses;
+  `WeatherWords` in `park-calendar.tsx` says it on the card and in the
+  calendar's tapped day alike: high and low, the chance of rain only where
+  the horizon has one, which horizon, and its age. Typical and outlook rows
+  carry no rain. Giving typical days one would also feed the park plan's
+  `RAIN_THRESHOLD_PERCENT`, so decide that first.
 - **The calendar reads at a glance** (PRD D48, rev 88). No legend and no
   symbols: a cell's background (`--color-noschool`) is a day with no school
   (`CalendarCell.noSchool`, `outOfSchool` in `school-year.ts`: a weekend, a
@@ -1206,7 +1214,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1378 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1380 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
