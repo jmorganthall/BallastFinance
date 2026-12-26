@@ -6,6 +6,7 @@ import {
   debtLinkSite,
   parseDebtForm,
   parseDebtLink,
+  parseDebtRow,
   parseTryCard,
   type DebtFormValues,
 } from '../debt-form'
@@ -345,5 +346,51 @@ describe('try a card (D61)', () => {
     expect(!noMinimum.ok && noMinimum.problems.map((p) => p.field)).toEqual(['min_amount'])
     const noLimit = parseTryCard(query({ credit_limit: '' }), '2026-11-13')
     expect(!noLimit.ok && noLimit.problems.map((p) => p.field)).toEqual(['credit_limit'])
+  })
+})
+
+describe('the quick edit on a row of Debts', () => {
+  const stored: DebtFormValues = {
+    ...EMPTY_DEBT_FORM,
+    name: 'Sapphire',
+    balance: '2400.00',
+    apr: '24.99',
+    min_amount: '50',
+    has_promo: true,
+    promo_rate: '3',
+    promo_until: '2027-06-01',
+  }
+
+  it('gives back only what the row shows', () => {
+    const got = parseDebtRow(stored, { ...stored, name: 'Chase', monthly_payment: '200' })
+    expect(got).toEqual({
+      ok: true,
+      input: { name: 'Chase', balanceCents: 240000, aprBasisPoints: 2499, plannedPaymentCents: 20000, linkUrl: null, annualFee: null },
+    })
+  })
+
+  it('ignores a term typed that the row does not show', () => {
+    const typed: DebtFormValues = { ...stored, category: 'mortgage', min_amount: '' }
+    expect(parseDebtRow(stored, typed).ok).toBe(true)
+  })
+
+  it('says a clash with the deal beside the rate, and one it cannot show for the row', () => {
+    const rate = parseDebtRow(stored, { ...stored, apr: '2' })
+    expect(!rate.ok && rate.problems.map((p) => p.field)).toEqual(['apr'])
+    const broken = parseDebtRow({ ...stored, min_amount: '' }, stored)
+    expect(!broken.ok && broken.problems.map((p) => p.field)).toEqual(['form'])
+  })
+
+  it('starts from the whole card, what plans put on it included', () => {
+    const debt = {
+      name: 'Sapphire',
+      category: 'consumer' as const,
+      balanceCents: 240000,
+      onCardFromPlansCents: 9500,
+      aprBasisPoints: 2499,
+      minPaymentRule: { type: 'fixed' as const, amountCents: 5000 },
+      promoRules: [],
+    }
+    expect(debtFormValuesOf(debt, null).balance).toBe('2495.00')
   })
 })

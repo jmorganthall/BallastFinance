@@ -127,7 +127,7 @@ export function CloseOutCard({
           <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
             It goes on {fee.cardName}. This week then asks for two things: move the money into the account you pay
             bills from, and pay the card. A new amount from now on?{' '}
-            <Link href={`/debts/${fee.debtId}#annual-fee`} className="text-[var(--color-accent)] underline underline-offset-4">
+            <Link href={`/debts/${fee.debtId}?edit=1#annual-fee`} className="text-[var(--color-accent)] underline underline-offset-4">
               Change it on the card
             </Link>
             .

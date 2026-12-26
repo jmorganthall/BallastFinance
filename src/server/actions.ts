@@ -15,6 +15,8 @@ import {
   dvcMonthTestQuery,
   recurrenceOf,
   type CivilDate,
+  type DebtInput,
+  type DebtRowInput,
   type Recurrence,
   type ThemePark,
   type TimelineStart,
@@ -805,8 +807,7 @@ export async function updateDebtAction(
   formData: FormData,
 ): Promise<DebtFormState> {
   const { engine } = await requireEngine()
-  const { debtFormValuesFrom, parseDebtForm, DebtDataError } = await import('@/domain')
-  const { EngineError } = await import('@/server/engine')
+  const { debtFormValuesFrom, parseDebtForm } = await import('@/domain')
   const debtId = String(formData.get('debt_id') ?? '')
 
   const parsed = parseDebtForm(debtFormValuesFrom((name) => formData.get(name)), {
@@ -814,12 +815,47 @@ export async function updateDebtAction(
   })
   if (!parsed.ok) return { problems: parsed.problems, saved: previous.saved }
 
+  return saveDebt(engine, debtId, parsed.input, formData, previous)
+}
+
+/**
+ * The quick edit on a row of Debts: only what the row shows, over the debt as
+ * it is stored now. Everything else is on the debt's own page.
+ */
+export async function updateDebtRowAction(previous: DebtFormState, formData: FormData): Promise<DebtFormState> {
+  const { engine } = await requireEngine()
+  const { annualFeeFor, debtFormValuesFrom, debtFormValuesOf, parseDebtRow } = await import('@/domain')
+  const debtId = String(formData.get('debt_id') ?? '')
+  const current = (await engine.listDebts()).find((d) => d.id === debtId)
+  if (!current) return { problems: [{ field: 'form', message: DEBT_GONE }], saved: previous.saved }
+
+  const stored = debtFormValuesOf(current, annualFeeFor(await engine.annualFees(), debtId))
+  const parsed = parseDebtRow(stored, debtFormValuesFrom((name) => formData.get(name)))
+  if (!parsed.ok) return { problems: parsed.problems, saved: previous.saved }
+  return saveDebt(engine, debtId, parsed.input, formData, previous)
+}
+
+const DEBT_GONE = 'That debt is no longer here.'
+
+/**
+ * The terms, then the balance on its own dated path. A balance is stated when
+ * it was changed, or when a person ticked that it is what the statement says.
+ */
+async function saveDebt(
+  engine: Engine,
+  debtId: string,
+  input: DebtRowInput & Partial<DebtInput>,
+  formData: FormData,
+  previous: DebtFormState,
+): Promise<DebtFormState> {
+  const { cardBalanceCents, DebtDataError } = await import('@/domain')
+  const { EngineError } = await import('@/server/engine')
   try {
     const current = (await engine.listDebts()).find((d) => d.id === debtId)
-    if (!current) return { problems: [{ field: 'form', message: 'That debt is no longer here.' }], saved: previous.saved }
-    const { balanceCents, ...terms } = parsed.input
+    if (!current) return { problems: [{ field: 'form', message: DEBT_GONE }], saved: previous.saved }
+    const { balanceCents, ...terms } = input
     await engine.updateDebt(debtId, terms)
-    if (balanceCents !== current.balanceCents) {
+    if (balanceCents !== cardBalanceCents(current) || formData.get('balance_checked') === 'on') {
       await engine.updateDebtBalance({ debtId, balanceCents })
     }
   } catch (error) {
@@ -833,35 +869,11 @@ export async function updateDebtAction(
   return { problems: [], saved: previous.saved + 1 }
 }
 
-/** A card's annual fee from its own page: set, changed, or taken off. */
-export async function setAnnualFeeAction(previous: DebtFormState, formData: FormData): Promise<DebtFormState> {
-  const { engine } = await requireEngine()
-  const { debtFormValuesFrom, parseAnnualFee } = await import('@/domain')
-  const { EngineError } = await import('@/server/engine')
-  const debtId = String(formData.get('debt_id') ?? '')
-  const problems: DebtFormState['problems'] = []
-  const fee = formData.has('take_off')
-    ? null
-    : parseAnnualFee(
-        debtFormValuesFrom((name) => formData.get(name)),
-        { needsAccount: (await engine.annualFeePlan()) === null },
-        (field, message) => problems.push({ field, message }),
-      )
-  if (problems.length > 0) return { problems, saved: previous.saved }
-  try {
-    await engine.setAnnualFee(debtId, fee)
-  } catch (error) {
-    if (!(error instanceof EngineError)) throw error
-    return { problems: [{ field: 'form', message: error.message }], saved: previous.saved }
-  }
-  afterWrite()
-  return { problems: [], saved: previous.saved + 1 }
-}
-
 export async function removeDebtAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   await engine.removeDebt(String(formData.get('debt_id')))
   afterWrite()
+  redirect('/debts')
 }
 
 export async function confirmDebtPaymentAction(formData: FormData): Promise<void> {
@@ -871,11 +883,12 @@ export async function confirmDebtPaymentAction(formData: FormData): Promise<void
 
   const amountCents = parseAmountOrNull(formData.get('amount') as string)
   if (amountCents === null || amountCents <= 0) {
-    redirect(`/debts?error=${encodeURIComponent('Enter the amount you paid, like 150.')}`)
+    redirect(`/debts/${encodeURIComponent(debtId)}?pay_error=${encodeURIComponent('Enter the amount you paid, like 150.')}`)
   }
 
   await engine.confirmDebtPayment({ debtId, amountCents: amountCents! })
   afterWrite()
+  redirect(`/debts/${encodeURIComponent(debtId)}?paid=1`)
 }
 
 /**

@@ -14,6 +14,7 @@ import { assertCivilDate, type CivilDate } from './dates'
 import { annualFeeValuesOf, parseAnnualFee, type AnnualFee, type AnnualFeeInput, type AnnualFeeValues } from './annual-fee'
 import { parseAmountOrNull, parsePercentOrNull, type Cents } from './money'
 import {
+  cardBalanceCents,
   DebtDataError,
   MAX_OFFER_MONTHS,
   validateTransferOffer,
@@ -282,6 +283,42 @@ export function parseDebtForm(values: DebtFormValues, options: { feeNeedsAccount
   }
 }
 
+/** The boxes a row on Debts opens: what the row shows, and nothing it does not. */
+export const DEBT_ROW_FIELDS = ['name', 'balance', 'apr', 'monthly_payment', 'link', 'fee_amount', 'fee_date'] as const
+export type DebtRowField = (typeof DEBT_ROW_FIELDS)[number]
+export type DebtRowInput = Pick<
+  DebtInput,
+  'name' | 'balanceCents' | 'aprBasisPoints' | 'plannedPaymentCents' | 'linkUrl' | 'annualFee'
+>
+
+/**
+ * A row's quick edit: the boxes typed, laid over the debt as stored and
+ * checked by the same validator as the full form. Only the row's own terms
+ * come back, so a quick edit can never change one it did not show. A clash
+ * with a term that is not in the row is said at the rate it clashes with, or
+ * for the row as a whole.
+ */
+export function parseDebtRow(
+  stored: DebtFormValues,
+  typed: Pick<DebtFormValues, DebtRowField>,
+): { ok: true; input: DebtRowInput } | { ok: false; problems: { field: DebtRowField | 'form'; message: string }[] } {
+  const values = { ...stored }
+  for (const field of DEBT_ROW_FIELDS) values[field] = typed[field]
+  const parsed = parseDebtForm(values)
+  if (parsed.ok) {
+    const { name, balanceCents, aprBasisPoints, plannedPaymentCents, linkUrl, annualFee } = parsed.input
+    return { ok: true, input: { name, balanceCents, aprBasisPoints, plannedPaymentCents, linkUrl, annualFee } }
+  }
+  return {
+    ok: false,
+    problems: parsed.problems.map(({ field, message }) => {
+      const own = DEBT_ROW_FIELDS.find((f) => f === field)
+      if (own) return { field: own, message }
+      return { field: field === 'promo_rate' || field === 'offer_rate' ? 'apr' : 'form', message }
+    }),
+  }
+}
+
 /** The offer's boxes (D61), each problem next to its box; null when any is wrong. */
 function parseOffer(
   values: DebtFormValues,
@@ -448,6 +485,7 @@ export function debtFormValuesOf(debt: {
   name: string
   category: DebtCategory
   balanceCents: Cents
+  onCardFromPlansCents?: Cents
   aprBasisPoints: number
   minPaymentRule: MinPaymentRule
   promoRules: readonly PromoRule[]
@@ -464,7 +502,8 @@ export function debtFormValuesOf(debt: {
   return {
     name: debt.name,
     category: debt.category,
-    balance: dollars(debt.balanceCents),
+    // The whole card, as a statement says it and the screens show it, plans' charges included.
+    balance: dollars(cardBalanceCents(debt)),
     apr: percent(debt.aprBasisPoints),
     credit_limit: debt.creditLimitCents ? dollars(debt.creditLimitCents) : '',
     monthly_payment: debt.plannedPaymentCents ? dollars(debt.plannedPaymentCents) : '',

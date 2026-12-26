@@ -504,8 +504,7 @@ principles, and they are non-negotiable.
   makes that plan, live, in the account picked then; it is found by its
   module, so renaming it is fine, and later fees join the account it uses.
   `annualFeesOf` in `src/domain/annual-fee.ts` reads each card's fee off the
-  parts. Set, change or clear it on the debt's form or, for a card at $0, on
-  its own page (`Engine.setAnnualFee`); renaming the card renames the part,
+  parts. Set, change or clear it on the debt's form (`Engine.updateDebt`); renaming the card renames the part,
   removing the card or the fee retires it, and `updateLineItem` /
   `retireLineItem` refuse an amount, name, date or removal typed on the plan.
   A past date typed means last year's charge and rolls a year on. On the day
@@ -514,6 +513,16 @@ principles, and they are non-negotiable.
   on that card that finishes the round whatever the amount, and the paid on
   credit to-dos above take it from there. While that question is open the fee's date
   cannot change. Ending the plan ends every card's fee.
+- **Edit on Debts is the row; the debt's page is everything** (asked for by
+  the household on Dec 26, 2026; not yet in the PRD). "Edit" on a row turns
+  what the row shows into boxes in place (`debt-row-form.tsx`: name, balance,
+  rate, per month, link, and the annual fee when it has one). `parseDebtRow`
+  lays them over the stored debt and runs the full form's validator, and only
+  those terms are written. The debt's own page is a view edited in place:
+  "Edit" (`?edit=1`) puts the full form where its figures stand, with "Remove
+  this debt" under it, and "I paid" sits with the figures. Both balance boxes
+  start from the whole card (`cardBalanceCents`), and the balance is stated
+  only when it was changed or "The statement agrees today" is ticked.
 - **Account scope restricts writes, never reads.** Both spouses see every
   reserve account and every balance, so a household total is never a partial
   picture. An `individual` account can only be renamed, funded, or
@@ -1187,7 +1196,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1368 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1372 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

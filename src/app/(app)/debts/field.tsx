@@ -49,3 +49,16 @@ export function Field({
     </label>
   )
 }
+
+/**
+ * "It is still right": a balance that has not changed since it was last
+ * checked is a fact too, and saying so is what stops it going stale.
+ */
+export function BalanceChecked({ lastChecked, className = '' }: { lastChecked: string; className?: string }) {
+  return (
+    <label className={`flex min-h-11 items-center gap-2 text-xs text-[var(--color-ink-soft)] ${className}`}>
+      <input type="checkbox" name="balance_checked" className="h-5 w-5 shrink-0" />
+      <span>The statement agrees today (last checked {lastChecked})</span>
+    </label>
+  )
+}
