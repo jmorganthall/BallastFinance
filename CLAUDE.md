@@ -531,7 +531,12 @@ principles, and they are non-negotiable.
   the plan's own once they add up to 100%. Then the address takes them
   (`percent_debt=60`) and the server works out the debts and the fun money's
   halves again; "Use this split" waits for that, and the engine's event keeps
-  the percentages used. The usual split (`allocation_split`) changes only in
+  the percentages used. Which debts get what is said under the debt row
+  (`DebtShare`). "Remove this" (`removeFromSplit`) sets a part to 0 and gives
+  its share to the others in the proportions they have; "Put it back"
+  (`putBackInSplit`) is the part at its usual percentage. The fun money goes
+  in two halves, or all at once for that share-out (`FunMoneyRelease`,
+  `fun=once` in the address, `fun_money_release` on the event). The usual split (`allocation_split`) changes only in
   Settings.
 - **Account scope restricts writes, never reads.** Both spouses see every
   reserve account and every balance, so a household total is never a partial

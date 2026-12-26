@@ -4,7 +4,10 @@ import {
   checkSplit,
   DEFAULT_ALLOCATION_RULES,
   isUsualSplit,
+  funMoneyReleaseFrom,
   planAllocation,
+  putBackInSplit,
+  removeFromSplit,
   typedSplit,
   validateRules,
 } from '../allocation'
@@ -171,5 +174,51 @@ describe("one share-out's own split", () => {
   it('reads the boxes by name and ignores anything else', () => {
     const fields: Record<string, unknown> = { percent_debt: '60', percent_lifestyle: ['1', '2'], percent_other: '5' }
     expect(typedSplit(usual, (field) => fields[field])).toEqual({ debt: '60' })
+  })
+})
+
+describe('leaving a part out of one share-out', () => {
+  const rowsOf = (typed: Parameters<typeof checkSplit>[1] = {}) =>
+    checkSplit(DEFAULT_ALLOCATION_RULES, typed, 215000).rows
+
+  it('gives a removed part to the others in the proportions they have', () => {
+    const typed = removeFromSplit(rowsOf(), 'debt')!
+    expect(typed).toEqual({ debt: '0', lifestyle: '50', long_term_savings: '30', emergency: '20' })
+    expect(rowsOf(typed).map((r) => r.amountCents)).toEqual([0, 107500, 64500, 43000])
+    // A second one goes the same way, and nothing already removed comes back.
+    expect(removeFromSplit(rowsOf(typed), 'lifestyle')).toEqual({
+      debt: '0', lifestyle: '0', long_term_savings: '60', emergency: '40',
+    })
+  })
+
+  it('always leaves a split that adds up to exactly 100%, whatever the thirds', () => {
+    for (const { destination } of DEFAULT_ALLOCATION_RULES) {
+      const typed = removeFromSplit(rowsOf({ debt: '33.33', lifestyle: '33.33', long_term_savings: '33.34', emergency: '0' }), destination)!
+      expect(checkSplit(DEFAULT_ALLOCATION_RULES, typed, 215001).rules).not.toBeNull()
+    }
+  })
+
+  it('puts a part back at its usual percentage, which undoes the removal', () => {
+    const removed = rowsOf(removeFromSplit(rowsOf(), 'debt')!)
+    expect(putBackInSplit(DEFAULT_ALLOCATION_RULES, removed, 'debt')).toEqual({
+      debt: '50', lifestyle: '25', long_term_savings: '15', emergency: '10',
+    })
+  })
+
+  it('is not offered when nothing else would take the money, or a box cannot be read', () => {
+    const only = { debt: '100', lifestyle: '0', long_term_savings: '0', emergency: '0' }
+    expect(removeFromSplit(rowsOf(only), 'debt')).toBeNull()
+    expect(removeFromSplit(rowsOf({ lifestyle: 'lots' }), 'debt')).toBeNull()
+  })
+})
+
+describe('the fun money all at once', () => {
+  it('is one release today of the whole share', () => {
+    const plan = planAllocation({ floorCents: 250000, bufferCents: 35000, today: TODAY, funMoney: 'once' })
+    expect(plan.lifestyleReleases).toEqual([{ amountCents: 53750, releaseOn: TODAY }])
+  })
+
+  it('is two halves unless "once" was picked', () => {
+    expect(['once', 'halves', undefined, 'x'].map(funMoneyReleaseFrom)).toEqual(['once', 'halves', 'halves', 'halves'])
   })
 })
