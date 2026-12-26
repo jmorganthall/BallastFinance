@@ -247,6 +247,35 @@ describeDb('park data', () => {
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
   })
 
+  it("the in-park page gets each ride's newest posting at the park shown, inside a read-only page read", async () => {
+    await db.delete(schema.waitObservations)
+    const trip = await engine.createTrip({ name: 'In the park', startDate: '2026-09-26', endDate: '2026-09-28', travelers: [{ name: 'Ann', band: 'adult', driver: true }], car: { pick: 'none' } })
+    await engine.recordWaitObservations([
+      observation('2026-09-26', 20, 'a', 'Magic Kingdom', '14'),
+      observation('2026-09-26', 35, 'a', 'Magic Kingdom', '15'),
+      observation('2026-09-25', 60, 'b'),
+      observation('2026-09-26', null, 'c'),
+      observation('2026-09-10', 5, 'long-gone'),
+      observation('2026-09-26', 90, 'd', 'Epcot'),
+    ])
+    const now = new Date('2026-09-26T15:05:00.000Z')
+    const got = (await engine.reading((e) => e.inPark(trip.id, { park: 'magic_kingdom' }, now)))!
+    expect(got.view).toMatchObject({ date: '2026-09-26', isToday: true, park: 'magic_kingdom' })
+    expect(got.waits.map((w) => [w.rideId, w.waitMinutes, w.isOpen, w.postedAt])).toEqual([
+      ['a', 35, true, '2026-09-26T15:00:00.000Z'],
+      ['b', 60, true, '2026-09-25T15:00:00.000Z'],
+      ['c', null, false, '2026-09-26T15:00:00.000Z'],
+    ])
+    expect(await engine.onTripNow(now)).toBe(true)
+    expect(await engine.onTripNow(new Date('2026-10-26T15:05:00.000Z'))).toBe(false)
+
+    const [neighbour] = await db.insert(schema.households).values({ name: `Other ${crypto.randomUUID()}` }).returning()
+    expect(await new Engine({ householdId: neighbour!.id, actorUserId: null, db, today: TODAY }).inPark(trip.id)).toBeNull()
+    await db.delete(schema.households).where(eq(schema.households.id, neighbour!.id))
+    await db.delete(schema.trips).where(eq(schema.trips.id, trip.id))
+    await db.delete(schema.waitObservations)
+  })
+
   it('a poll of the live waits finds the parks by the names set and says which the feed did not list', async () => {
     const fake = (async (url: string) => {
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })

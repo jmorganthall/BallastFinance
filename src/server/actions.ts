@@ -2264,6 +2264,27 @@ export async function checkDvcListingsAction(formData: FormData): Promise<void> 
  * person's fact, so nothing waits to be kept. What each source said comes
  * back as a line on the screen.
  */
+/**
+ * "Check now" on the in-park page: ask the wait feed once and come back to
+ * the same day and park. The page says what each posting's age is, so this
+ * only says when the feed could not be reached.
+ */
+export async function checkWaitsAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { parkDataFetchEnabled } = await import('@/server/park-fetch')
+  const { checkWaits } = await import('@/server/wait-check')
+  const query = new URLSearchParams()
+  for (const key of ['date', 'park']) {
+    const value = String(formData.get(key) ?? '')
+    if (value) query.set(key, value)
+  }
+  if (parkDataFetchEnabled()) {
+    const done = await checkWaits(engine)
+    query.set('checked', done.failed ? 'failed' : 'yes')
+  }
+  redirect(`/trips/${encodeURIComponent(String(formData.get('trip_id') ?? ''))}/today?${query}#waits`)
+}
+
 export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parkDataFetchEnabled } = await import('@/server/park-fetch')
