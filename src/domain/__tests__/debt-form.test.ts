@@ -46,6 +46,7 @@ describe('the add-a-debt form, parsed', () => {
       plannedPaymentCents: null,
       paymentDay: null,
       linkUrl: null,
+      annualFee: null,
       transferOffer: null,
     })
   })
@@ -136,8 +137,9 @@ describe('the add-a-debt form, parsed', () => {
       paymentDay: null,
       linkUrl: 'https://www.usbank.com/',
       transferOffer: null,
+      annualFee: null,
     }
-    const values = debtFormValuesOf(stored)
+    const values = debtFormValuesOf(stored, null)
     expect(values).toMatchObject({
       balance: '7199.66',
       apr: '20.49',
@@ -257,7 +259,7 @@ describe('a link to the lender (D60)', () => {
       minPaymentRule: { type: 'fixed', amountCents: 4000 },
       promoRules: [],
       linkUrl: 'https://www.chase.com/',
-    })
+    }, null)
     expect(values.link).toBe('https://www.chase.com/')
     const again = parseDebtForm(values)
     expect(again.ok && again.input.linkUrl).toBe('https://www.chase.com/')
@@ -282,7 +284,7 @@ describe('a transfer offer on the form (D61)', () => {
       transferBy: '2026-12-31',
       chargedBack: false,
     })
-    const back = debtFormValuesOf({ ...result.input })
+    const back = debtFormValuesOf({ ...result.input }, null)
     expect(parseDebtForm(back)).toEqual(result)
   })
 

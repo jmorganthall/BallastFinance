@@ -17,8 +17,11 @@ import { notFound } from 'next/navigation'
 import { requireEngine } from '@/server/session'
 import { Card, Hint, humanDate, Money, PageHeader, Pill, When } from '@/components/ui'
 import { BalanceChart, PaymentSplitChart } from '@/components/debt-charts'
+import { AnnualFeeForm } from '../annual-fee-fields'
 import { setSimplifiNamesAction } from '@/server/actions'
 import {
+  annualFeeFor,
+  annualFeeValuesOf,
   debtLinkSite,
   debtStatusLabel,
   debtStatusLine,
@@ -73,19 +76,22 @@ export default async function DebtPage({
 }) {
   const [{ id }, { extra, once, saved, error }] = await Promise.all([params, searchParams])
   const { engine } = await requireEngine()
-  const [debts, debtState, ladder, history, targets] = await engine.reading((e) =>
+  const [debts, debtState, ladder, history, targets, annualFees, fees] = await engine.reading((e) =>
     Promise.all([
       e.listDebts(),
       e.debtStatuses(),
       e.debtLadder(),
       e.debtHistory(id),
       e.simplifiTargets(),
+      e.annualFees(),
+      e.annualFeeSetup(),
     ]),
   )
   const simplifiNames = targets.find((t) => t.kind === 'debt' && t.id === id)?.simplifiNames ?? []
   const debt = debts.find((d) => d.id === id)
   if (!debt) notFound()
   const today = engine.today()
+  const fee = annualFeeFor(annualFees, id)
   const view = debtState.debts.find((v) => v.debt.id === id) ?? null
   const rung = ladder.find((r) => r.debt.id === id) ?? null
 
@@ -357,6 +363,41 @@ export default async function DebtPage({
             </details>
           </Card>
         </section>
+      ) : null}
+
+      {/* What it charges once a year, saved for in the annual fees plan. */}
+      {debt.category === 'consumer' ? (
+        <Card className="mb-4">
+          <h2 id="annual-fee" className="scroll-mt-4 text-sm font-semibold">
+            Annual fee
+          </h2>
+          {fee ? (
+            <p className="mt-1 text-sm">
+              <strong>
+                <Money cents={fee.amountCents} />
+              </strong>
+              , next charged <When date={fee.nextOn} today={today} />. Saving for it in{' '}
+              <Link href={`/packages/${fee.packageId}`} className="text-[var(--color-accent)] underline underline-offset-4">
+                {fee.planName}
+              </Link>
+              .
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
+              None. Add one and Ballast saves for it through the year.
+            </p>
+          )}
+          <details className="mt-2">
+            <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
+              {fee ? 'Change it' : 'Add an annual fee'}
+            </summary>
+            <AnnualFeeForm
+              debtId={debt.id}
+              initial={annualFeeValuesOf(fee)}
+              fees={fees}
+            />
+          </details>
+        </Card>
       ) : null}
 
       {/* What has happened to it. */}

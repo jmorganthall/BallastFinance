@@ -26,6 +26,7 @@ import {
   updateDebtAction,
   updateDebtBalanceAction,
 } from '@/server/actions'
+import type { AnnualFeeSetup } from '@/domain/annual-fee'
 import { DebtForm } from './debt-form'
 import { DEFAULT_SORT, nextSort, sortDebtRows, type Sort, type SortKey } from './debt-sort'
 
@@ -68,6 +69,8 @@ export interface DebtRow {
   cumulativeCostCents: number
   cumulativeFreedCents: number
   breakEvenMonths: number | null
+  /** What it charges once a year, and when next; null for no annual fee. */
+  annualFee: { amountCents: number; nextOn: CivilDate } | null
   initial: DebtFormValues
 }
 
@@ -79,7 +82,7 @@ const th = 'px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide te
 const td = 'px-2 py-3 align-top'
 const COLUMNS = 7
 
-export function DebtTable({ rows, today }: { rows: DebtRow[]; today: CivilDate }) {
+export function DebtTable({ rows, today, fees }: { rows: DebtRow[]; today: CivilDate; fees: AnnualFeeSetup }) {
   const [open, setOpen] = useState<Open>(null)
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
   const isOpen = (id: string) => open !== null && open.kind !== 'add' && open.id === id
@@ -123,7 +126,7 @@ export function DebtTable({ rows, today }: { rows: DebtRow[]; today: CivilDate }
             </tr>
           ) : null}
           {sorted.map((row) => (
-            <Row key={row.id} row={row} today={today} open={isOpen(row.id) ? (open as { kind: 'edit' | 'remove' }).kind : null} setOpen={setOpen} />
+            <Row key={row.id} row={row} today={today} fees={fees} open={isOpen(row.id) ? (open as { kind: 'edit' | 'remove' }).kind : null} setOpen={setOpen} />
           ))}
         </tbody>
         <tfoot>
@@ -131,7 +134,7 @@ export function DebtTable({ rows, today }: { rows: DebtRow[]; today: CivilDate }
             <td colSpan={COLUMNS + 1} className="p-2">
               {open?.kind === 'add' ? (
                 <Panel title="Add a debt" onClose={() => setOpen(null)}>
-                  <DebtForm action={createDebtAction} onSaved={() => setOpen(null)} />
+                  <DebtForm action={createDebtAction} onSaved={() => setOpen(null)} fees={fees} />
                 </Panel>
               ) : (
                 <button
@@ -153,11 +156,13 @@ export function DebtTable({ rows, today }: { rows: DebtRow[]; today: CivilDate }
 function Row({
   row,
   today,
+  fees,
   open,
   setOpen,
 }: {
   row: DebtRow
   today: CivilDate
+  fees: AnnualFeeSetup
   open: 'edit' | 'remove' | null
   setOpen: (open: Open) => void
 }) {
@@ -200,6 +205,11 @@ function Row({
             {row.ageDays === 0 ? 'checked today' : `as of ${humanDate(row.asOf)}`}
             {row.stale ? ` (${row.ageDays} days ago)` : ''}
           </span>
+          {row.annualFee ? (
+            <span className="block text-xs text-[var(--color-ink-soft)]">
+              {formatCents(row.annualFee.amountCents)} annual fee, <When date={row.annualFee.nextOn} today={today} />
+            </span>
+          ) : null}
           {row.status !== 'on_track' ? (
             <span className="mt-2 block text-xs">
               <Pill tone={row.status === 'short' ? 'behind' : 'caution'}>{row.statusLabel}</Pill>
@@ -279,6 +289,7 @@ function Row({
                 <p className="font-medium text-[var(--color-behind)]">Remove {row.name} from Ballast?</p>
                 <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
                   It comes off the payoff order. What it said stays in the log.
+                  {row.annualFee && fees.plan ? ` Its annual fee comes out of ${fees.plan.name}.` : ''}
                 </p>
                 <div className="mt-4 grid grid-cols-2 gap-2">
                   <form action={removeDebtAction}>
@@ -354,6 +365,7 @@ function Row({
                       debtId={row.id}
                       submitLabel="Save changes"
                       onSaved={() => setOpen(null)}
+                      fees={fees}
                     />
                   </div>
                 </details>

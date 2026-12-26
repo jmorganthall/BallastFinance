@@ -11,6 +11,7 @@ import type { Db } from '@/db/client'
 import type { NotificationPayload } from '@/server/notifications'
 import {
   awakeCloseOuts,
+  closeOutTitle,
   debtStatusLabel,
   debtStatusLine,
   debtTodoSentence,
@@ -135,7 +136,7 @@ export async function buildWeeklyDigest(input: DigestInput): Promise<Notificatio
     lines.push('', '## Did these get spent?', '')
     for (const prompt of closeOuts) {
       lines.push(
-        `- **${prompt.label}** (${formatCents(prompt.plannedCents)}) was due ${prompt.dueDate}` +
+        `- **${closeOutTitle(prompt)}** (${formatCents(prompt.plannedCents)}) was due ${prompt.dueDate}` +
           (prompt.spentCents > 0
             ? `: ${formatCents(prompt.spentCents)} spent so far, ${formatCents(prompt.needsCents)} still held`
             : ''),
@@ -248,8 +249,10 @@ export async function buildDueDatePrompts(input: DigestInput): Promise<Notificat
   return prompts.map((prompt) => ({
     kind: 'due_date_prompt' as const,
     householdId: input.householdId,
-    summary: `Ballast: did the ${prompt.label} money get spent from ${accountName(prompt.reserveAccountId)}?`,
-    body: `**${prompt.label}** was due ${prompt.dueDate}${
+    summary: prompt.annualFee
+      ? `Ballast: was the ${closeOutTitle(prompt)} charged?`
+      : `Ballast: did the ${prompt.label} money get spent from ${accountName(prompt.reserveAccountId)}?`,
+    body: `**${closeOutTitle(prompt)}** was due ${prompt.dueDate}${
       prompt.daysOverdue > 0 ? ` (${prompt.daysOverdue} days ago)` : ''
     }.\n\nThe plan set aside ${formatCents(prompt.plannedCents)} in ${accountName(prompt.reserveAccountId)}${
       prompt.spentCents > 0 ? `, and ${formatCents(prompt.spentCents)} of it has gone out so far` : ''

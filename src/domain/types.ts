@@ -171,6 +171,8 @@ export interface LineItem {
    * the kind, a fact on the part and not in `LineItemSnapshot`.
    */
   timelineStartDate: CivilDate | null
+  /** The card whose annual fee this part is (`annual-fee.ts`); absent on every other part. */
+  feeDebtId?: Id
 }
 
 /** Total obligation of a line item. The one place unit x quantity is computed. */

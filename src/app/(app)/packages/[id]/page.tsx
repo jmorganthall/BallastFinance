@@ -23,15 +23,18 @@ import {
   commitPackageAction,
   deletePackageAction,
   finishRoundAction,
+  recordAnnualFeeAction,
   recordSpendAction,
   renamePackageAction,
   saveRoundBackUpAction,
   undoRoundEventAction,
   retireLineItemAction,
   retirePackageAction,
+  updateAnnualFeePartAction,
   updateLineItemAction,
 } from '@/server/actions'
 import {
+  ANNUAL_FEES_MODULE,
   describeRecurrence,
   formatCents,
   latestSnoozeDay,
@@ -85,6 +88,8 @@ async function PackageDetailPageRead({
   if (!view) notFound()
 
   const isDraft = view.package.state === 'simulated'
+  // The annual fees plan: its parts are its cards' fees, added and changed on the cards.
+  const isFeePlan = view.package.module === ANNUAL_FEES_MODULE
   const today = engine.today()
   // What a repeating part would already hold, had saving started the last
   // time it came round. With the timeline starting there (D30, the default)
@@ -99,6 +104,7 @@ async function PackageDetailPageRead({
       })
     : []
   const isDone = view.package.state === 'retired'
+  const planStarted = view.package.committedAt ?? today
   // Every money figure for a live plan is the one position's (D35): the same
   // numbers the plans list, This week and the check-in read.
   const position = isDraft || isDone ? null : await engine.position()
@@ -452,7 +458,37 @@ async function PackageDetailPageRead({
                 form asks which, the oldest first; "Finish" closes the chosen
                 round now, and what it still held stays in the account.
               */}
-              {open.length > 0 ? (
+              {open.length > 0 && item.lineItem.feeDebtId ? (
+                <details className="mt-4 border-t border-[var(--color-line)] pt-3">
+                  <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
+                    It has been charged
+                  </summary>
+                  <form action={recordAnnualFeeAction} className="mt-4 space-y-2">
+                    <input type="hidden" name="line_item_id" value={item.lineItem.id} />
+                    <input type="hidden" name="package_id" value={view.package.id} />
+                    <input type="hidden" name="round_due" value={open[0]!.round.dueDate} />
+                    <label className="block text-sm font-medium">
+                      How much was charged
+                      <input
+                        name="actual_amount"
+                        inputMode="decimal"
+                        defaultValue={plain(open[0]!.totalCents)}
+                        className={field}
+                      />
+                    </label>
+                    <p className="text-xs text-[var(--color-ink-soft)]">
+                      For the fee due {humanDate(open[0]!.round.dueDate)}. It goes on {item.lineItem.label}, and This
+                      week asks you to move the money and pay the card. Saving for the next one starts at once.
+                    </p>
+                    <button
+                      type="submit"
+                      className="min-h-11 rounded-xl bg-[var(--color-accent)] px-4 text-sm font-medium text-[var(--color-on-fill)]"
+                    >
+                      It was charged
+                    </button>
+                  </form>
+                </details>
+              ) : open.length > 0 ? (
                 <details className="mt-4 border-t border-[var(--color-line)] pt-3">
                   <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
                     Money went out for this
@@ -534,7 +570,49 @@ async function PackageDetailPageRead({
                 </details>
               ) : null}
 
-              {!isDone ? (
+              {!isDone && item.lineItem.feeDebtId ? (
+                <details className="mt-4 border-t border-[var(--color-line)] pt-3">
+                  <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
+                    Change this part
+                  </summary>
+                  <p className="mt-4 text-sm">
+                    The amount and date are the card&apos;s.{' '}
+                    <Link
+                      href={`/debts/${item.lineItem.feeDebtId}#annual-fee`}
+                      className="text-[var(--color-accent)] underline underline-offset-4"
+                    >
+                      Change the fee on {item.lineItem.label}
+                    </Link>
+                  </p>
+                  <form action={updateAnnualFeePartAction} className="mt-4 space-y-4">
+                    <input type="hidden" name="line_item_id" value={item.lineItem.id} />
+                    <input type="hidden" name="package_id" value={view.package.id} />
+                    <div className="rounded-lg bg-[var(--color-surface)] p-2">
+                      <SavingSinceFields
+                        lineItemId={item.lineItem.id}
+                        lastOccurrence={previousOccurrence(item.lineItem.dueDate, item.lineItem.recurrence)!}
+                        planStarted={planStarted}
+                        today={today}
+                        current={item.lineItem.timelineStart}
+                        currentDate={item.lineItem.timelineStartDate}
+                        planStartedLabel="The day the plan started"
+                      />
+                    </div>
+                    <label className="block text-sm font-medium">
+                      Save it in
+                      <select name="reserve_account" defaultValue={item.lineItem.reserveAccountId} className={field}>
+                        {accountOptions}
+                      </select>
+                    </label>
+                    <button
+                      type="submit"
+                      className="w-full rounded-xl bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-on-fill)]"
+                    >
+                      Save this part
+                    </button>
+                  </form>
+                </details>
+              ) : !isDone ? (
                 <details className="mt-4 border-t border-[var(--color-line)] pt-3">
                   <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
                     Change this part
@@ -585,7 +663,7 @@ async function PackageDetailPageRead({
                         <SavingSinceFields
                           lineItemId={item.lineItem.id}
                           lastOccurrence={previousOccurrence(item.lineItem.dueDate, item.lineItem.recurrence)!}
-                          planStarted={view.package.committedAt ?? today}
+                          planStarted={planStarted}
                           today={today}
                           current={item.lineItem.timelineStart}
                           currentDate={item.lineItem.timelineStartDate}
@@ -678,7 +756,15 @@ async function PackageDetailPageRead({
         </section>
       ) : null}
 
-      {!isDone ? (
+      {!isDone && isFeePlan ? (
+        <p className="mt-4 text-sm text-[var(--color-ink-soft)]">
+          Another card with a fee?{' '}
+          <Link href="/debts" className="text-[var(--color-accent)] underline underline-offset-4">
+            Add it on the card, under Debts
+          </Link>
+          , and it joins this plan.
+        </p>
+      ) : !isDone ? (
         <Card className="mt-4 xl:max-w-3xl">
           <details>
             <summary className="cursor-pointer text-sm font-medium text-[var(--color-accent)]">
@@ -762,6 +848,7 @@ async function PackageDetailPageRead({
                     Nothing is deleted and no money moves. Whatever is already in the account
                     shows up as extra at your next check-in, where you can decide what to do
                     with it.
+                    {isFeePlan ? ' Your cards stop showing an annual fee until you add one again.' : ''}
                   </p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     <form action={retirePackageAction}>

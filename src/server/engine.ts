@@ -176,6 +176,18 @@ import {
   openingSinceLastOccurrence,
   recurrenceOf,
   rollToFuture,
+  annualFeePlanOf,
+  annualFeesOf,
+  ANNUAL_FEES_MODULE,
+  ANNUAL_FEES_PLAN_NAME,
+  YEARLY,
+  type AnnualFee,
+  type AnnualFeeInput,
+  type AnnualFeePlan,
+  type AnnualFeeSetup,
+  type AnnualFeeRecord,
+  annualFeeFor,
+  annualFeeRecord,
   DEFAULT_ALLOCATION_RULES,
   DEFAULT_BUFFER_CENTS,
   DEFAULT_PRIORITY_WEIGHT,
@@ -513,6 +525,8 @@ export interface LodgingPull {
 
 export class EngineError extends Error {}
 
+const FEE_ON_A_CARD_ONLY = 'Only a credit card or a line of credit can have an annual fee'
+
 /** "2027_POLYV.pdf": a chart's file name, for a line on the screen. */
 function chartFileName(url: string): string {
   return url.slice(url.lastIndexOf('/') + 1)
@@ -783,14 +797,7 @@ export class Engine {
     if (this.snapshot) return run(this)
     return this.db.transaction(
       (tx) => {
-        const bound = new Engine({
-          householdId: this.householdId,
-          actorUserId: this.actorUserId,
-          timezone: this.timezone,
-          db: tx as unknown as Db,
-          // Today is read once, so the whole page shares it too.
-          today: this.today(),
-        })
+        const bound = this.within(tx)
         bound.snapshot = true
         return run(bound)
       },
@@ -1391,6 +1398,8 @@ export class Engine {
         | 'timelineStartDate'
       >
     >,
+    /** Set only by the card's own annual fee (`setAnnualFee`), which is where a fee is changed. */
+    options: { fromCard?: boolean } = {},
   ): Promise<void> {
     const today = this.today()
 
@@ -1402,6 +1411,13 @@ export class Engine {
           and(eq(lineItemsTable.id, lineItemId), eq(lineItemsTable.householdId, this.householdId)),
         )
       if (!row) throw new EngineError('No such line item in this household')
+      if (
+        row.feeDebtId !== null &&
+        !options.fromCard &&
+        ['label', 'unitAmountCents', 'quantity', 'dueDate', 'recurrence'].some((field) => field in patch)
+      ) {
+        throw new EngineError('This is an annual fee. Change its amount or date on the card.')
+      }
 
       // Moving an item into an account you do not own is a write to that
       // account's plan, so it needs the same permission as funding it.
@@ -1589,8 +1605,173 @@ export class Engine {
     })
   }
 
+  // ---------------------------------------------------------------- annual fees
+
+  /** Every card's annual fee, by card, read from its part (`annual-fee.ts`). */
+  async annualFees(): Promise<Map<Id, AnnualFee>> {
+    const [packages, lineItems] = await Promise.all([this.listPackages(), this.listLineItems()])
+    return annualFeesOf(packages, lineItems, this.today())
+  }
+
+  /** The plan annual fees are kept in, or null before the first one. */
+  async annualFeePlan(): Promise<AnnualFeePlan | null> {
+    const [packages, lineItems, accounts] = await Promise.all([
+      this.listPackages(),
+      this.listLineItems(),
+      this.listReserveAccounts(),
+    ])
+    return annualFeePlanOf(packages, lineItems, new Map(accounts.map((a) => [a.id, a.name])))
+  }
+
+  /** What a form offering an annual fee needs to know. */
+  async annualFeeSetup(): Promise<AnnualFeeSetup> {
+    const [plan, accounts] = await Promise.all([this.annualFeePlan(), this.reserveAccountsForViewer()])
+    return { plan, accounts: accounts.filter((a) => a.writable).map((a) => ({ id: a.id, name: a.name })) }
+  }
+
+  /**
+   * Set, change or take off (null) a card's annual fee, from the card's own
+   * page. The debt's form goes through createDebt and updateDebt, which do
+   * the same in their one transaction.
+   */
+  async setAnnualFee(debtId: Id, fee: AnnualFeeInput | null): Promise<void> {
+    await this.updateDebt(debtId, { annualFee: fee })
+  }
+
+  /**
+   * This engine inside a transaction already open: a page's snapshot, or a
+   * write under way whose several writes land together or not at all. Today
+   * is read once, so everything in it shares the day too.
+   */
+  private within(tx: Tx): Engine {
+    return new Engine({
+      householdId: this.householdId,
+      actorUserId: this.actorUserId,
+      timezone: this.timezone,
+      db: tx as unknown as Db,
+      today: this.today(),
+    })
+  }
+
+  /**
+   * Bring a card's part in the annual fees plan to what the card now says:
+   * its fee, its name. The first fee makes the plan, through the intake
+   * contract like any other, and starts it; later ones join it, in the same
+   * account. Returns the fee before and after, for the debt's own event.
+   */
+  private async applyAnnualFee(
+    tx: Tx,
+    card: { id: Id; name: string },
+    fee: AnnualFeeInput | null,
+  ): Promise<{ before: AnnualFeeRecord; after: AnnualFeeRecord }> {
+    const engine = this.within(tx)
+    const today = this.today()
+    const now = annualFeeFor(await engine.annualFees(), card.id)
+    const before = annualFeeRecord(now)
+
+    if (!fee) {
+      if (now) await engine.retireLineItem(now.lineItemId, { fromCard: true })
+      return { before, after: null }
+    }
+    if (!Number.isInteger(fee.amountCents) || fee.amountCents <= 0) {
+      throw new EngineError('The annual fee must be more than zero')
+    }
+    // A date already past is when it was last charged: the next is a year on.
+    const nextOn = rollToFuture(fee.nextOn, YEARLY, today)
+
+    if (now) {
+      const dateMoved = nextOn !== now.nextOn
+      if (dateMoved) {
+        const asking = (await engine.closeOutPrompts()).some((p) => p.lineItemId === now.lineItemId)
+        // Moving the date would drop the question about the fee already due.
+        if (asking) {
+          throw new EngineError('Say whether the last annual fee was charged first (it is on This week), then change the date.')
+        }
+      }
+      await engine.updateLineItem(
+        now.lineItemId,
+        {
+          label: card.name,
+          unitAmountCents: fee.amountCents,
+          quantity: 1,
+          ...(dateMoved ? { dueDate: nextOn } : {}),
+        },
+        { fromCard: true },
+      )
+      return { before, after: annualFeeRecord({ ...fee, nextOn }) }
+    }
+
+    const plan = await engine.annualFeePlan()
+    const lineItemId = plan
+      ? await engine.addLineItem(plan.packageId, {
+          label: card.name,
+          unitAmountCents: fee.amountCents,
+          quantity: 1,
+          dueDate: nextOn,
+          reserveAccountId: plan.accountId,
+          recurrence: YEARLY,
+        })
+      : await engine.startAnnualFeePlan(card.name, { ...fee, nextOn })
+    // The link to the card, recorded beside equal money snapshots.
+    const [part] = await tx
+      .update(lineItemsTable)
+      .set({ feeDebtId: card.id })
+      .where(and(eq(lineItemsTable.id, lineItemId), eq(lineItemsTable.householdId, this.householdId)))
+      .returning()
+    const { unitAmountCents, quantity, dueDate, reserveAccountId } = toLineItem(part!)
+    const snapshot: LineItemSnapshot = { unitAmountCents, quantity, dueDate, reserveAccountId }
+    await this.recordEvent(tx, 'line_item_changed', {
+      line_item_id: lineItemId,
+      before: snapshot,
+      after: snapshot,
+      fee_debt_id: { before: null, after: card.id },
+    })
+    return { before, after: annualFeeRecord({ ...fee, nextOn }) }
+  }
+
+  /** The annual fees plan with its first fee, saving from today. Returns the fee's part. */
+  private async startAnnualFeePlan(label: string, fee: AnnualFeeInput): Promise<Id> {
+    if (!fee.accountId) throw new EngineError('Pick the account the annual fees are kept in')
+    const created = await this.createPackageFromIntake({
+      contract_version: INTAKE_CONTRACT_VERSION,
+      package: { name: ANNUAL_FEES_PLAN_NAME, module: ANNUAL_FEES_MODULE },
+      line_items: [
+        {
+          label,
+          unit_amount: (fee.amountCents / 100).toFixed(2),
+          due_date: fee.nextOn,
+          reserve_account: fee.accountId,
+          recurrence: YEARLY,
+        },
+      ],
+    })
+    if (!created.ok) throw new EngineError(created.problems.map((p) => p.message).join(' '))
+    await this.commitPackage(created.packageId)
+    return created.lineItemIds[0]!
+  }
+
+  /**
+   * "It was charged": the fee went on its card (paid on credit), so This week
+   * asks for the move and the payment. A fee is charged once, so the round is
+   * finished whatever the amount; less than was saved leaves the rest in the
+   * account. The card is the part's own, never one a form names.
+   */
+  async recordAnnualFeeCharged(input: { lineItemId: Id; roundDue: CivilDate; amountCents?: Cents }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const engine = this.within(tx)
+      const { item } = await engine.roundsForWrite(tx, input.lineItemId)
+      if (!item.feeDebtId) throw new EngineError('That one is not an annual fee')
+      await engine.recordSpend({ ...input, debtId: item.feeDebtId })
+      const { rounds } = await engine.roundsForWrite(tx, input.lineItemId)
+      const stillOpen = [...rounds.past, ...(rounds.current ? [rounds.current] : [])].some(
+        (r) => r.dueDate === input.roundDue,
+      )
+      if (stillOpen) await engine.finishRound({ lineItemId: item.id, roundDue: input.roundDue })
+    })
+  }
+
   /** Take a part out of a plan. Retired, not deleted: its history stays. */
-  async retireLineItem(lineItemId: Id): Promise<void> {
+  async retireLineItem(lineItemId: Id, options: { fromCard?: boolean } = {}): Promise<void> {
     const today = this.today()
     await this.db.transaction(async (tx) => {
       const [row] = await tx
@@ -1599,6 +1780,9 @@ export class Engine {
         .where(and(eq(lineItemsTable.id, lineItemId), eq(lineItemsTable.householdId, this.householdId)))
       if (!row) throw new EngineError('No such line item in this household')
       if (row.state === 'retired') return
+      if (row.feeDebtId !== null && !options.fromCard) {
+        throw new EngineError('This is an annual fee. Take it off on the card.')
+      }
       await this.assertCanWriteAccount(row.reserveAccountId)
 
       await tx.update(lineItemsTable).set({ state: 'retired' }).where(eq(lineItemsTable.id, lineItemId))
@@ -3090,8 +3274,11 @@ export class Engine {
     linkUrl?: string | null
     /** A standing offer to move money onto it (D61). */
     transferOffer?: TransferOffer | null
+    /** What it charges once a year: a part of the annual fees plan. */
+    annualFee?: AnnualFeeInput | null
   }): Promise<Debt> {
     const linkUrl = debtLinkOrRefuse(input.linkUrl)
+    if (input.annualFee && input.category !== 'consumer') throw new EngineError(FEE_ON_A_CARD_ONLY)
     if (input.transferOffer) validateTransferOffer(input.transferOffer, input.aprBasisPoints, input.category)
     validateDebtInputs({
       balanceCents: input.balanceCents,
@@ -3127,6 +3314,7 @@ export class Engine {
         })
         .returning()
       if (!created) throw new EngineError('Could not create the debt')
+      const fee = input.annualFee ? (await this.applyAnnualFee(tx, created, input.annualFee)).after : null
       await this.recordEvent(tx, 'debt_added', {
         debt_id: created.id,
         balance_cents: created.balanceCents,
@@ -3142,6 +3330,7 @@ export class Engine {
           planned_payment_cents: created.plannedPaymentCents ?? null,
           link_url: created.linkUrl ?? null,
           transfer_offer: created.transferOffer ?? null,
+          annual_fee: fee,
         },
       })
       return created
@@ -3172,7 +3361,10 @@ export class Engine {
         | 'linkUrl'
         | 'transferOffer'
       >
-    >,
+    > & {
+      /** Its annual fee, null for none. Left out, the fee stays as it is. */
+      annualFee?: AnnualFeeInput | null
+    },
   ): Promise<void> {
     const today = this.today()
     await this.db.transaction(async (tx) => {
@@ -3182,9 +3374,10 @@ export class Engine {
         .where(and(eq(debtsTable.id, debtId), eq(debtsTable.householdId, this.householdId)))
       if (!row) throw new EngineError('No such debt in this household')
       const before = toDebt(row)
+      const { annualFee, ...terms } = patch
       const after: Debt = {
         ...before,
-        ...patch,
+        ...terms,
         name: (patch.name ?? before.name).trim(),
         promoRules: patch.promoRules ?? before.promoRules,
         creditLimitCents: patch.creditLimitCents === undefined ? before.creditLimitCents : patch.creditLimitCents,
@@ -3222,6 +3415,20 @@ export class Engine {
         })
         .where(eq(debtsTable.id, debtId))
 
+      // The fee's part follows the card: its amount and date, its name, and
+      // off with the fee when the debt is no longer a card.
+      if (annualFee && after.category !== 'consumer') throw new EngineError(FEE_ON_A_CARD_ONLY)
+      const standing = (await this.within(tx).annualFees()).get(debtId)
+      const wanted: AnnualFeeInput | null =
+        after.category !== 'consumer'
+          ? null
+          : annualFee !== undefined
+            ? annualFee
+            : standing
+              ? { amountCents: standing.amountCents, nextOn: standing.nextOn, accountId: null }
+              : null
+      const fee = await this.applyAnnualFee(tx, { id: debtId, name: after.name }, wanted)
+
       await tx.insert(events).values({
         householdId: this.householdId,
         kind: 'debt_updated',
@@ -3241,6 +3448,7 @@ export class Engine {
             planned_payment_cents: before.plannedPaymentCents ?? null,
             link_url: before.linkUrl ?? null,
             transfer_offer: before.transferOffer ?? null,
+            annual_fee: fee.before,
           },
           after: {
             name: after.name,
@@ -3253,6 +3461,7 @@ export class Engine {
             planned_payment_cents: after.plannedPaymentCents ?? null,
             link_url: after.linkUrl ?? null,
             transfer_offer: after.transferOffer ?? null,
+            annual_fee: fee.after,
           },
         },
       })
@@ -3271,6 +3480,8 @@ export class Engine {
         .from(debtsTable)
         .where(and(eq(debtsTable.id, debtId), eq(debtsTable.householdId, this.householdId)))
       if (!row) throw new EngineError('No such debt in this household')
+      // Its annual fee goes with it, while the part still says whose it is.
+      await this.applyAnnualFee(tx, row, null)
 
       await tx.insert(events).values({
         householdId: this.householdId,
@@ -8063,5 +8274,6 @@ function toLineItem(r: typeof lineItemsTable.$inferSelect): LineItem {
     recurrence: recurrenceOf(r.recurEvery, r.recurUnit),
     timelineStart: r.timelineStart,
     timelineStartDate: (r.timelineStartDate as CivilDate | null) ?? null,
+    ...(r.feeDebtId ? { feeDebtId: r.feeDebtId } : {}),
   }
 }
