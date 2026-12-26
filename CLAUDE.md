@@ -520,7 +520,8 @@ principles, and they are non-negotiable.
   lays them over the stored debt and runs the full form's validator, and only
   those terms are written. The debt's own page is a view edited in place:
   "Edit" (`?edit=1`) puts the full form where its figures stand, with "Remove
-  this debt" under it, and "I paid" sits with the figures. Both balance boxes
+  this debt" under it, and "I paid" sits with the figures. A paid-off
+  debt has no row in the payoff order, so its Edit goes straight there. Both balance boxes
   start from the whole card (`cardBalanceCents`), and the balance is stated
   only when it was changed or "The statement agrees today" is ticked.
 - **A share-out's percentages can be changed for that one share-out** (asked

@@ -341,16 +341,19 @@ export default async function DebtsPage({
             </summary>
             <p className="mt-2 text-sm text-[var(--color-ink-soft)]">
               These are off the payoff order. If one has a balance again, type it in and it goes back
-              on.
+              on. Edit changes anything else, like its annual fee.
             </p>
             <ul className="mt-4 divide-y divide-[var(--color-line)]">
               {paidOff.map((debt) => (
-                <li key={debt.id} className="py-3 text-sm last:pb-0">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <li
+                  key={debt.id}
+                  className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 py-3 text-sm last:pb-0"
+                >
+                  <div className="self-center">
                     <Link href={`/debts/${debt.id}`} className="font-medium underline-offset-4 hover:underline">
                       {debt.name}
                     </Link>
-                    <span className="text-xs text-[var(--color-ink-soft)]">
+                    <span className="block text-xs text-[var(--color-ink-soft)]">
                       {KIND[debt.category] ?? debt.category} ·{' '}
                       {debt.state === 'paid_off'
                         ? `paid off ${humanDate(debt.balanceAsOf)}`
@@ -364,15 +367,15 @@ export default async function DebtsPage({
                       ) : null}
                     </span>
                   </div>
-                  <form action={updateDebtBalanceAction} className="mt-2 flex items-end gap-2">
+                  <form action={updateDebtBalanceAction} className="flex w-full items-end gap-2 sm:w-auto">
                     <input type="hidden" name="debt_id" value={debt.id} />
-                    <label className="flex-1 text-xs text-[var(--color-ink-soft)]">
+                    <label className="min-w-0 flex-1 text-xs text-[var(--color-ink-soft)]">
                       The statement says it is
                       <input
                         name="balance"
                         inputMode="decimal"
                         placeholder="0.00"
-                        className="mt-1 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-2 py-2 text-base text-[var(--color-ink)]"
+                        className="mt-1 w-full min-w-0 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] px-2 py-2 text-base text-[var(--color-ink)]"
                       />
                     </label>
                     <button
@@ -381,6 +384,14 @@ export default async function DebtsPage({
                     >
                       Bring it back
                     </button>
+                    {/* Its whole form: an empty card still has a rate, a link and an annual fee to keep. */}
+                    <Link
+                      href={`/debts/${debt.id}?edit=1`}
+                      aria-label={`Edit ${debt.name}`}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-[var(--color-line)] px-3 text-sm"
+                    >
+                      Edit
+                    </Link>
                   </form>
                 </li>
               ))}
