@@ -1890,13 +1890,13 @@ export async function letPlanChooseDayAction(formData: FormData): Promise<void> 
  */
 export async function applyParkDayPlanAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { isDayOff, isThemePark, TRIP_PARKS } = await import('@/domain')
+  const { isPlannedPlace, TRIP_PARKS } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
   const shown: { dayId: string; park: PlannedPlace }[] = []
   for (const v of formData.getAll('assignment')) {
     const [dayId, park] = String(v).split(':')
     const place = TRIP_PARKS.find((p) => p === park)
-    if (dayId && place && (isThemePark(place) || isDayOff(place))) shown.push({ dayId, park: place })
+    if (dayId && place && isPlannedPlace(place)) shown.push({ dayId, park: place })
   }
   const done = await tripRefusalOf(() => engine.applyParkDayPlan(tripId, shown))
   if (formData.get('back') === 'parks') backToParks(tripId, done.message)
@@ -1909,7 +1909,10 @@ export async function saveParkPrioritiesAction(formData: FormData): Promise<void
   const { parkPrioritiesFromFields } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
   const done = await tripRefusalOf(async () => {
-    const priorities = parkPrioritiesFromFields((park) => String(formData.get(`priority_${park}`) ?? ''))
+    const priorities = parkPrioritiesFromFields((park) => {
+      const sent = formData.get(`priority_${park}`)
+      return typeof sent === 'string' ? sent : null
+    }, await engine.parkPriorities(tripId))
     const typed = String(formData.get('park_days') ?? '').trim()
     // Only a number the person changed is theirs; the usual one shown stays the usual one.
     if (typed !== String(formData.get('park_days_was') ?? '')) await engine.setParkDaysWanted(tripId, typed === '' ? null : Number(typed))

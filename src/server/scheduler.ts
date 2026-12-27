@@ -170,6 +170,9 @@ async function refreshParkWeather(): Promise<void> {
   const done = await engine.refreshParkData({ parts: ['weather', 'outlook'] })
   for (const line of done.notes) console.error(`[cron:park-weather] ${line}`)
   console.log(`[cron:park-weather] stored ${done.weather} weather days and ${done.outlook} outlook park-days`)
+  const past = await engine.fillMeasuredCrowds()
+  for (const line of past.notes) console.error(`[cron:park-weather] ${line}`)
+  console.log(`[cron:park-weather] read ${past.pages} pages of past crowds, ${past.kept} park-days`)
 }
 
 async function refreshParkHours(): Promise<void> {

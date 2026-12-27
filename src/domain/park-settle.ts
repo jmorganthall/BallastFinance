@@ -9,10 +9,10 @@
 
 import { addDays, compareDates, type CivilDate } from './dates'
 import { humanDistance } from './next-due'
-import { blendWeather, busynessFor, dataAge, splitWeather, type BusynessSources } from './park-data'
-import { isThemePark, lockedPark, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkPriorities, type ThemePark } from './park-day-plan'
+import { blendWeather, busynessFor, dataAge, splitWeather, type BusynessSource, type BusynessSources, type ParkHours } from './park-data'
+import { isThemePark, lockedPark, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkPriorities, type ThemePark, type TicketedPark } from './park-day-plan'
 import type { Trip } from './trip'
-import { CROWD_STALE_AFTER_DAYS, isParkDay, LIGHTNING_LANE_PASS_NAMES, needsPark, PARK_LABELS, shortDate, THEME_PARKS, UNIVERSAL_PARKS, type LightningLaneWindow, type TripDay, type TripPark, type TripReservation } from './trip-plan'
+import { CROWD_STALE_AFTER_DAYS, isParkDay, isUniversalPark, LIGHTNING_LANE_PASS_NAMES, needsPark, PARK_LABELS, shortDate, THEME_PARKS, UNIVERSAL_PARKS, type LightningLaneWindow, type TripDay, type TripPark, type TripReservation } from './trip-plan'
 import type { TripShape } from './trip-shape'
 import { stayOnNight, type TripStay } from './trip-stay'
 
@@ -32,7 +32,14 @@ export interface ParkSettleView {
   /** How many Disney park days the plan is working to; null gives every open day a park. */
   parkDays: number | null
   /** How busy Universal's parks are on the days around a night at one of its hotels, or a day at one of its parks. */
-  universal: { date: CivilDate; parks: { park: TripPark; busyness: number | null }[] }[]
+  universal: { date: CivilDate; parks: UniversalOnDay[] }[]
+}
+
+export interface UniversalOnDay {
+  park: TripPark
+  busyness: number | null
+  source: BusynessSource | null
+  hours: ParkHours | null
 }
 
 /**
@@ -45,11 +52,17 @@ export function parkDaysAsked(trip: Pick<Trip, 'lockedOn' | 'parkDaysWanted'>, s
 }
 
 /** Universal's parks on the days they make sense: waking up or going to sleep at one of its hotels, or already picked. */
-export function universalDays(days: readonly TripDay[], stays: readonly TripStay[], busyness: BusynessSources): ParkSettleView['universal'] {
+export function universalDays(days: readonly TripDay[], stays: readonly TripStay[], busyness: BusynessSources, hours: readonly ParkHours[] = []): ParkSettleView['universal'] {
   const there = (date: CivilDate) => stayOnNight(stays, date)?.brand === 'universal'
   return days
-    .filter((d) => there(d.date) || there(addDays(d.date, -1)) || UNIVERSAL_PARKS.includes(d.park))
-    .map((d) => ({ date: d.date, parks: UNIVERSAL_PARKS.map((park) => ({ park, busyness: busynessFor({ ...busyness, date: d.date, park })?.level ?? null })) }))
+    .filter((d) => there(d.date) || there(addDays(d.date, -1)) || isUniversalPark(d.park))
+    .map((d) => ({
+      date: d.date,
+      parks: UNIVERSAL_PARKS.map((park) => {
+        const busy = busynessFor({ ...busyness, date: d.date, park })
+        return { park, busyness: busy?.level ?? null, source: busy?.source ?? null, hours: hours.find((h) => h.park === park && h.date === d.date) ?? null }
+      }),
+    }))
 }
 
 /** Of the days still to come, how many are decided: a day only counts as open while nobody, and no plan, has said what it is for. */
@@ -75,7 +88,7 @@ export interface SettleStatus {
   booked: number
   settled: boolean
   /** Must-do parks no day of the trip goes to, as the days stand; only once every day has a park. */
-  mustDoWithoutADay: ThemePark[]
+  mustDoWithoutADay: TicketedPark[]
   /** Whether booking has opened; null when no pass is planned. */
   bookingOpen: boolean | null
   headline: string
@@ -96,8 +109,8 @@ export function settleStatus(input: {
   const needPark = ahead.filter((d) => needsPark(d) && parkOf(d) === null).map((d) => d.date)
   const booked = ahead.filter((d) => lockedPark(d, reservations) !== null).length
   const settled = ahead.length > 0 && needPark.length === 0
-  const visited = new Set(input.days.map(parkOf))
-  const mustDoWithoutADay = settled ? THEME_PARKS.filter(isThemePark).filter((p) => input.priorities[p] === 'must_do' && !visited.has(p)) : []
+  const visited = new Set(input.days.map((d) => parkOf(d) ?? d.park))
+  const mustDoWithoutADay = settled ? [...THEME_PARKS.filter(isThemePark), ...UNIVERSAL_PARKS].filter((p) => input.priorities[p] === 'must_do' && !visited.has(p)) : []
 
   const days = (n: number) => `${n} park ${n === 1 ? 'day' : 'days'}`
   const headline =
@@ -125,7 +138,7 @@ export function settleStatus(input: {
 }
 
 /** "Magic Kingdom and EPCOT are must-dos with no day." */
-export function mustDoSentence(parks: readonly ThemePark[]): string {
+export function mustDoSentence(parks: readonly TicketedPark[]): string {
   const names = parks.map((p) => PARK_LABELS[p])
   const list = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
   return `${list} ${names.length === 1 ? 'is a must do' : 'are must dos'} with no day yet.`
@@ -159,7 +172,9 @@ export function planGaps(input: Pick<ParkDayPlanInput, 'days' | 'busyness' | 'we
   const partly = levels.filter((day) => day.some((l) => l === null)).length - blind
   if (blind > 0) out.push(`No crowd levels park by park for ${of(blind)}, so the plan cannot tell a quiet park from a busy one there.`)
   if (partly > 0) out.push(`Some parks have no crowd level on ${of(partly)}; the plan takes those as middling.`)
-  const crowdsFrom = oldest(levels.flat().flatMap((l) => (l && l.source !== 'typed' && l.fetchedOn ? [l.fetchedOn] : [])))
+  const guessed = levels.filter((day) => day.some((l) => l?.source === 'last_year')).length
+  if (guessed > 0) out.push(`No crowd forecast reaches ${of(guessed)} yet, so the plan goes by how busy each park was on the same weekday last year.`)
+  const crowdsFrom = oldest(levels.flat().flatMap((l) => (l && l.source !== 'typed' && l.source !== 'last_year' && l.fetchedOn ? [l.fetchedOn] : [])))
   if (crowdsFrom && age(crowdsFrom) > CROWD_STALE_AFTER_DAYS) out.push(`Some crowd levels are old (${dataAge(crowdsFrom, today)}).`)
 
   const split = splitWeather(input.weather)

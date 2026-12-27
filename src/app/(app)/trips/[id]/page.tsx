@@ -92,7 +92,7 @@ import {
   tripStayWords,
   nightsWithoutAStay,
   settledDays,
-  UNIVERSAL_PARKS,
+  isUniversalPark,
   type TripStay,
   type Trip,
   addDays,
@@ -1421,7 +1421,7 @@ function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId
 
 function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tripId: string; today: string; editable: boolean; proposal: ParkDayAssignment | null }) {
   const inPark = THEME_PARKS.includes(day.park)
-  const levelPark = inPark || UNIVERSAL_PARKS.includes(day.park) ? day.park : 'other'
+  const levelPark = inPark || isUniversalPark(day.park) ? day.park : 'other'
   const held = lockedPark(day, day.reservations) !== null
   const yourPick = !held && day.day?.plan.parkChosen === true
   return (

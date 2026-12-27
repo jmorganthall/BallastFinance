@@ -38,9 +38,11 @@
  * and then Disney Springs. With no number every open day gets a park.
  *
  * WHERE THE FAMILY SLEEPS (stays, once the trip is locked in). A day that
- * ends at a Universal hotel is proposed as CityWalk, which needs no ticket,
- * and takes none of the Disney park days. Universal's own parks are a
- * person's pick: the plan does not know whether they have tickets.
+ * ends at a Universal hotel is planned at Universal, by the same score and
+ * the same priorities, and takes none of the Disney park days. It is
+ * CityWalk, which needs no ticket, when every Universal park is one to skip
+ * or closed, or the best of them is packed (UNIVERSAL_PACKED_LEVEL) or has no
+ * crowd level, and is not a must do. The plan does not know who has tickets, and says one is needed.
  *
  * THE SCORE, lower is better, one function (scoreParkDay):
  *
@@ -69,8 +71,8 @@
  */
 
 import { compareDates, type CivilDate } from './dates'
-import { blendWeather, busynessFor, splitWeather, type BlendedWeather, type BusynessSources, type ParkHours, type ParkWeather } from './park-data'
-import { needsPark, PARK_LABELS, sortReservations, THEME_PARKS, TripPlanError, type TripDay, type TripPark, type TripReservation } from './trip-plan'
+import { blendWeather, busynessFor, splitWeather, type BlendedWeather, type Busyness, type BusynessSource, type BusynessSources, type ParkHours, type ParkWeather } from './park-data'
+import { isUniversalPark, needsPark, PARK_LABELS, sortReservations, THEME_PARKS, TripPlanError, UNIVERSAL_PARKS, type TripDay, type TripPark, type TripReservation, type UniversalPark } from './trip-plan'
 import { stayOnNight, type TripStay } from './trip-stay'
 import type { Id } from './types'
 
@@ -80,18 +82,25 @@ export type ThemePark = 'magic_kingdom' | 'epcot' | 'hollywood_studios' | 'anima
 
 /** What the plan can propose for a day with no Disney park. */
 export type DayOff = 'rest' | 'disney_springs' | 'citywalk'
-export type PlannedPlace = ThemePark | DayOff
+export type TicketedPark = ThemePark | UniversalPark
+export type PlannedPlace = TicketedPark | DayOff
 
 export const isDayOff = (park: TripPark): park is DayOff => park === 'rest' || park === 'disney_springs' || park === 'citywalk'
 
 export const isThemePark = (park: TripPark): park is ThemePark => THEME_PARKS.includes(park)
 
+/** Anything the plan may write on a day. */
+export const isPlannedPlace = (park: TripPark): park is PlannedPlace => isThemePark(park) || isUniversalPark(park) || isDayOff(park)
+
 /** The share of a park a family can do under cover or indoors, 0 to 1. */
-export const PARK_COVER: Record<ThemePark, number> = {
+export const PARK_COVER: Record<TicketedPark, number> = {
   epcot: 0.6,
   hollywood_studios: 0.6,
   magic_kingdom: 0.4,
   animal_kingdom: 0.2,
+  universal_studios: 0.6,
+  islands_of_adventure: 0.4,
+  epic_universe: 0.4,
 }
 
 /** A chance of rain at or above this counts as a wet day. */
@@ -108,6 +117,8 @@ export const LATE_CLOSE_HOUR = 21
 export const LATE_CLOSE_BONUS = 0.5
 /** The level assumed when nothing is known: the middle of the 1-10 scale. */
 export const MISSING_BUSYNESS = 5.5
+/** At or above this a Universal park nobody called a must do gives way to CityWalk. */
+export const UNIVERSAL_PACKED_LEVEL = 9
 
 // ---------------------------------------------------------------- how much each park matters
 
@@ -117,16 +128,18 @@ export const PARK_PRIORITIES: readonly ParkPriority[] = ['must_do', 'would_like'
 
 export const PARK_PRIORITY_WORDS: Record<ParkPriority, string> = { must_do: 'Must do', would_like: 'Would like', skip: 'Skip' }
 
-export type ParkPriorities = Record<ThemePark, ParkPriority>
+export type ParkPriorities = Record<TicketedPark, ParkPriority>
 
 /** Nothing said about a park means the family would like it. */
-export const DEFAULT_PARK_PRIORITIES: ParkPriorities = { magic_kingdom: 'would_like', epcot: 'would_like', hollywood_studios: 'would_like', animal_kingdom: 'would_like' }
+export const DEFAULT_PARK_PRIORITIES: ParkPriorities = { magic_kingdom: 'would_like', epcot: 'would_like', hollywood_studios: 'would_like', animal_kingdom: 'would_like', universal_studios: 'would_like', islands_of_adventure: 'would_like', epic_universe: 'would_like' }
 
-/** The priorities a form sends, park by park. At least one park has to be left to go to. */
-export function parkPrioritiesFromFields(field: (park: ThemePark) => string): ParkPriorities {
-  const out = { ...DEFAULT_PARK_PRIORITIES }
-  for (const park of THEME_PARKS.filter(isThemePark)) {
-    const said = PARK_PRIORITIES.find((p) => p === field(park))
+/** The priorities a form sends, park by park. At least one Disney park has to be left to go to. Universal's are asked only on a trip that goes there; not asked, they stay as they were. */
+export function parkPrioritiesFromFields(field: (park: TicketedPark) => string | null, before: ParkPriorities = DEFAULT_PARK_PRIORITIES): ParkPriorities {
+  const out = { ...before }
+  for (const park of [...PARK_LIST, ...UNIVERSAL_PARKS]) {
+    const sent = field(park)
+    if (sent === null && isUniversalPark(park)) continue
+    const said = PARK_PRIORITIES.find((p) => p === sent)
     if (!said) throw new TripPlanError(`Say whether ${PARK_LABELS[park]} is a must do, one you would like, or one to skip.`)
     out[park] = said
   }
@@ -139,7 +152,7 @@ export function parkPrioritiesFrom(rows: readonly { park: TripPark; priority: st
   const out = { ...DEFAULT_PARK_PRIORITIES }
   for (const r of rows) {
     const said = PARK_PRIORITIES.find((p) => p === r.priority)
-    if (said && isThemePark(r.park)) out[r.park] = said
+    if (said && (isThemePark(r.park) || isUniversalPark(r.park))) out[r.park] = said
   }
   return out
 }
@@ -163,9 +176,9 @@ export interface ParkDayWeather {
   precipChance: number | null
 }
 
-export interface ParkDayScore {
+export interface ParkDayScore<P extends TicketedPark = ThemePark> {
   date: CivilDate
-  park: ThemePark
+  park: P
   /** Closed that day, by its hours. */
   available: boolean
   /** Lower is better. */
@@ -173,6 +186,8 @@ export interface ParkDayScore {
   reasons: string[]
   /** The level the score started from, or nothing when it was assumed. */
   busyness: number | null
+  /** Where that level came from, so a guess is never shown as a forecast. */
+  source: BusynessSource | null
 }
 
 /** "9 pm", "8:30 am", from "HH:MM". */
@@ -190,19 +205,21 @@ function coverWords(cover: number): string {
   return 'little cover'
 }
 
+const busyWords = (level: number, source: BusynessSource | null) => (source === 'last_year' ? `how busy ${level}, going by last year` : `how busy ${level}`)
+
 /**
  * How well one park fits one day, by the formula at the top of the file.
  * `hours` is every park's hours that day, so the function can tell whether
  * this park opens earliest.
  */
-export function scoreParkDay(input: { date: CivilDate; park: ThemePark; busyness: number | null; weather: ParkDayWeather | null; hours: readonly ParkHours[] }): ParkDayScore {
-  const { date, park, busyness, weather } = input
-  const today = input.hours.filter((h) => h.date === date && isThemePark(h.park))
+export function scoreParkDay<P extends TicketedPark>(input: { date: CivilDate; park: P; busyness: number | null; source?: BusynessSource | null; weather: ParkDayWeather | null; hours: readonly ParkHours[] }): ParkDayScore<P> {
+  const { date, park, busyness, weather, source = null } = input
+  const today = input.hours.filter((h) => h.date === date && (isUniversalPark(park) ? isUniversalPark(h.park) : isThemePark(h.park)))
   const own = today.find((h) => h.park === park) ?? null
   const reasons: string[] = []
 
   if (own && own.closes <= own.opens) {
-    return { date, park, available: false, score: Number.POSITIVE_INFINITY, reasons: ['closed that day'], busyness }
+    return { date, park, available: false, score: Number.POSITIVE_INFINITY, reasons: ['closed that day'], busyness, source }
   }
 
   let score: number
@@ -211,7 +228,7 @@ export function scoreParkDay(input: { date: CivilDate; park: ThemePark; busyness
     reasons.push('no busyness data')
   } else {
     score = busyness
-    reasons.push(`how busy ${busyness}`)
+    reasons.push(busyWords(busyness, source))
   }
 
   if (weather && weather.precipChance !== null && weather.precipChance >= RAIN_THRESHOLD_PERCENT) {
@@ -233,7 +250,7 @@ export function scoreParkDay(input: { date: CivilDate; park: ThemePark; busyness
     reasons.push(`open till ${hourWords(own.closes)}`)
   }
 
-  return { date, park, available: true, score: Math.round(score * 100) / 100, reasons, busyness }
+  return { date, park, available: true, score: Math.round(score * 100) / 100, reasons, busyness, source }
 }
 
 // ---------------------------------------------------------------- the whole trip
@@ -287,8 +304,10 @@ export interface ParkDayPlan {
 export function dayIsOpenToPlan(day: Pick<TripDay, 'date' | 'park' | 'plan'>, today: CivilDate): boolean {
   if (day.plan.parkChosen) return false
   if (compareDates(day.date, today) < 0) return false
-  return isThemePark(day.park) || isDayOff(day.park)
+  return isPlannedPlace(day.park)
 }
+
+const levelOf = (busy: Busyness | null) => ({ busyness: busy?.level ?? null, source: busy?.source ?? null })
 
 /** What both the plan and the comparison start from: the days sorted into kinds, and every open day's score at every park. */
 function layOut(input: ParkDayPlanInput) {
@@ -319,7 +338,7 @@ function layOut(input: ParkDayPlanInput) {
     const blended = weatherOf(date)
     const weather = blended ? { highF: blended.highF, precipChance: blended.precipChance } : null
     const hours = hoursOf(date)
-    return new Map(PARK_LIST.map((park) => [park, scoreParkDay({ date, park, busyness: busynessFor({ ...input.busyness, date, park })?.level ?? null, weather, hours })]))
+    return new Map(PARK_LIST.map((park) => [park, scoreParkDay({ date, park, ...levelOf(busynessFor({ ...input.busyness, date, park })), weather, hours })]))
   }
   const scores = new Map<Id, ReadonlyMap<ThemePark, ParkDayScore>>(open.map((day) => [day.id, scoresOn(day.date)]))
 
@@ -340,10 +359,44 @@ function layOut(input: ParkDayPlanInput) {
   return { priorities, parks, days, uses, unchanged, locked, open, scores, scoresOn, weatherOf, hoursOf, unplanned, plannable, parkCount, universal: open.filter(atUniversal) }
 }
 
+type Proposal = Pick<ParkDayAssignment, 'park' | 'score' | 'reasons' | 'busyness'>
+
+/**
+ * The days that end at a Universal hotel: its own parks, chosen by the same
+ * rules as Disney's, and CityWalk where no park is wanted or open, or where
+ * the one chosen is packed and not a must do.
+ */
+function planUniversalDays(input: ParkDayPlanInput, laid: ReturnType<typeof layOut>): Map<Id, Proposal> {
+  const parks = UNIVERSAL_PARKS.filter((p) => laid.priorities[p] !== 'skip')
+  const scores = new Map(
+    laid.universal.map((day) => {
+      const blended = laid.weatherOf(day.date)
+      const weather = blended ? { highF: blended.highF, precipChance: blended.precipChance } : null
+      const byPark = new Map(UNIVERSAL_PARKS.map((park) => [park, scoreParkDay({ date: day.date, park, ...levelOf(busynessFor({ ...input.busyness, date: day.date, park })), weather, hours: laid.hoursOf(day.date) })]))
+      return [day.id, byPark] as const
+    }),
+  )
+  const days = laid.universal.filter((day) => parks.some((p) => scores.get(day.id)!.get(p)!.available))
+  const picked = laid.days.filter((d) => !laid.universal.includes(d)).map((d) => d.park)
+  const uses = new Map(UNIVERSAL_PARKS.map((p) => [p, picked.filter((x) => x === p).length]))
+  const chosen = chooseParks<UniversalPark>({ days, scores, fixedUses: uses, parks, priorities: laid.priorities, parkCount: days.length })?.parks ?? []
+
+  return new Map(
+    laid.universal.map((day): [Id, Proposal] => {
+      const sleeping = `you sleep at ${stayOnNight(input.stays ?? [], day.date)!.name}`
+      const park = chosen[days.indexOf(day)]
+      const best = park ? scores.get(day.id)!.get(park)! : null
+      const wanted = best !== null && (laid.priorities[best.park] === 'must_do' || (best.busyness !== null && best.busyness < UNIVERSAL_PACKED_LEVEL))
+      if (best && wanted) return [day.id, { park: best.park, score: best.score, reasons: [...best.reasons, sleeping, 'needs a Universal ticket'], busyness: best.busyness }]
+      const why = !best ? [] : best.busyness === null ? ["no crowd level for Universal's parks yet"] : [`${PARK_LABELS[best.park]}, the best of Universal's parks, is packed: ${busyWords(best.busyness, best.source)}`]
+      return [day.id, { park: 'citywalk', score: null, reasons: [...why, sleeping, 'no ticket needed'], busyness: null }]
+    }),
+  )
+}
+
 /** What a day with no Disney park is proposed as, and why. */
-function planDaysOff(off: readonly TripDay[], laid: ReturnType<typeof layOut>, stays: readonly TripStay[]): Map<Id, { park: DayOff; reasons: string[] }> {
+function planDaysOff(off: readonly TripDay[], laid: ReturnType<typeof layOut>): Map<Id, { park: DayOff; reasons: string[] }> {
   const out = new Map<Id, { park: DayOff; reasons: string[] }>()
-  for (const day of laid.universal) out.set(day.id, { park: 'citywalk', reasons: [`you sleep at ${stayOnNight(stays, day.date)!.name}`, 'no ticket needed'] })
   let next: DayOff = 'rest'
   for (const day of off) {
     const rain = laid.weatherOf(day.date)?.precipChance ?? null
@@ -376,13 +429,16 @@ export function planParkDays(input: ParkDayPlanInput): ParkDayPlan {
   }
 
   const chosen = chooseParks({ days: plannable, scores, fixedUses: uses, parks, priorities, parkCount })?.parks ?? []
-  const daysOff = planDaysOff(plannable.filter((_, i) => !chosen[i]), laid, input.stays ?? [])
+  const daysOff = planDaysOff(plannable.filter((_, i) => !chosen[i]), laid)
+  const atUniversal = planUniversalDays(input, laid)
   const assignments: ParkDayAssignment[] = [...plannable, ...universal].map((day, i) => {
+    const there = atUniversal.get(day.id)
+    if (there) return { dayId: day.id, date: day.date, current: day.park, changes: wouldChange(day, there.park), ...there }
     const off = daysOff.get(day.id)
     if (off) return { dayId: day.id, date: day.date, park: off.park, current: day.park, changes: wouldChange(day, off.park), score: null, reasons: off.reasons, busyness: null }
     const best = scores.get(day.id)!.get(chosen[i]!)!
     const least = quietest.get(day.id) ?? null
-    const reasons = best.reasons.map((r) => (best.busyness !== null && least !== null && best.busyness === least && r === `how busy ${best.busyness}` ? `quietest that day (${best.busyness})` : r))
+    const reasons = best.reasons.map((r) => (best.busyness !== null && best.busyness === least && r === busyWords(best.busyness, best.source) ? `quietest that day (${best.busyness}${best.source === 'last_year' ? ', going by last year' : ''})` : r))
     return { dayId: day.id, date: day.date, park: best.park, current: day.park, changes: wouldChange(day, best.park), score: best.score, reasons, busyness: best.busyness }
   })
   assignments.sort((a, b) => compareDates(a.date, b.date))
@@ -410,31 +466,31 @@ function quieterFirst(a: readonly (number | null)[], b: readonly (number | null)
   return a.length - b.length
 }
 
-interface Choosing {
+interface Choosing<P extends TicketedPark> {
   days: readonly TripDay[]
-  scores: ReadonlyMap<Id, ReadonlyMap<ThemePark, ParkDayScore>>
-  fixedUses: ReadonlyMap<ThemePark, number>
+  scores: ReadonlyMap<Id, ReadonlyMap<P, ParkDayScore<P>>>
+  fixedUses: ReadonlyMap<P, number>
   /** The parks not skipped. */
-  parks: readonly ThemePark[]
+  parks: readonly P[]
   priorities: ParkPriorities
   /** How many of the days get a park; the rest are off. */
   parkCount: number
   /** One day held at one park, to see what the best plan around it is. */
-  pin?: { dayId: Id; park: ThemePark }
+  pin?: { dayId: Id; park: P }
 }
 
-interface Chosen {
+interface Chosen<P extends TicketedPark = ThemePark> {
   /** Days at must-do parks: more wins before the fit is looked at. */
   mustDays: number
   cost: number
   levels: (number | null)[]
   /** Null on a day off. */
-  parks: (ThemePark | null)[]
+  parks: (P | null)[]
 }
 
 const EVEN = 1e-9
 
-function better(a: Chosen, b: Chosen): boolean {
+function better<P extends TicketedPark>(a: Chosen<P>, b: Chosen<P>): boolean {
   if (a.mustDays !== b.mustDays) return a.mustDays > b.mustDays
   if (Math.abs(a.cost - b.cost) >= EVEN) return a.cost < b.cost
   return quieterFirst(a.levels, b.levels) < 0
@@ -453,10 +509,10 @@ function better(a: Chosen, b: Chosen): boolean {
  * A dynamic programme over the days with the use counts as the state: at
  * most (days/4 + 2)^4 states, so a fortnight is a few thousand steps.
  */
-function chooseParks({ days, scores, fixedUses, parks, priorities, parkCount, pin }: Choosing): Chosen | null {
-  const memo = new Map<string, Chosen | null>()
+function chooseParks<P extends TicketedPark>({ days, scores, fixedUses, parks, priorities, parkCount, pin }: Choosing<P>): Chosen<P> | null {
+  const memo = new Map<string, Chosen<P> | null>()
   const fixed = parks.reduce((n, p) => n + (fixedUses.get(p) ?? 0), 0)
-  const solve = (i: number, counts: readonly number[]): Chosen | null => {
+  const solve = (i: number, counts: readonly number[]): Chosen<P> | null => {
     // The park days still to hand out have to fit the days still to come exactly.
     const left = parkCount - (counts.reduce((a, b) => a + b, 0) - fixed)
     if (left < 0 || left > days.length - i) return null
@@ -469,7 +525,7 @@ function chooseParks({ days, scores, fixedUses, parks, priorities, parkCount, pi
     const open = parks.map((park, k) => ({ park, k, s: byPark.get(park)! })).filter(({ s }) => s.available)
     const fewest = Math.min(...counts)
     const leastUsed = open.filter(({ k }) => counts[k] === fewest)
-    let best: Chosen | null = null
+    let best: Chosen<P> | null = null
     for (const { park, k, s } of leastUsed.length > 0 ? leastUsed : open) {
       if (pin && pin.dayId === day.id && pin.park !== park) continue
       const rest = solve(
@@ -477,7 +533,7 @@ function chooseParks({ days, scores, fixedUses, parks, priorities, parkCount, pi
         counts.map((c, j) => (j === k ? c + 1 : c)),
       )
       if (!rest) continue
-      const cand: Chosen = {
+      const cand: Chosen<P> = {
         mustDays: rest.mustDays + (priorities[park] === 'must_do' ? 1 : 0),
         cost: s.score + rest.cost,
         levels: [s.busyness, ...rest.levels],
@@ -488,7 +544,7 @@ function chooseParks({ days, scores, fixedUses, parks, priorities, parkCount, pi
     if (!(pin && pin.dayId === day.id)) {
       const rest = solve(i + 1, counts)
       if (rest) {
-        const off: Chosen = { mustDays: rest.mustDays, cost: rest.cost, levels: [null, ...rest.levels], parks: [null, ...rest.parks] }
+        const off: Chosen<P> = { mustDays: rest.mustDays, cost: rest.cost, levels: [null, ...rest.levels], parks: [null, ...rest.parks] }
         if (!best || better(off, best)) best = off
       }
     }
@@ -518,6 +574,7 @@ export type VersusPlan =
 export interface ParkOnDay {
   park: ThemePark
   busyness: number | null
+  source: BusynessSource | null
   /** That park's hours that day, or nothing known. */
   hours: ParkHours | null
   /** False when its hours say it is closed that day. */
@@ -591,6 +648,7 @@ export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
       parks: PARK_LIST.map((park) => ({
         park,
         busyness: byPark.get(park)!.busyness,
+        source: byPark.get(park)!.source,
         hours: hours.find((h) => h.park === park) ?? null,
         open: byPark.get(park)!.available,
         versus: index === undefined ? null : versus(day, park),

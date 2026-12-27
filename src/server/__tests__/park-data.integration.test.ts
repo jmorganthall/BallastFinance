@@ -13,9 +13,14 @@ import { and, eq, gte, lte, or } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine, EngineError } from '@/server/engine'
-import { shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
+import { addDays, busynessFor, shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
 
 const url = process.env.DATABASE_URL
+/** The parks Queue-Times lists at the two resorts, as its own list names them. */
+const QUEUE_TIMES_LIST = [
+  { id: 2, name: 'Walt Disney Attractions', parks: [{ id: 6, name: 'Disney Magic Kingdom' }, { id: 5, name: 'Epcot' }, { id: 7, name: 'Disney Hollywood Studios' }, { id: 8, name: 'Animal Kingdom' }] },
+  { id: 9, name: 'Universal Parks & Resorts', parks: [{ id: 65, name: 'Universal Studios Florida' }, { id: 64, name: 'Islands Of Adventure At Universal Orlando' }, { id: 334, name: 'Epic Universe' }] },
+]
 const describeDb = url ? describe : describe.skip
 
 describeDb('park data', () => {
@@ -147,7 +152,7 @@ describeDb('park data', () => {
     expect(done.weather).toBeGreaterThan(4) // 2 forecast + 2 subseasonal + the typical rows laid over 18 months
     expect(done.hours).toBe(1)
     expect(done.outlook).toBe(6) // September and October for three parks
-    expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503'].sort())
+    expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503', ...['Universal Studios', 'Islands of Adventure', 'Epic Universe'].map((name) => `${name} hours: The park service answered 404`)].sort())
     expect(await engine.themeParkIds()).toEqual([{ park: 'magic_kingdom', id: 'mk', name: 'Magic Kingdom Park' }, { park: 'epcot', id: 'ep', name: 'EPCOT' }])
     const normals = (await engine.parkWeather({ from: '2026-10-25', to: '2027-11-30' })).filter((r) => r.horizon === 'normal')
     expect(normals.map((r) => `${r.date} ${r.highF}/${r.lowF}`)).toEqual(['2026-10-25 82/64', '2026-11-30 76/55', '2027-10-25 82/64', '2027-11-30 76/55'])
@@ -196,6 +201,15 @@ describeDb('park data', () => {
     })
     expect(await engine.pendingCrowdPull()).toBeNull()
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
+  })
+
+  it('a crowd calendar that refuses is said on Data collection until it answers', async () => {
+    const source: CrowdSource = { key: 'thrill_data', label: 'Thrill Data', url: () => 'https://refused.test/', parse: () => ({ levels: [], reason: 'nothing' }) }
+    await engine.pullAndKeepCrowds({ fetchImpl: async () => new Response('no', { status: 403 }), sources: [source], months: 3 })
+    expect((await engine.parkDataArrived()).calendarProblem).toMatchObject({ on: TODAY, kept: 0, problem: 'Thrill Data answered 403' })
+    await engine.pullAndKeepCrowds({ fetchImpl: async () => new Response('ok'), sources: [{ ...source, parse: (_t, month) => ({ levels: [{ date: `${month}-28`, park: 'other', level: 4 }], reason: null }) }], months: 1 })
+    expect((await engine.parkDataArrived()).calendarProblem).toBeNull()
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
   })
 
   it('the weekly crowd run keeps each month as it comes, stops at the first month no source has, and leaves a held pull alone (D70 proposed)', async () => {
@@ -433,5 +447,27 @@ describeDb('park data', () => {
       await expect(other.applyParkDayPlan(tripId)).rejects.toThrow(EngineError)
       await db.delete(schema.households).where(eq(schema.households.id, neighbour!.id))
     })
+  })
+
+  it("the past year's measured days are read once a park and month, for both resorts, and a second run asks for nothing", async () => {
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'queue_times'))
+    const asked: string[] = []
+    const fake: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.endsWith('/parks.json')) return Response.json(QUEUE_TIMES_LIST)
+      asked.push(url)
+      const [, id, year, month] = /parks\/(\d+)\/calendar\/(\d{4})\/(\d{2})$/.exec(url)!
+      return new Response(`<a class="calendar-day" href="/parks/${id}/calendar/${year}/${month}/01"><span class='calendar-day-percent'>47<small>%</small></span></a>`, { headers: { 'content-type': 'text/html' } })
+    }
+    const done = await engine.fillMeasuredCrowds({ fetchImpl: fake, pauseMs: 0 })
+    expect(done.notes).toEqual([])
+    expect(new Set(asked).size).toBe(asked.length)
+    expect(asked.filter((u) => u.includes('/parks/334/'))).toHaveLength(13)
+    expect(done.kept).toBe(asked.length)
+    expect(await engine.fillMeasuredCrowds({ fetchImpl: fake, pauseMs: 0 })).toMatchObject({ pages: 0, kept: 0 })
+    const month = shiftMonth(TODAY.slice(0, 7), -3)
+    const date = addDays(`${month}-01`, 364)
+    expect(busynessFor({ ...(await engine.busynessSources({ from: date, to: date })), date, park: 'islands_of_adventure' })).toMatchObject({ level: 5, source: 'last_year' })
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'queue_times'))
   })
 })

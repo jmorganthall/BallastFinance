@@ -202,20 +202,27 @@ export function queueTimesCalendarUrl(parkId: string, month: string): string {
 /** Months asked for at most; Queue-Times forecasts about three. */
 export const OUTLOOK_MONTHS = 6
 
+/** One month of one park's crowd calendar: what happened on the days gone by, a forecast for the rest where there is one. */
+export async function fetchCrowdMonth(park: Pick<ResolvedPark, 'id' | 'park'>, month: string, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedOutlookLevel>> {
+  const response = await fetchImpl(queueTimesCalendarUrl(park.id, month), {
+    signal: AbortSignal.timeout(20_000),
+    headers: { accept: 'text/html', 'user-agent': userAgent() },
+  })
+  if (!response.ok) throw new Error(`Queue-Times answered ${response.status}`)
+  return parseQueueTimesCalendar(await response.text(), month, park.park)
+}
+
 /** One park's crowd outlook: a page a month from this one, until the first month with nothing on it. */
 export async function fetchCrowdOutlook(park: ResolvedPark, today: CivilDate, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedOutlookLevel>> {
   const rows: ParsedOutlookLevel[] = []
   for (let i = 0; i < OUTLOOK_MONTHS; i++) {
-    const month = shiftMonth(monthOf(today), i)
-    const response = await fetchImpl(queueTimesCalendarUrl(park.id, month), {
-      signal: AbortSignal.timeout(20_000),
-      headers: { accept: 'text/html', 'user-agent': userAgent() },
-    })
-    if (!response.ok) {
+    let got: Parsed<ParsedOutlookLevel>
+    try {
+      got = await fetchCrowdMonth(park, shiftMonth(monthOf(today), i), fetchImpl)
+    } catch (error) {
       if (rows.length > 0) break
-      throw new Error(`Queue-Times answered ${response.status}`)
+      throw error
     }
-    const got = parseQueueTimesCalendar(await response.text(), month, park.park)
     if (got.rows.length === 0) return rows.length > 0 ? { rows, reason: null } : got
     rows.push(...got.rows)
   }
