@@ -386,6 +386,34 @@ export interface CrowdCalendarTry {
   problem: string | null
 }
 
+/** One read of the past year's crowds and the crowd calendar: going on, or done. */
+export interface CrowdRun {
+  startedAt: Date
+  /** Null while it is going. */
+  finishedAt: Date | null
+  doing: 'past' | 'calendar' | null
+  /** Null when this run did not read it, or has not yet. */
+  past: { pages: number; of: number; kept: number; notes: string[] } | null
+  calendar: { kept: number; problem: string | null } | null
+}
+
+/** What a run is doing, or what it did, a line each. */
+export function crowdRunWords(run: CrowdRun): string[] {
+  const { past, calendar } = run
+  if (run.finishedAt === null) {
+    if (run.doing === 'calendar') return ['Asking Thrill Data.']
+    return [past && past.of > 0 ? `Reading how busy each park was over the past year: page ${past.pages} of ${past.of}.` : 'Starting.']
+  }
+  const lines: string[] = []
+  if (past) {
+    if (past.kept > 0) lines.push(`How busy each park was over the past year: ${past.kept.toLocaleString('en-US')} park-days read from ${past.pages} pages.`)
+    else if (past.notes.length === 0) lines.push('How busy each park was over the past year: already up to date.')
+    lines.push(...past.notes)
+  }
+  if (calendar) lines.push(calendar.problem ? `Thrill Data brought nothing. ${calendar.problem}` : `Thrill Data: ${calendar.kept.toLocaleString('en-US')} park-days read.`)
+  return lines
+}
+
 // ---------------------------------------------------------------- the same weekday last year
 
 /** Measured levels by park and date. */

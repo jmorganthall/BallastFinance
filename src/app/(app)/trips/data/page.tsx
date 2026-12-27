@@ -28,9 +28,11 @@ import {
   setDvcAvailabilityPullAction,
 } from '@/server/actions'
 import type { SourceArrived } from '@/server/engine'
+import { crowdRun } from '@/server/crowd-run'
 import { dvcPullFailure, dvcPullRunningSince } from '@/server/dvc-pull-runner'
 import { addDays, dvcMonthTestQuery, dvcNightDetailWords, dvcPullPlanWords, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, QUEUE_TIMES_ATTRIBUTION, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
+import { CrowdRunStatus } from './crowd-run-status'
 
 export const dynamic = 'force-dynamic'
 
@@ -140,6 +142,16 @@ export default async function TripsDataPage({
           <Arrived what="Forecast" from="Open-Meteo" got={arrived.weather} />
           <Arrived what="Park hours" from="ThemeParks.wiki" got={arrived.hours} />
           <Arrived what="How busy each park will be" from="Queue-Times" got={arrived.outlook} />
+          <li>
+            <span className="font-medium">How busy each park turned out to be</span> from Queue-Times, for last year&apos;s levels:{' '}
+            {arrived.past.from && arrived.past.to ? (
+              <>
+                {humanDate(arrived.past.from)} to {humanDate(arrived.past.to)}, at {arrived.past.parks} of 7 parks
+              </>
+            ) : (
+              <span className="text-[var(--color-caution)]">nothing has arrived yet</span>
+            )}
+          </li>
           <Arrived what="How busy, the months after that" from="Thrill Data" got={arrived.calendar} />
           {arrived.calendarProblem ? (
             <li className="text-[var(--color-caution)]">
@@ -157,6 +169,7 @@ export default async function TripsDataPage({
             )}
           </li>
         </ul>
+        <CrowdRunStatus run={crowdRun()} at={at} />
         <p className="mt-3 text-xs text-[var(--color-ink-soft)]">
           <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
             {QUEUE_TIMES_ATTRIBUTION.text}

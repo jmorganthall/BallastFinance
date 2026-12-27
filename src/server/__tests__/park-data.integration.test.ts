@@ -205,9 +205,9 @@ describeDb('park data', () => {
 
   it('a crowd calendar that refuses is said on Data collection until it answers', async () => {
     const source: CrowdSource = { key: 'thrill_data', label: 'Thrill Data', url: () => 'https://refused.test/', parse: () => ({ levels: [], reason: 'nothing' }) }
-    await engine.pullAndKeepCrowds({ fetchImpl: async () => new Response('no', { status: 403 }), sources: [source], months: 3 })
+    await engine.pullAndKeepCrowds({ fetchImpl: async () => new Response('no', { status: 403 }), sources: [source], months: 3, pauseMs: 0 })
     expect((await engine.parkDataArrived()).calendarProblem).toMatchObject({ on: TODAY, kept: 0, problem: 'Thrill Data answered 403' })
-    await engine.pullAndKeepCrowds({ fetchImpl: async () => new Response('ok'), sources: [{ ...source, parse: (_t, month) => ({ levels: [{ date: `${month}-28`, park: 'other', level: 4 }], reason: null }) }], months: 1 })
+    await engine.pullAndKeepCrowds({ fetchImpl: async () => new Response('ok'), sources: [{ ...source, parse: (_t, month) => ({ levels: [{ date: `${month}-28`, park: 'other', level: 4 }], reason: null }) }], months: 1, pauseMs: 0 })
     expect((await engine.parkDataArrived()).calendarProblem).toBeNull()
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
   })
@@ -224,7 +224,7 @@ describeDb('park data', () => {
     const held = { source: 'manual', label: 'Held', destination: 'wdw' as const, months: ['2030-01'], fetchedOn: TODAY, levels: [], notes: [] }
     await engine.stashCrowdPull(held)
 
-    const done = await engine.pullAndKeepCrowds({ fetchImpl: fake, sources: [source], months: 12 })
+    const done = await engine.pullAndKeepCrowds({ fetchImpl: fake, sources: [source], months: 12, pauseMs: 0 })
     expect(done.months).toEqual([...published])
     expect(done.kept).toBe(2)
     expect([...done.notes].sort()).toEqual([`${shiftMonth(TODAY.slice(0, 7), 2)}: Undercover Tourist: Not published yet.`])

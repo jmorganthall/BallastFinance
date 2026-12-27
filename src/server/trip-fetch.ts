@@ -257,6 +257,25 @@ export interface CrowdPullResult {
   notes: string[]
 }
 
+/** Each address asked once in a run, whatever it answered, with a pause before the next: a calendar's year page holds every month. */
+export function politely(inner: typeof fetch, pauseMs: number): typeof fetch {
+  const asked = new Map<string, Promise<Response>>()
+  let last: Promise<unknown> = Promise.resolve()
+  const one: typeof fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input)
+    let answer = asked.get(url)
+    if (!answer) {
+      const before = last
+      const wait = asked.size > 0 ? pauseMs : 0
+      answer = before.then(() => new Promise((resolve) => setTimeout(resolve, wait))).then(() => inner(input, { ...init, signal: AbortSignal.timeout(20_000) }))
+      last = answer.catch(() => undefined)
+      asked.set(url, answer)
+    }
+    return (await answer).clone()
+  }
+  return one
+}
+
 /**
  * The sources in order (D23): the first that reads as a crowd calendar for
  * every month asked wins. Each source's failure is a line for the screen,

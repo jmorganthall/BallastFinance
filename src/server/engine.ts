@@ -532,7 +532,7 @@ import {
   type SimplifiRow,
   type SimplifiTarget,
 } from '@/domain'
-import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
+import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, politely, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
 import {
   fetchArchive,
   fetchForecast,
@@ -759,7 +759,9 @@ export interface ParkDataArrived {
   /** Thrill Data's year, for the months past the outlook. */
   calendar: SourceArrived
   waits: { latest: Date | null; postings: number }
-  /** The last weekly read of Thrill Data, when it brought nothing: the day and what it said. */
+  /** The days measured after they were over, which last year's levels are read from, and how many parks have them. */
+  past: { from: CivilDate | null; to: CivilDate | null; parks: number }
+  /** The last read of Thrill Data, when it brought nothing: the day and what it said. */
   calendarProblem: CrowdCalendarTry | null
 }
 
@@ -5162,10 +5164,10 @@ export class Engine {
    * earlier months stand. A pull held for a person is left alone.
    */
   async pullAndKeepCrowds(
-    options: { destination?: TripDestination; months?: number; fetchImpl?: typeof fetch; sources?: readonly CrowdSource[] } = {},
-  ): Promise<{ kept: number; months: string[]; notes: string[] }> {
+    options: { destination?: TripDestination; months?: number; fetchImpl?: typeof fetch; sources?: readonly CrowdSource[]; pauseMs?: number } = {},
+  ): Promise<{ kept: number; months: string[]; notes: string[]; problem: string | null }> {
     const destination = options.destination ?? 'wdw'
-    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
+    const fetchImpl = politely(this.keepingRaw(options.fetchImpl ?? fetch), options.pauseMs ?? 1000)
     const sources = options.sources ?? CROWD_SOURCES
     const first = this.today().slice(0, 7)
     const done: { kept: number; months: string[]; notes: string[] } = { kept: 0, months: [], notes: [] }
@@ -5183,7 +5185,7 @@ export class Engine {
     }
     const tried: CrowdCalendarTry = { on: this.today(), kept: done.kept, problem: done.kept > 0 ? null : (done.notes[0]?.replace(/^\d{4}-\d{2}: [^:]+: /, '') ?? null) }
     await this.putSetting('crowd_calendar_try', tried)
-    return done
+    return { ...done, problem: tried.problem }
   }
 
   // -- where home is (D24), and the household's planning settings
@@ -6745,7 +6747,7 @@ export class Engine {
    * week after that, one at a time with a pause between. Kept beside the
    * outlook, since it is the same calendar.
    */
-  async fillMeasuredCrowds(options: ParkFetchDeps & { pauseMs?: number } = {}): Promise<{ kept: number; pages: number; notes: string[] }> {
+  async fillMeasuredCrowds(options: ParkFetchDeps & { pauseMs?: number; onPage?: (pages: number, of: number) => void } = {}): Promise<{ kept: number; pages: number; notes: string[] }> {
     const destination: TripDestination = 'wdw'
     const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
     const today = this.today()
@@ -6758,11 +6760,17 @@ export class Engine {
       .where(and(eq(c.destination, destination), eq(c.source, OUTLOOK_SOURCE)))
       .groupBy(c.park, month)
     const universal = UNIVERSAL_PARKS.map((park) => ({ park, id: UNIVERSAL_PARK_IDS[park].queueTimes }))
-    for (const park of [...(await this.waitParks(fetchImpl, done.notes)), ...universal]) {
+    const parks = [...(await this.waitParks(fetchImpl, done.notes)), ...universal].map((park) => ({
+      park,
+      months: measuredMonthsToRead(today, new Map(read.filter((r) => r.park === park.park).map((r) => [r.month, r.on]))),
+    }))
+    const of = parks.reduce((sum, p) => sum + p.months.length, 0)
+    for (const { park, months } of parks) {
       const rows: ParsedCrowdLevel[] = []
-      for (const m of measuredMonthsToRead(today, new Map(read.filter((r) => r.park === park.park).map((r) => [r.month, r.on])))) {
+      for (const m of months) {
         if (done.pages > 0) await new Promise((resolve) => setTimeout(resolve, options.pauseMs ?? 1000))
         done.pages += 1
+        options.onPage?.(done.pages, of)
         try {
           const got = await fetchCrowdMonth(park, m, fetchImpl)
           if (got.reason) done.notes.push(`Past crowds, ${PARK_LABELS[park.park]}: ${got.reason}`)
@@ -6899,8 +6907,8 @@ export class Engine {
    * dates say nothing has ever arrived.
    */
   async parkDataArrived(destination: TripDestination = 'wdw'): Promise<ParkDataArrived> {
+    const c = crowdLevelsTable
     const newest = async (source: string) => {
-      const c = crowdLevelsTable
       const [row] = await this.db
         .select({ reaches: sql<string | null>`max(${c.date})::text`, fetchedOn: sql<string | null>`max(${c.fetchedOn})::text` })
         .from(c)
@@ -6909,7 +6917,7 @@ export class Engine {
     }
     const w = parkWeatherTable
     const h = parkHoursTable
-    const [[weather], [hours], outlook, calendar, [waits]] = await Promise.all([
+    const [[weather], [hours], outlook, calendar, [waits], [past]] = await Promise.all([
       this.db
         .select({ reaches: sql<string | null>`max(${w.date})::text`, fetchedOn: sql<string | null>`max(${w.fetchedOn})::text` })
         .from(w)
@@ -6921,6 +6929,10 @@ export class Engine {
       newest(OUTLOOK_SOURCE),
       newest('thrill_data'),
       this.db.select({ latest: sql<string | null>`max(${waitObservationsTable.observedAt})`, postings: count() }).from(waitObservationsTable),
+      this.db
+        .select({ from: sql<string | null>`min(${c.date})::text`, to: sql<string | null>`max(${c.date})::text`, parks: sql<number>`count(distinct ${c.park})::int` })
+        .from(c)
+        .where(and(eq(c.destination, destination), eq(c.source, OUTLOOK_SOURCE), sql`${c.fetchedOn} > ${c.date}`)),
     ])
     const tried = await this.getSetting<CrowdCalendarTry | null>('crowd_calendar_try', null)
     return {
@@ -6928,6 +6940,7 @@ export class Engine {
       weather: { reaches: weather?.reaches ?? null, fetchedOn: weather?.fetchedOn ?? null },
       hours: { reaches: hours?.reaches ?? null, fetchedOn: hours?.fetchedOn ?? null },
       outlook,
+      past: { from: past?.from ?? null, to: past?.to ?? null, parks: past?.parks ?? 0 },
       calendar,
       waits: { latest: waits?.latest ? new Date(waits.latest) : null, postings: waits?.postings ?? 0 },
     }

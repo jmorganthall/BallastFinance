@@ -25,6 +25,7 @@ import {
 } from '@/domain'
 import type { Engine } from '@/server/engine'
 import { checkForUpdatesNow, runningBuild } from '@/server/version'
+import { crowdRun, runCrowds } from '@/server/crowd-run'
 import { startDvcPull } from '@/server/dvc-pull-runner'
 import {
   callWatchtower,
@@ -2182,6 +2183,7 @@ const TRIPS_PAGE_OF: Record<string, string> = {
   '#night-cost': '/trips/data',
   '#dvc-api': '/trips/data',
   '#park-data': '/trips/data',
+  '#arrived': '/trips/data',
   '#school': '/trips/settings',
   '#home': '/trips/settings',
   '#figures': '/trips/settings',
@@ -2404,6 +2406,18 @@ export async function checkWaitsAction(formData: FormData): Promise<void> {
     query.set('checked', done.failed ? 'failed' : 'yes')
   }
   redirect(`/trips/${encodeURIComponent(String(formData.get('trip_id') ?? ''))}/today?${query}#waits`)
+}
+
+/** "Read them now" on Data collection: the past year's crowds and Thrill Data, in the background; the page follows along. */
+export async function readCrowdsNowAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  const { parkDataFetchEnabled } = await import('@/server/park-fetch')
+  const { tripFetchEnabled } = await import('@/server/trip-fetch')
+  const wanted = { past: parkDataFetchEnabled(), calendar: tripFetchEnabled() }
+  if (!wanted.past && !wanted.calendar) backToTrips('Looking things up is switched off on this machine (PARK_DATA_FETCH=off, TRIP_FETCH=off).', '', '#arrived')
+  // A press while one is going starts nothing: the page already shows it.
+  if (crowdRun()?.finishedAt !== null) void runCrowds(engine, wanted).catch((error) => console.error('[crowds] failed:', error))
+  backToTrips(null, '', '#arrived')
 }
 
 export async function refreshParkDataAction(formData: FormData): Promise<void> {

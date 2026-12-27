@@ -1210,8 +1210,7 @@ principles, and they are non-negotiable.
   (asked for by the household on Dec 27, 2026; not yet in the PRD).
   Queue-Times forecasts Disney's parks about three months out and does not
   forecast Universal's, but its calendar keeps how busy every park at both
-  resorts turned out to be. `Engine.fillMeasuredCrowds` (nightly, with the
-  weather) reads the past `MEASURED_MONTHS` (13) a page a park and month, one
+  resorts turned out to be. `Engine.fillMeasuredCrowds` reads the past `MEASURED_MONTHS` (13) a page a park and month, one
   a second: about 90 pages the first night, then only a month just ended or
   the one running, once a week. They are ordinary `queue_times` rows; one
   fetched after its date is what happened (`measuredLevels`), one before is
@@ -1228,9 +1227,14 @@ principles, and they are non-negotiable.
   at `UNIVERSAL_PACKED_LEVEL` (9) or more and is not a must do. It says a
   Universal ticket is needed and never uses up a Disney park day. How much
   each matters is in `trip_park_priorities` too (migration 0041), asked only
-  on a trip with Universal days. The Sunday crowd-calendar run keeps how its
-  last try went (`crowd_calendar_try`), and Data collection says why when it
-  brought nothing.
+  on a trip with Universal days. `src/server/crowd-run.ts` runs it and Thrill
+  Data's calendar in the background, one run at a time for the whole server:
+  at every start (so an update brings its data in about two minutes; what is
+  read is skipped), nightly, on Sunday for Thrill Data, and from the button on
+  Data collection, which follows along (`CrowdRun`, `crowdRunWords`). Each
+  Thrill Data address is asked once a run, a second apart (`politely`). How
+  the last try went is kept (`crowd_calendar_try`), and Data collection says
+  why when it brought nothing.
 - **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
   `/trips/[id]` too, and a form on those pages then saves but never leaves the
   page (Next 15.5, seen Dec 27, 2026). Each tab has its own, all exporting
@@ -1359,7 +1363,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1491 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1494 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

@@ -21,6 +21,7 @@ import {
 } from '@/server/digest'
 import { sendNotification } from '@/server/notifications'
 import { Engine } from '@/server/engine'
+import { runCrowds } from '@/server/crowd-run'
 import { runDvcPull } from '@/server/dvc-pull-runner'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
 import { checkWaits } from '@/server/wait-check'
@@ -170,9 +171,13 @@ async function refreshParkWeather(): Promise<void> {
   const done = await engine.refreshParkData({ parts: ['weather', 'outlook'] })
   for (const line of done.notes) console.error(`[cron:park-weather] ${line}`)
   console.log(`[cron:park-weather] stored ${done.weather} weather days and ${done.outlook} outlook park-days`)
-  const past = await engine.fillMeasuredCrowds()
-  for (const line of past.notes) console.error(`[cron:park-weather] ${line}`)
-  console.log(`[cron:park-weather] read ${past.pages} pages of past crowds, ${past.kept} park-days`)
+}
+
+/** Every night: the forecasts, then whatever of the past year's crowds is new. */
+async function refreshParkWeatherAndPast(): Promise<void> {
+  await refreshParkWeather()
+  const engine = await referenceEngine()
+  if (engine) await runCrowds(engine, { past: true, calendar: false })
 }
 
 async function refreshParkHours(): Promise<void> {
@@ -203,9 +208,7 @@ async function pollWaitsOnTrip(): Promise<void> {
 async function pullCrowdCalendars(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine) return
-  const done = await engine.pullAndKeepCrowds()
-  for (const line of done.notes) console.error(`[cron:crowd-calendars] ${line}`)
-  console.log(`[cron:crowd-calendars] kept ${done.kept} park-days across ${done.months.length} months`)
+  if ((await runCrowds(engine, { past: false, calendar: true })) === null) console.log('[cron:crowd-calendars] a read is already running; this one was not started')
 }
 
 /**
@@ -218,14 +221,25 @@ async function catchUpParkData(): Promise<void> {
   if (!engine) return
   const today = engine.today()
   const have = await engine.parkDataArrived()
+  /** One source that cannot be reached never keeps the next from being asked. */
+  const each = async (name: string, read: () => Promise<unknown>) => {
+    try {
+      await read()
+    } catch (error) {
+      console.error(`[cron:park-catch-up] ${name} failed:`, error)
+    }
+  }
   if (parkDataFetchEnabled()) {
     const on = (cronValue: string) => cronValue.trim().toLowerCase() !== 'off'
-    if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today)) await refreshParkWeather()
-    if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await refreshParkHours()
-    if (on(WAIT_POLL_CRON)) await pollWaits()
+    if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today)) await each('weather and outlook', refreshParkWeather)
+    if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await each('hours', refreshParkHours)
+    if (on(WAIT_POLL_CRON)) await each('waits', pollWaits)
   }
   const crowdsOn = tripFetchEnabled() && CROWD_CALENDAR_CRON.trim().toLowerCase() !== 'off'
-  if (crowdsOn && (have.calendar.fetchedOn === null || compareDates(today, have.calendar.fetchedOn) >= 7)) await pullCrowdCalendars()
+  // The past year's crowds are always looked at: a month already read is not asked for again.
+  const past = parkDataFetchEnabled() && PARK_WEATHER_CRON.trim().toLowerCase() !== 'off'
+  const calendar = crowdsOn && (have.calendar.fetchedOn === null || compareDates(today, have.calendar.fetchedOn) >= 7)
+  if (past || calendar) await runCrowds(engine, { past, calendar })
 }
 
 async function pullLodgingPrices(): Promise<void> {
@@ -269,7 +283,7 @@ export function startScheduler(): void {
   if (tasks.length > 0) return // already started
 
   if (parkDataFetchEnabled()) {
-    schedule(PARK_WEATHER_CRON, 'park-weather', refreshParkWeather)
+    schedule(PARK_WEATHER_CRON, 'park-weather', refreshParkWeatherAndPast)
     schedule(PARK_HOURS_CRON, 'park-hours', refreshParkHours)
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
     schedule(TRIP_WAIT_POLL_CRON, 'trip-wait-poll', pollWaitsOnTrip)
