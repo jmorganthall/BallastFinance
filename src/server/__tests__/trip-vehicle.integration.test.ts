@@ -1,6 +1,6 @@
 /**
  * A trip's car is one of the household's vehicles (D67). Miles per gallon is
- * stated once, on the vehicle under What could we buy?, city and highway
+ * stated once, on the vehicle (the Vehicles page), city and highway
  * apart; every open trip that drives it prices its fuel from it, and a better
  * figure there reprices those trips. A figure typed on a trip before D67 is
  * kept until a vehicle is picked.
@@ -116,7 +116,7 @@ describeDb('the trip drives a vehicle', () => {
 
     // Neither: the line waits, and says where to fill it in.
     await engine.updateAsset(van.id, { cityMpg: null })
-    expect(await fuelOf(trip.id)).toMatchObject({ unitAmountCents: 0, source: 'typed', note: 'Add miles per gallon to Minivan under What could we buy? to fill this in' })
+    expect(await fuelOf(trip.id)).toMatchObject({ unitAmountCents: 0, source: 'typed', note: 'Add miles per gallon to Minivan on the Vehicles page to fill this in' })
     await engine.updateAsset(van.id, { cityMpg: 19, highwayMpg: 27 })
     expect(await fuelOf(trip.id)).toMatchObject({ unitAmountCents: 25_100, source: 'fetched' })
 
@@ -128,6 +128,33 @@ describeDb('the trip drives a vehicle', () => {
 
     // The vehicle stays a vehicle while a trip drives it.
     await expect(engine.updateAsset(van.id, { kind: 'home' })).rejects.toThrow('stays a vehicle')
+  })
+
+  it('the Vehicles page ties a loan and a trip to a car, and changes no equity figure', async () => {
+    const car = await engine.createAsset({ name: 'Expedition', kind: 'vehicle', valueCents: 4_000_000, cityMpg: 16, highwayMpg: 22 })
+    const loan = await engine.createDebt({
+      name: 'Expedition loan',
+      category: 'auto',
+      balanceCents: 2_500_000,
+      aprBasisPoints: 600,
+      minPaymentRule: { type: 'fixed', amountCents: 60_000 },
+    })
+    const trip = await engine.createTrip({ name: 'February', startDate: '2027-02-10', endDate: '2027-02-16', travelers, car: { pick: 'none' } })
+    expect((await engine.vehicles()).waitingLoans.map((d) => d.id)).toContain(loan.id)
+
+    await engine.linkDebtToAsset(loan.id, car.id)
+    await engine.setTripVehicle(trip.id, car.id)
+    const view = await engine.reading((e) => e.vehicles())
+    const row = view.owned.find((r) => r.equity.asset.id === car.id)!
+    expect(row.equity.debts.map((d) => d.id)).toEqual([loan.id])
+    expect(row.trips.map((t) => t.id)).toEqual([trip.id])
+    expect(row.equity).toEqual((await engine.nextHome()).position.assets.find((r) => r.asset.id === car.id))
+    expect((await engine.tripView(trip.id))!.trip.car).toEqual({ source: 'vehicle', vehicleId: car.id, seats: 5 })
+
+    await expect(other.setTripVehicle(trip.id, car.id)).rejects.toThrow('No such trip')
+    await engine.setTripVehicle(trip.id, null)
+    expect((await engine.tripView(trip.id))!.trip.car).toBeNull()
+    await db.delete(schema.debts).where(eq(schema.debts.id, loan.id))
   })
 
   it('refuses a home, or another household\'s vehicle, as the car', async () => {

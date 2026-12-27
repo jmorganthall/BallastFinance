@@ -1,7 +1,7 @@
 /**
  * Which car the trip drives (D67): one of the household's vehicles, whose
  * stated miles per gallon prices the fuel, or none. Miles per gallon is never
- * typed here; it lives on the vehicle under What could we buy?, so a better
+ * typed here; it lives on the vehicle on the Vehicles page, so a better
  * figure there reprices every trip that drives it. An older trip that had a
  * figure typed on it is offered "keep" until a vehicle is picked.
  */
@@ -36,16 +36,16 @@ export function CarFields({ options, car, seats }: { options: TripCarOption[]; c
         {noVehicles ? (
           <>
             Miles per gallon comes from your vehicle.{' '}
-            <Link href="/debts/equity" className="text-[var(--color-accent)] underline">
-              Add your car under What could we buy?
+            <Link href="/vehicles" className="text-[var(--color-accent)] underline">
+              Add your car on the Vehicles page
             </Link>{' '}
             and pick it here to price the drive.
           </>
         ) : (
           <>
-            Miles per gallon comes from the vehicle, under{' '}
-            <Link href="/debts/equity" className="text-[var(--color-accent)] underline">
-              What could we buy?
+            Miles per gallon comes from the vehicle, on the{' '}
+            <Link href="/vehicles" className="text-[var(--color-accent)] underline">
+              Vehicles page
             </Link>
             . The drive is priced at its highway figure.
           </>

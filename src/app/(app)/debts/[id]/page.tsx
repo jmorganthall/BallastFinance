@@ -23,6 +23,7 @@ import { requireEngine } from '@/server/session'
 import { Card, Hint, humanDate, Money, PageHeader, Pill, Problem, When } from '@/components/ui'
 import { BalanceChart, PaymentSplitChart } from '@/components/debt-charts'
 import { DebtEditor } from './debt-editor'
+import { LoanVehicle } from './loan-vehicle'
 import { confirmDebtPaymentAction, removeDebtAction, setSimplifiNamesAction } from '@/server/actions'
 import {
   annualFeeFor,
@@ -77,11 +78,11 @@ export default async function DebtPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ extra?: string; once?: string; saved?: string; error?: string; edit?: string; paid?: string; pay_error?: string }>
+  searchParams: Promise<{ extra?: string; once?: string; saved?: string; error?: string; edit?: string; paid?: string; pay_error?: string; vehicle_error?: string; vehicle_saved?: string }>
 }) {
-  const [{ id }, { extra, once, saved, error, edit, paid, pay_error: payError }] = await Promise.all([params, searchParams])
+  const [{ id }, { extra, once, saved, error, edit, paid, pay_error: payError, vehicle_error: vehicleError, vehicle_saved: vehicleSaved }] = await Promise.all([params, searchParams])
   const { engine } = await requireEngine()
-  const [debts, debtState, ladder, history, targets, annualFees, fees] = await engine.reading((e) =>
+  const [debts, debtState, ladder, history, targets, annualFees, fees, assets] = await engine.reading((e) =>
     Promise.all([
       e.listDebts(),
       e.debtStatuses(),
@@ -90,6 +91,7 @@ export default async function DebtPage({
       e.simplifiTargets(),
       e.annualFees(),
       e.annualFeeSetup(),
+      e.listAssets(),
     ]),
   )
   const simplifiNames = targets.find((t) => t.kind === 'debt' && t.id === id)?.simplifiNames ?? []
@@ -356,6 +358,9 @@ export default async function DebtPage({
           ) : null}
         </Card>
       )}
+
+      {/* A car loan: the vehicle it is on, or the way to say so. */}
+      {debt.category === 'auto' ? <LoanVehicle debt={debt} assets={assets} error={vehicleError} saved={vehicleSaved !== undefined} /> : null}
 
       {/* When it is gone. */}
       <section className="mb-4">
