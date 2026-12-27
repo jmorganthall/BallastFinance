@@ -13,6 +13,11 @@
  * - Live waits: Queue-Times, polled every few minutes. Their data appears
  *   with "Powered by Queue-Times.com" wherever it is shown.
  *
+ * - Dining: SupaPark's public tools, how hard each Disney World restaurant is
+ *   to book and when given-up tables appear. Free with its name and a link
+ *   shown. One tool needs the household's own key, which is optional: a
+ *   table alert, asked for by a press (watchForTable).
+ *
  * DVC availability stays where D26 put it (trip-fetch.ts); there is no
  * second source here.
  *
@@ -28,6 +33,8 @@
  */
 
 import {
+  supaParkRefusal,
+  SUPAPARK_PARKS,
   DESTINATIONS,
   addDays,
   monthOf,
@@ -244,4 +251,66 @@ export async function fetchQueueTimesParks(
 
 export async function fetchQueueTimesWaits(park: ResolvedPark, fetchImpl: typeof fetch = fetch): Promise<Parsed<WaitObservation>> {
   return parseQueueTimesWaits(await getJson(queueTimesWaitsUrl(park.id), fetchImpl, 'The wait service'), { parkId: park.id, parkName: park.name })
+}
+
+// ---------------------------------------------------------------- dining
+
+export const SUPAPARK_TOOLS_URL = 'https://supapark.com/api/agent/tools'
+
+/** The most each tool takes: how many restaurants one answer may list. */
+const SUPAPARK_MOST = { get_hardest_dining_reservations: 25, get_dining_drop_odds: 50 } as const
+
+/**
+ * Every address the dining figures come from: both tools for all of Walt
+ * Disney World, which is where the hotels and Disney Springs are, and for
+ * each park, because the list for everywhere stops at the hardest few.
+ */
+export function supaParkDiningUrls(): { hardest: string[]; openings: string[] } {
+  const urls = (tool: keyof typeof SUPAPARK_MOST) =>
+    [null, ...Object.values(SUPAPARK_PARKS)].map((p) => `${SUPAPARK_TOOLS_URL}/${tool}?${new URLSearchParams({ ...(p ? { park: p.asked } : {}), limit: String(SUPAPARK_MOST[tool]) })}`)
+  return { hardest: urls('get_hardest_dining_reservations'), openings: urls('get_dining_drop_odds') }
+}
+
+/** One of SupaPark's answers, as it came. */
+export async function fetchSupaPark(url: string, fetchImpl: typeof fetch = fetch): Promise<unknown> {
+  return getJson(url, fetchImpl, 'SupaPark')
+}
+
+/**
+ * The household's own free SupaPark key, if they put one in the environment.
+ * Nothing needs it: it only adds "Watch for a table". It is read for the one
+ * call, never stored, shown or logged. The key for SupaPark's Gold plan is a
+ * different one (spk_live_) for a different address, so it is not taken.
+ */
+export function supaParkKey(env: Record<string, string | undefined> = process.env): string | null {
+  const key = env.SUPAPARK_KEY?.trim() ?? ''
+  return key.startsWith('sp_') ? key : null
+}
+
+/**
+ * Ask SupaPark to alert the family when a table opens: its documented
+ * watch_dining tool, which adds a watch to their SupaPark account. Only ever
+ * called when a person presses the button. Null when it was taken; otherwise
+ * why not, in SupaPark's words when it gives any.
+ */
+export async function watchForTable(
+  ask: { restaurant: string; date: CivilDate; partySize: number },
+  key: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  let response: Response
+  try {
+    response = await fetchImpl(`${SUPAPARK_TOOLS_URL}/watch_dining`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(20_000),
+      headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': userAgent(), authorization: `Bearer ${key}` },
+      body: JSON.stringify({ restaurant: ask.restaurant, date: ask.date, party_size: ask.partySize }),
+    })
+  } catch {
+    return 'SupaPark could not be reached, so check your watches there before trying again.'
+  }
+  if (response.ok) return null
+  if (response.status === 401) return 'SupaPark did not accept the key. Check SUPAPARK_KEY.'
+  const said = supaParkRefusal(await response.json().catch(() => null))
+  return said ? `SupaPark said: ${said}` : `SupaPark answered ${response.status}.`
 }

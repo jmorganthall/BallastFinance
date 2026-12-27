@@ -318,6 +318,10 @@ export default async function SettleParksPage({ params, searchParams }: { params
         <Link href={`/trips/${trip.id}`} className="text-[var(--color-accent)] underline underline-offset-4">
           The whole trip
         </Link>
+        {' · '}
+        <Link href={`/trips/${trip.id}/dining`} className="text-[var(--color-accent)] underline underline-offset-4">
+          Where to eat each day
+        </Link>
       </p>
       {!trip.lockedOn && editable ? (
         <p className="mb-4 text-sm">

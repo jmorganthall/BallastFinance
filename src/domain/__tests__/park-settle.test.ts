@@ -134,7 +134,8 @@ describe('when booking opens', () => {
     expect(ask(days, { lightningLane: 'none' })).toBeUndefined()
     expect(ask(days, {}, '2027-07-01')).toBeUndefined()
     expect(taskHref({ key: SETTLE_PARKS_KEY, tripId: 't' })).toBe('/trips/t/parks')
-    expect(taskHref({ key: 'dining', tripId: 't' })).toBe('/trips/t#to-do')
+    expect(taskHref({ key: 'dining', tripId: 't' })).toBe('/trips/t/dining')
+    expect(taskHref({ key: 'tickets', tripId: 't' })).toBe('/trips/t#to-do')
   })
 })
 

@@ -531,6 +531,16 @@ import {
   type SimplifiPaste,
   type SimplifiRow,
   type SimplifiTarget,
+  diningDays,
+  diningTables,
+  DINING_READ_EVERY_DAYS,
+  DINING_SOURCE,
+  needsPark,
+  parseHardestTables,
+  parseTableOpenings,
+  type DiningTable,
+  type DiningView,
+  type Parsed,
 } from '@/domain'
 import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, politely, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
 import {
@@ -544,6 +554,8 @@ import {
   fetchThemeParksChildren,
   fetchThemeParksHours,
   HOURS_DAYS_AHEAD,
+  fetchSupaPark,
+  supaParkDiningUrls,
 } from '@/server/park-fetch'
 
 /** What a Done on This week did (D62). */
@@ -4897,6 +4909,107 @@ export class Engine {
       parkDays: facts.parkDays ?? null,
       universal: universalDays(days, stays, busyness, facts.hours),
     }
+  }
+
+  /**
+   * The dining page: each day still to come with its parks' restaurants, how
+   * hard they are to book and when a table tends to come back, read again
+   * from SupaPark's newest answers kept raw. Only reads. Null when no such
+   * trip.
+   */
+  async diningView(tripId: Id): Promise<DiningView | null> {
+    const trip = (await this.listTrips()).find((t) => t.id === tripId)
+    if (!trip) return null
+    const [days, variants, reservations, stays, kept] = await Promise.all([
+      this.daysOf(this.db, tripId),
+      this.variantsWithLines(tripId),
+      this.reservationsOf(this.db, tripId),
+      this.staysOf(this.db, tripId),
+      this.keptDining(),
+    ])
+    return {
+      trip,
+      days: diningDays({
+        trip,
+        choices: planningVariant(trip, variants)?.choices ?? null,
+        days,
+        stays: bookedStays(trip, stays),
+        reservations,
+        tables: kept.tables,
+        undecided: needsPark,
+        today: this.today(),
+      }),
+      readOn: kept.readOn,
+      problems: kept.problems,
+    }
+  }
+
+  /** SupaPark's newest kept answer for each address, read by the domain's parsers. */
+  private async keptDining(): Promise<{ tables: DiningTable[]; readOn: CivilDate | null; problems: string[] }> {
+    const p = sourcePullsTable
+    const urls = supaParkDiningUrls()
+    const rows = await this.db
+      .selectDistinctOn([p.url], { url: p.url, body: p.body, pulledOn: p.pulledOn })
+      .from(p)
+      .where(and(eq(p.source, DINING_SOURCE), inArray(p.url, [...urls.hardest, ...urls.openings])))
+      .orderBy(p.url, desc(p.pulledOn), desc(p.createdAt))
+    const problems = new Set<string>()
+    const read = <T>(wanted: readonly string[], parse: (json: unknown) => Parsed<T>): T[] =>
+      wanted.flatMap((url) => {
+        const row = rows.find((r) => r.url === url)
+        if (!row) return []
+        let json: unknown = null
+        try {
+          json = JSON.parse(row.body)
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error
+        }
+        const got = parse(json)
+        if (got.reason) problems.add(got.reason)
+        return got.rows
+      })
+    return {
+      tables: diningTables(read(urls.hardest, parseHardestTables), read(urls.openings, parseTableOpenings)),
+      // The oldest of them: the page never says a figure is newer than it is.
+      readOn: rows.map((r) => r.pulledOn).sort()[0] ?? null,
+      problems: [...problems],
+    }
+  }
+
+  /**
+   * Ask SupaPark for its dining figures and keep the answers raw, a second
+   * apart. Unless told to, it asks nothing while no trip is coming up or the
+   * last read is recent: the figures cover a month or two, and every answer
+   * is kept. The first refusal stops it.
+   */
+  async refreshDining(options: { fetchImpl?: typeof fetch; pauseMs?: number; now?: boolean } = {}): Promise<{ asked: number; problem: string | null }> {
+    const today = this.today()
+    if (!options.now) {
+      const [coming] = await this.db
+        .select({ id: tripsTable.id })
+        .from(tripsTable)
+        .where(and(isNull(tripsTable.retiredAt), eq(tripsTable.destination, 'wdw'), gte(tripsTable.endDate, today)))
+        .limit(1)
+      if (!coming) return { asked: 0, problem: null }
+    }
+    const urls = supaParkDiningUrls()
+    const all = [...urls.hardest, ...urls.openings]
+    const since = options.now ? today : addDays(today, 1 - DINING_READ_EVERY_DAYS)
+    const fresh = await this.db
+      .selectDistinct({ url: sourcePullsTable.url })
+      .from(sourcePullsTable)
+      .where(and(eq(sourcePullsTable.source, DINING_SOURCE), inArray(sourcePullsTable.url, all), gte(sourcePullsTable.pulledOn, since)))
+    const fetchImpl = politely(this.keepingRaw(options.fetchImpl ?? fetch), options.pauseMs ?? 1000)
+    let asked = 0
+    for (const url of all.filter((u) => !fresh.some((f) => f.url === u))) {
+      try {
+        await fetchSupaPark(url, fetchImpl)
+        asked++
+      } catch (error) {
+        return { asked, problem: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    return { asked, problem: null }
   }
 
   /** How much each park matters on this trip; one nobody has said is one they would like. */

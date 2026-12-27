@@ -24,6 +24,7 @@ import { Engine } from '@/server/engine'
 import { runCrowds } from '@/server/crowd-run'
 import { runDvcPull } from '@/server/dvc-pull-runner'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
+import { checkDining } from '@/server/dining-check'
 import { checkWaits } from '@/server/wait-check'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
 import { tripFetchEnabled } from '@/server/trip-fetch'
@@ -60,6 +61,8 @@ const MARKET_RATE_CRON = process.env.MARKET_RATE_CRON ?? '0 9 * * *'
 const PARK_WEATHER_CRON = process.env.PARK_WEATHER_CRON ?? '15 3 * * *'
 const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
 const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/30 7-23 * * *'
+/** Looked at each night, read every few days, and only while a trip is coming up (Engine.refreshDining). */
+const DINING_CRON = process.env.DINING_CRON ?? '30 3 * * *'
 /** 6 AM to midnight Central is 7 AM to 1 AM at the parks: early entry to the last extended evening. */
 const TRIP_WAIT_POLL_CRON = process.env.TRIP_WAIT_POLL_CRON ?? '*/5 6-23 * * *'
 /**
@@ -205,6 +208,15 @@ async function pollWaitsOnTrip(): Promise<void> {
   if (onTrip) await pollWaits()
 }
 
+/** How hard each restaurant is to book, every few days while a trip is coming up; the engine decides whether it is time. */
+async function refreshDining(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await checkDining(engine)
+  if (done.problem) console.error(`[cron:dining] ${done.problem}`)
+  if (done.asked > 0) console.log(`[cron:dining] read ${done.asked} pages from SupaPark`)
+}
+
 async function pullCrowdCalendars(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine) return
@@ -234,6 +246,7 @@ async function catchUpParkData(): Promise<void> {
     if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today)) await each('weather and outlook', refreshParkWeather)
     if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await each('hours', refreshParkHours)
     if (on(WAIT_POLL_CRON)) await each('waits', pollWaits)
+    if (on(DINING_CRON)) await each('dining', refreshDining)
   }
   const crowdsOn = tripFetchEnabled() && CROWD_CALENDAR_CRON.trim().toLowerCase() !== 'off'
   // The past year's crowds are always looked at: a month already read is not asked for again.
@@ -287,6 +300,7 @@ export function startScheduler(): void {
     schedule(PARK_HOURS_CRON, 'park-hours', refreshParkHours)
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
     schedule(TRIP_WAIT_POLL_CRON, 'trip-wait-poll', pollWaitsOnTrip)
+    schedule(DINING_CRON, 'dining', refreshDining)
   }
 
   if (tripFetchEnabled()) schedule(CROWD_CALENDAR_CRON, 'crowd-calendars', pullCrowdCalendars)
