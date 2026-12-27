@@ -108,6 +108,19 @@ describeDb('settling the parks', () => {
     await db.delete(schema.households).where(eq(schema.households.id, neighbour!.id))
   })
 
+  it('moves a park to another day, leaving the first open again, or with its other park', async () => {
+    const trip = await engine.createTrip({ name: 'Moving', startDate: '2027-04-07', endDate: '2027-04-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
+    const on = async (date: string) => (await engine.listTripDays(trip.id)).find((d) => d.date === date)!
+    const [a, b] = [(await on('2027-04-08')).id, (await on('2027-04-09')).id]
+    await engine.pickDayPark(trip.id, a, 'epcot', 'only', 'magic_kingdom')
+    await engine.moveDayPark(trip.id, 'epcot', a, b)
+    expect([dayParks(await on('2027-04-08')), dayParks(await on('2027-04-09'))]).toEqual([['magic_kingdom'], ['epcot']])
+    await engine.moveDayPark(trip.id, 'magic_kingdom', a, b)
+    expect((await on('2027-04-08')).plan.parkChosen).toBe(false)
+    expect(dayParks(await on('2027-04-09'))).toEqual(['magic_kingdom'])
+    await expect(engine.moveDayPark(trip.id, 'epcot', a, b)).rejects.toThrow(/not on Apr 8 any more/)
+  })
+
   it('adding a second park says the trip has Park Hopper; a no refuses it, and handing the day back clears it', async () => {
     const trip = await engine.createTrip({ name: 'Hopping', startDate: '2027-04-07', endDate: '2027-04-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
     const day = async () => (await engine.listTripDays(trip.id)).find((d) => d.date === '2027-04-08')!

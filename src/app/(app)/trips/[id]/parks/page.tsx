@@ -192,7 +192,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
         <p className={soft}>A must do always gets a day, and gets any second day first. Crowds, weather and hours decide which day. A park you skip is never planned.</p>
         <form action={saveParkPrioritiesAction} className="mt-2">
           <input type="hidden" name="trip_id" value={trip.id} />
-          <label className="block text-sm font-medium">
+          <label id="park-days" className="block scroll-mt-4 text-sm font-medium">
             Days in a Disney park
             <input type="hidden" name="park_days_was" value={parkDaysField(view.parkDays)} />
             <input name="park_days" type="number" inputMode="numeric" min={0} max={view.comparison.length} defaultValue={parkDaysField(view.parkDays)} disabled={!editable} placeholder="every open day" className={`${input} sm:max-w-40`} />

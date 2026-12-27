@@ -1206,7 +1206,10 @@ principles, and they are non-negotiable.
   stays put while a person picks (data, dates, hotels and how much each park
   matters still move it). "Going by what you've picked so far" on each open
   day is the ordinary `planParkDays`, with `differs` saying in a sentence why
-  it is not the first. The person's own picks are solid accent; anything
+  it is not the first. A day left without a park says the park days are used
+  up, never that it is a worse day: picks use them whatever the crowds say.
+  When it beats a picked day by `BETTER_DAY_LEVELS` (2) or more the advice is
+  to move that park here (`ParkMove`, `Engine.moveDayPark`), each pick once. The person's own picks are solid accent; anything
   Ballast would do is dashed. A day's first park is `trip_days.park`; any
   after it are `trip_days.plan.alsoParks` (plan JSON, no migration), always
   read through `dayParks(day)`. More than one needs Park Hopper, which is
@@ -1428,7 +1431,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1520 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1525 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

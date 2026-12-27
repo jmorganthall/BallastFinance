@@ -87,6 +87,33 @@ describe('around the picks', () => {
   })
 })
 
+describe('a day left without a park', () => {
+  const at = (n: number, levels: number[], source = 'parky') => PARKS.map((park, i): CrowdLevel => ({ destination: 'wdw', date: `2027-02-0${n}`, park, level: levels[i]!, source, fetchedOn: TODAY }))
+  // Josh's own days: Jan 2, 3 and 5, 2027, with the quiet one left over.
+  const levels = [...at(2, [9, 9, 8, 9]), ...at(3, [9, 8, 5, 9]), ...at(4, [5, 4, 2, 3])]
+  const days = [day(1, 'travel'), mine(2, 'hollywood_studios'), mine(3, 'magic_kingdom'), day(4), day(5, 'travel')]
+  const over = (more: Partial<ParkDayPlanInput> = {}) => input(days, { parkDays: 2, busyness: { crowdLevels: levels }, ...more })
+
+  it('says the park days ran out, never that it is a worse day, and names the picked day it beats', () => {
+    const left = planParkDays(over()).assignments.find((a) => a.dayId === 'd4')!
+    expect(left.reasons).toEqual(['this trip has 2 Disney park days, all on other days', 'the quietest park is at 2 that day'])
+    expect(adviceFor(over()).days.d4!.better).toEqual({ park: 'hollywood_studios', fromDayId: 'd2', from: '2027-02-02', why: "it's at 2 for how busy here, against 8 on Tue Feb 2" })
+    // Two leftover days never both take the same pick.
+    const two = [day(1, 'travel'), mine(2, 'hollywood_studios'), day(4), day(5), day(6, 'travel')]
+    const got = adviceFor(input(two, { parkDays: 1, busyness: { crowdLevels: [...levels, ...at(5, [5, 4, 3, 3])] } })).days
+    expect([got.d4!.better?.park, got.d5!.better]).toEqual(['hollywood_studios', null])
+  })
+
+  it('claims no better day where there is none, where it is wet, or where a Lightning Lane holds the other', () => {
+    expect(adviceFor(over({ busyness: { crowdLevels: [...levels.slice(0, 8), ...at(4, [9, 9, 7, 9])] } })).days.d4!.better).toBeNull()
+    expect(adviceFor(over({ weather: [{ destination: 'wdw', date: '2027-02-04', horizon: 'forecast', highF: 70, lowF: 50, precipChance: 90, source: 'open_meteo', fetchedOn: TODAY }] })).days.d4!.better).toBeNull()
+    const lane = (n: number, park: TripPark): TripReservation => ({ id: `r${n}`, tripId: 't', date: `2027-02-0${n}`, time: null, kind: 'lightning_lane', name: 'Multi Pass', park, confirmation: null, party: 2, perPersonCents: null, lineId: null, note: null })
+    expect(adviceFor(over({ reservations: [lane(2, 'hollywood_studios'), lane(3, 'magic_kingdom')] })).days.d4!.better).toBeNull()
+    // A day that has a park of its own is not a leftover.
+    expect(adviceFor(over({ parkDays: 3 })).days.d4!.better).toBeNull()
+  })
+})
+
 describe('more than one park in a day', () => {
   it('counts as one park day, and both parks as visited', () => {
     const plan = planParkDays(input(swap(mine(2, 'magic_kingdom', ['epcot'])), { parkDays: 3 }))

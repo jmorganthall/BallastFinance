@@ -4874,6 +4874,14 @@ export class Engine {
     await this.updateTripDay(tripId, dayId, then ? dayWithBoth(day, park, then) : dayWithPick(day, park, how))
   }
 
+  /** "Yes, move it": a park off the day it was picked for and onto another. A day left with no other park is open again. */
+  async moveDayPark(tripId: Id, park: TripPark, fromDayId: Id, toDayId: Id): Promise<void> {
+    const from = await this.dayInTrip(this.db, tripId, fromDayId)
+    if (!dayParks(from).includes(park)) throw new EngineError(`${PARK_LABELS[park]} is not on ${shortDate(from.date)} any more. Have another look.`)
+    await this.updateTripDay(tripId, fromDayId, dayParks(from).length > 1 ? dayWithPick(from, park, 'drop') : { park: 'rest', plan: { parkChosen: false } })
+    await this.pickDayPark(tripId, toDayId, park, 'only')
+  }
+
   /** Whether this trip has Park Hopper: priced on the trip, or what the household usually buys for the people going. */
   async tripHopper(tripId: Id): Promise<TripHopper> {
     const trip = await this.tripInHousehold(this.db, tripId)

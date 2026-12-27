@@ -10,6 +10,7 @@ import {
   crowdWord,
   dayParksWords,
   hourWords,
+  isDayOff,
   isThemePark,
   isUniversalPark,
   mayAddParks,
@@ -31,7 +32,7 @@ import {
   type TripStay,
   type VersusPlan,
 } from '@/domain'
-import { bookedLightningLaneAction, letPlanChooseDayAction, pickParkAction, removeReservationAction } from '@/server/actions'
+import { bookedLightningLaneAction, letPlanChooseDayAction, moveParkAction, pickParkAction, removeReservationAction } from '@/server/actions'
 import { clockWords } from '../../park-calendar'
 import { input, smallButton } from '../../shared'
 
@@ -50,7 +51,7 @@ function Verdict({ versus, crowdsKnown }: { versus: VersusPlan; crowdsKnown: boo
     case 'skipped':
       return <>you said skip</>
     case 'enough':
-      return <>all your park days are already picked</>
+      return null
     case 'repeat':
       return <>a second day before every park has had one</>
     case 'other': {
@@ -120,7 +121,7 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
           )}
           {!on.hours ? ' · hours not known' : on.open ? ` · ${hourWords(on.hours.opens)} to ${hourWords(on.hours.closes)}` : ' · closed'}
         </p>
-        {on.versus && on.versus.kind !== 'closed' ? (
+        {on.versus && on.versus.kind !== 'closed' && on.versus.kind !== 'enough' ? (
           <p className={fine}>
             <Verdict versus={on.versus} crowdsKnown={on.busyness !== null} />
           </p>
@@ -262,6 +263,28 @@ export function DayCard({
       {day.proposed ? (
         <div className="mt-2 rounded-lg border border-dashed border-[var(--color-ahead)] px-3 py-2 text-sm">
           <p className={fine}>{picked > 0 ? "Going by what you've picked so far, here's what I'd do here" : "Here's what I'd do here"}</p>
+          {advice.better ? (
+            <>
+              <div className="flex items-center gap-3">
+                <p className="min-w-0 flex-1 font-medium">
+                  Move {PARK_LABELS[advice.better.park]} here from {dayName(advice.better.from)}
+                </p>
+                {editable ? (
+                  <form action={moveParkAction} className="shrink-0">
+                    <input type="hidden" name="trip_id" value={tripId} />
+                    <input type="hidden" name="day_id" value={day.dayId} />
+                    <input type="hidden" name="from_day_id" value={advice.better.fromDayId} />
+                    <input type="hidden" name="park" value={advice.better.park} />
+                    <button type="submit" className={`${smallButton} min-h-11`}>
+                      Yes, move it
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+              <p className={fine}>{advice.better.why}</p>
+              <p className={`mt-2 border-t border-dashed border-[var(--color-line)] pt-2 ${fine}`}>If you keep your picks as they are</p>
+            </>
+          ) : null}
           <div className="flex items-center gap-3">
             <p className="min-w-0 flex-1 font-medium">{PARK_LABELS[day.proposed.park]}</p>
             {editable && !settled ? (
@@ -271,8 +294,17 @@ export function DayCard({
             ) : null}
           </div>
           <p className={fine}>{day.proposed.reasons.join(', ')}</p>
+          {editable && isDayOff(day.proposed.park) && day.parks.some((p) => p.versus) ? (
+            <p className="mt-1 text-xs">
+              Going to a park anyway? Pick it below, or{' '}
+              <a href="#park-days" className="text-[var(--color-accent)] underline underline-offset-4">
+                change how many Disney days
+              </a>
+              .
+            </p>
+          ) : null}
           {!settled && !day.undecided ? <p className="mt-1 text-xs">The day is set to {PARK_LABELS[day.current]} from an earlier plan. You haven&apos;t picked it yourself.</p> : null}
-          {advice.differs ? <p className="mt-1 text-xs">{advice.differs}</p> : null}
+          {advice.differs && !advice.better ? <p className="mt-1 text-xs">{advice.differs}</p> : null}
           {advice.hop ? (
             <div className="mt-2 border-t border-dashed border-[var(--color-line)] pt-2">
               <HopLine hop={advice.hop} />

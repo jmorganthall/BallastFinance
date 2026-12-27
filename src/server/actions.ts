@@ -1972,6 +1972,20 @@ export async function pickParkAction(formData: FormData): Promise<void> {
   backToParks(tripId, done.message, `#day-${dayId}`)
 }
 
+/** "Yes, move it" on the parks page. */
+export async function moveParkAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const dayId = String(formData.get('day_id'))
+  const done = await tripRefusalOf(async () => {
+    const park = THEME_PARKS.find((p) => p === formData.get('park'))
+    if (!park) throw new TripPlanError('Pick a park to move.')
+    await engine.moveDayPark(tripId, park, String(formData.get('from_day_id')), dayId)
+  })
+  backToParks(tripId, done.message, `#day-${dayId}`)
+}
+
 /** "Do you have Park Hopper?" on the parks page, for this trip. */
 export async function setTripParkHopperAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()

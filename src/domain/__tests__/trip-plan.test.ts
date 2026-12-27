@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   bookingTimeline,
+  busynessStep,
   candidateWeeks,
   comingUpTasks,
   crowdFreshness,
@@ -49,7 +50,7 @@ import {
   monthPageName,
   laidOutParkDays,
 } from '../trip-plan'
-import { busynessStep, type ParkWeather, type WeatherHorizon } from '../park-data'
+import { type ParkWeather, type WeatherHorizon } from '../park-data'
 import { wayLodging, type NightGrid } from '../night-cost'
 import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, withLaidOutParkDays, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
 
@@ -293,7 +294,7 @@ describe('how busy', () => {
   it('a level older than 30 days is stale; words for the numbers', () => {
     expect(crowdFreshness({ fetchedOn: '2026-08-26' }, TODAY)).toEqual({ ageDays: 30, stale: false })
     expect(crowdFreshness({ fetchedOn: '2026-08-25' }, TODAY)).toEqual({ ageDays: 31, stale: true })
-    expect([1, 3, 4, 6, 7, 8, 9, 10].map(crowdWord)).toEqual(['quiet', 'quiet', 'moderate', 'moderate', 'busy', 'busy', 'packed', 'packed'])
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(crowdWord)).toEqual(['very quiet', 'very quiet', 'quiet', 'quiet', 'moderate', 'moderate', 'busy', 'busy', 'packed', 'packed'])
   })
 
   it('a pull is summarised park by park', () => {

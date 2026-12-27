@@ -20,7 +20,7 @@
 import { compareDates, type CivilDate } from './dates'
 import type { Id } from './types'
 import type { Person, TripTraveler } from './person'
-import { DEFAULT_PARK_PRIORITIES, hourWords, isThemePark, lockedPark, planParkDays, type ParkDayAssignment, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkOnDay, type ParkPriorities, type ThemePark } from './park-day-plan'
+import { DEFAULT_PARK_PRIORITIES, hourWords, isDayOff, isThemePark, lockedPark, planParkDays, RAIN_THRESHOLD_PERCENT, type ParkDayAssignment, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkOnDay, type ParkPriorities, type ThemePark } from './park-day-plan'
 import { hopsFor, type TripAddOns } from './trip-party'
 import { PARK_HOPPER_LINE_LABEL, type TripLine } from './trip'
 import { dayParks, dayParksWords, PARK_LABELS, shortDate, TripPlanError, weekdayName, type DayPlanNotes, type TripDay, type TripPark } from './trip-plan'
@@ -201,6 +201,8 @@ export interface OnMyOwnDay extends Pick<ParkDayAssignment, 'dayId' | 'date' | '
 }
 
 export interface DayAdvice {
+  /** This day is left over, and yet better for a park than the day they picked for it: what Ballast would move here. */
+  better: ParkMove | null
   /** Why this day's advice is not what Ballast would do on its own; null when it is. */
   differs: string | null
   /** With Park Hopper: where to go on to from the park picked or proposed; null once the day has a second park. */
@@ -217,7 +219,50 @@ export interface ParkAdvice {
 }
 
 /** What there is to say about one day; nothing on a day the advice does not cover. */
-export const adviceOn = (advice: ParkAdvice, dayId: Id): DayAdvice => advice.days[dayId] ?? { differs: null, hop: null }
+export const adviceOn = (advice: ParkAdvice, dayId: Id): DayAdvice => advice.days[dayId] ?? { better: null, differs: null, hop: null }
+
+/** At least this many levels quieter before a leftover day is said to beat the day picked. */
+export const BETTER_DAY_LEVELS = 2
+
+/** A park moved onto a day left without one, off the day a person picked for it. */
+export interface ParkMove {
+  park: ThemePark
+  fromDayId: Id
+  from: CivilDate
+  why: string
+}
+
+/**
+ * Days left without a park that beat a day somebody picked: which park to move
+ * there. Biggest gain first, each picked day and each leftover day once. Days
+ * a Lightning Lane holds cannot move, a wet day is no gain, and levels from
+ * two sources are never compared.
+ */
+function betterThanPicked(comparison: readonly ParkDayComparison[], picks: readonly ParkDayComparison[], today: CivilDate): Map<Id, ParkMove> {
+  const wet = (d: ParkDayComparison) => (d.weather?.precipChance ?? 0) >= RAIN_THRESHOLD_PERCENT
+  const left = comparison.filter((d) => d.state === 'open' && d.proposed !== null && isDayOff(d.proposed.park))
+  const gains = left.flatMap((day) =>
+    picks.flatMap((pick) =>
+      pick.state !== 'yours' || compareDates(pick.date, today) < 0 || (wet(day) && !wet(pick))
+        ? []
+        : pick.parks.flatMap((there) => {
+            const here = day.parks.find((p) => p.park === there.park)
+            if (!pick.places.includes(there.park) || !here?.open || here.busyness === null || there.busyness === null || here.source !== there.source) return []
+            const by = there.busyness - here.busyness
+            const move: ParkMove = { park: there.park, fromDayId: pick.dayId, from: pick.date, why: `it's at ${here.busyness} for how busy here, against ${there.busyness} on ${dayName(pick.date)}` }
+            return by >= BETTER_DAY_LEVELS ? [{ by, dayId: day.dayId, move }] : []
+          }),
+    ),
+  )
+  const out = new Map<Id, ParkMove>()
+  const moved = new Set<Id>()
+  for (const g of gains.sort((a, b) => b.by - a.by)) {
+    if (out.has(g.dayId) || moved.has(g.move.fromDayId)) continue
+    out.set(g.dayId, g.move)
+    moved.add(g.move.fromDayId)
+  }
+  return out
+}
 
 /** Both kinds of advice for the page, over the plan and the comparison already worked out. */
 export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, comparison: readonly ParkDayComparison[], hopper: TripHopper): ParkAdvice {
@@ -239,6 +284,8 @@ export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, compariso
     return `On my own I'd have said ${PARK_LABELS[mine.park]}. This fits better around your picks.`
   }
 
+  const moves = betterThanPicked(comparison, picks, input.today)
+
   // Hops on both plans: off the park each day starts at, picked or proposed.
   const facts = new Map(comparison.map((d) => [d.dayId, d.parks]))
   const has = hopper.who !== 'nobody'
@@ -256,7 +303,7 @@ export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, compariso
       return { dayId: a.dayId, date: a.date, park: a.park, reasons: a.reasons, yours: pick ? dayParksWords(pick.places) : null, agrees: pick !== undefined && pick.places.includes(a.park), hop: ownHops.get(a.dayId) ?? null }
     }),
     picked: picks.filter((d) => compareDates(d.date, input.today) >= 0).length,
-    days: Object.fromEntries(comparison.map((d) => [d.dayId, { differs: differs(d), hop: hops.get(d.dayId) ?? null }])),
+    days: Object.fromEntries(comparison.map((d) => [d.dayId, { better: moves.get(d.dayId) ?? null, differs: differs(d), hop: hops.get(d.dayId) ?? null }])),
   }
 }
 
