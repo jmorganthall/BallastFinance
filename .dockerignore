@@ -1,0 +1,14 @@
+# None of this is needed to build the image, and .git alone changes on every
+# commit, so leaving it in would rebuild every step each time.
+.git
+.github
+.claude
+.impeccable
+node_modules
+.next
+dist
+docs
+*.md
+.env
+.env.*
+!.env.example

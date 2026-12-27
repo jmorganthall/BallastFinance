@@ -11,7 +11,6 @@ import {
   discardCrowdPullAction,
   keepCrowdPullAction,
   refreshParkDataAction,
-  saveParkDataSourcesAction,
   discardLodgingPullAction,
   keepLodgingPullAction,
   readLodgingPasteAction,
@@ -28,8 +27,9 @@ import {
   pullDvcNowAction,
   setDvcAvailabilityPullAction,
 } from '@/server/actions'
+import type { SourceArrived } from '@/server/engine'
 import { dvcPullFailure, dvcPullRunningSince } from '@/server/dvc-pull-runner'
-import { addDays, dvcMonthTestQuery, dvcNightDetailWords, dvcPullPlanWords, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
+import { addDays, dvcMonthTestQuery, dvcNightDetailWords, dvcPullPlanWords, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, QUEUE_TIMES_ATTRIBUTION, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
 
 export const dynamic = 'force-dynamic'
@@ -41,6 +41,22 @@ const at = (when: Date) =>
     timeStyle: 'short',
     timeZone: process.env.HOUSEHOLD_TIMEZONE || 'America/Chicago',
   }).format(when)
+
+/** One source: how far its days reach and when they last came, or that nothing has. */
+function Arrived({ what, from, got }: { what: string; from: string; got: SourceArrived }) {
+  return (
+    <li>
+      <span className="font-medium">{what}</span> from {from}:{' '}
+      {got.reaches && got.fetchedOn ? (
+        <>
+          through {humanDate(got.reaches)}, fetched {humanDate(got.fetchedOn)}
+        </>
+      ) : (
+        <span className="text-[var(--color-caution)]">nothing has arrived yet</span>
+      )}
+    </li>
+  )
+}
 
 export default async function TripsDataPage({
   searchParams,
@@ -56,7 +72,7 @@ export default async function TripsDataPage({
   const { engine, viewer } = await requireEngine()
   const today = engine.today()
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
-  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, outlookUrl, waitParkNames, swings, dvcLatest, dvcPullOn, dvcLastRun, dvcPlan, dvcMonthWide, dvcRooms] = await Promise.all([
+  const [pendingCrowds, shape, stays, lodgingPull, quotes, lodgingPullOn, pointsPull, pointsPullOn, prices, arrived, swings, dvcLatest, dvcPullOn, dvcLastRun, dvcPlan, dvcMonthWide, dvcRooms] = await Promise.all([
     engine.pendingCrowdPull(),
     engine.tripShape(),
     engine.lodgingStays(),
@@ -66,8 +82,7 @@ export default async function TripsDataPage({
     engine.pendingPointsPull(),
     engine.pointsPullOn(),
     engine.referencePrices(),
-    engine.outlookUrl(),
-    engine.waitParkNames(),
+    engine.parkDataArrived(),
     engine.pendingLodgingSwings(),
     engine.latestDvcAvailability(),
     engine.dvcAvailabilityPullOn(),
@@ -95,10 +110,10 @@ export default async function TripsDataPage({
       <Card>
         <ul className="space-y-1 text-sm">
           <li>
-            <span className="font-medium">Every night:</span> the weather and its outlook, the crowd outlook, and the four parks&apos; hours six months out.
+            <span className="font-medium">Every night:</span> the weather and its outlook, each park&apos;s crowd outlook about three months out, and the four parks&apos; hours as far ahead as Disney posts them.
           </li>
           <li>
-            <span className="font-medium">Every Sunday:</span> the crowd calendars, park by park, for the next twelve months, kept as they arrive.
+            <span className="font-medium">Every Sunday:</span> Thrill Data&apos;s crowd calendar for the next twelve months, kept as it arrives.
           </li>
           <li>
             <span className="font-medium">Every Monday:</span> Disney&apos;s rates from resortings.com, while that read is on below. A rate that moved
@@ -113,7 +128,35 @@ export default async function TripsDataPage({
           </li>
         </ul>
         <p className="mt-3 text-xs text-[var(--color-ink-soft)]">
-          Everything read is stored as it arrived, so a figure kept by mistake can be read again. A level you typed yourself always wins.
+          None of this needs a key or any setting up. Everything read is stored as it arrived, so a figure kept by mistake can be read again. A level you typed yourself always wins.
+        </p>
+      </Card>
+
+      <h2 id="arrived" className={sectionTitle}>
+        What has arrived
+      </h2>
+      <Card>
+        <ul className="space-y-1 text-sm">
+          <Arrived what="Forecast" from="Open-Meteo" got={arrived.weather} />
+          <Arrived what="Park hours" from="ThemeParks.wiki" got={arrived.hours} />
+          <Arrived what="How busy each park will be" from="Queue-Times" got={arrived.outlook} />
+          <Arrived what="How busy, the months after that" from="Thrill Data" got={arrived.calendar} />
+          <li>
+            <span className="font-medium">Posted waits</span> from Queue-Times:{' '}
+            {arrived.waits.latest ? (
+              <>
+                {arrived.waits.postings.toLocaleString('en-US')} kept, the newest posted {at(arrived.waits.latest)}
+              </>
+            ) : (
+              <span className="text-[var(--color-caution)]">nothing has arrived yet</span>
+            )}
+          </li>
+        </ul>
+        <p className="mt-3 text-xs text-[var(--color-ink-soft)]">
+          <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+            {QUEUE_TIMES_ATTRIBUTION.text}
+          </a>
+          . Past those days, the calendar shows typical weather for the date and no park hours.
         </p>
       </Card>
 
@@ -168,7 +211,7 @@ export default async function TripsDataPage({
           </Link>
         </form>
         <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
-          Now, rather than overnight: the weather, the four parks&apos; hours and the crowd outlook, and the crowd calendars for the month and the next, held above until you keep them.
+          Now, rather than overnight: the weather, the four parks&apos; hours and the crowd outlook, and Thrill Data&apos;s crowd calendar for the month and the next, held above until you keep it.
         </p>
       </Card>
 
@@ -612,45 +655,6 @@ export default async function TripsDataPage({
                 </div>
               )}
             </div>
-          </Card>
-        </section>
-
-        <section className="break-inside-avoid pt-8 empty:hidden [&>h2:first-child]:mt-0">
-          <h2 id="sources" className={sectionTitle}>
-            Where the park data comes from
-          </h2>
-          <Card>
-            <p className="mb-4 text-xs leading-snug text-[var(--color-ink-soft)]">
-              Weather comes from Open-Meteo and park hours from ThemeParks.wiki; neither needs setting. How busy comes from
-              Thrill Data&rsquo;s crowd calendar, checked by &ldquo;Refresh park data&rdquo; and
-              shown to you before it is kept. A crowd outlook is read only from an address you give below: there is no
-              usual one, because none could be confirmed to work. Posted waits come from Queue-Times, read to learn how busy a
-              day usually is and shown with the time each was posted on a trip&rsquo;s In the park page. Queue-Times files each park under the name shown. Change a name only if &ldquo;Refresh park data&rdquo; says a park was not found.
-            </p>
-            <form action={saveParkDataSourcesAction} className="space-y-2">
-              <label className="block text-xs text-[var(--color-ink-soft)]">
-                Crowd outlook address
-                <input name="outlook_url" type="url" defaultValue={outlookUrl} placeholder="https://" className={input} />
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    ['magic_kingdom', 'Magic Kingdom'],
-                    ['epcot', 'EPCOT'],
-                    ['hollywood_studios', 'Hollywood Studios'],
-                    ['animal_kingdom', 'Animal Kingdom'],
-                  ] as const
-                ).map(([park, label]) => (
-                  <label key={park} className="block text-xs text-[var(--color-ink-soft)]">
-                    {label}, as the wait feed names it
-                    <input name={`wait_name_${park}`} defaultValue={waitParkNames[park] ?? ''} className={input} />
-                  </label>
-                ))}
-              </div>
-              <button type="submit" className={secondaryButton}>
-                Save these sources
-              </button>
-            </form>
           </Card>
         </section>
       </div>

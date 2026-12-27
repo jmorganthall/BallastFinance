@@ -33,6 +33,17 @@ export const DEFAULT_ALLOCATION_RULES: AllocationRule[] = [
   { destination: 'emergency', percent: 10, label: '911 Fund' },
 ]
 
+/** How one share-out lets the fun money go: half now and half later, or all of it now. */
+export type FunMoneyRelease = 'halves' | 'once'
+
+/** The address and the form say it in this field. */
+export const FUN_MONEY_FIELD = 'fun'
+
+/** Two halves unless "once" was picked. */
+export function funMoneyReleaseFrom(value: unknown): FunMoneyRelease {
+  return value === 'once' ? 'once' : 'halves'
+}
+
 export const DEFAULT_BUFFER_CENTS = 35_000 // $350
 
 export class AllocationError extends Error {}
@@ -58,7 +69,7 @@ export interface AllocationPlan {
   /** What the standing rules split: net less the top-ups. */
   splitCents: Cents
   shares: AllocationShare[]
-  /** Lifestyle is released in two halves so it is not spent all at once. */
+  /** The fun money: two halves so it is not all spent at once, or one release when the person says so. */
   lifestyleReleases: { amountCents: Cents; releaseOn: CivilDate }[]
 }
 
@@ -175,6 +186,54 @@ export function checkSplit(
   }
 }
 
+/** Percentages as typed, in hundredths of a point. Null means: one cannot be read. */
+function hundredthsOf(rows: readonly SplitRow[]): number[] | null {
+  const read = rows.map((r) => (r.percent === null ? null : Math.round(r.percent * 100)))
+  return read.every((h) => h !== null) ? read : null
+}
+
+/**
+ * The boxes with one part set to `hundredths` and the rest of the 100% spread
+ * over the others in the proportions they have now. Null means: a box cannot
+ * be read, or no other part has a percentage to spread it by.
+ */
+function withPartAt(
+  rows: readonly SplitRow[],
+  destination: AllocationDestination,
+  hundredths: number,
+): Partial<Record<AllocationDestination, string>> | null {
+  const now = hundredthsOf(rows)
+  if (!now) return null
+  const weights = rows.map((r, i) => (r.destination === destination ? 0 : now[i]!))
+  if (weights.every((w) => w === 0)) return null
+  const spread = apportion(10_000 - hundredths, weights)
+  return Object.fromEntries(
+    rows.map((r, i) => [r.destination, String((r.destination === destination ? hundredths : spread[i]!) / 100)]),
+  )
+}
+
+/**
+ * "Remove this": the part gets nothing this time and the others share the
+ * whole amount, so 50/25/15/10 without the 50 is 50/30/20. Null means: it
+ * cannot be removed, because nothing else would take the money.
+ */
+export function removeFromSplit(
+  rows: readonly SplitRow[],
+  destination: AllocationDestination,
+): Partial<Record<AllocationDestination, string>> | null {
+  return withPartAt(rows, destination, 0)
+}
+
+/** "Put it back": the part at its usual percentage, the others sharing the rest as they stand. */
+export function putBackInSplit(
+  standing: readonly AllocationRule[],
+  rows: readonly SplitRow[],
+  destination: AllocationDestination,
+): Partial<Record<AllocationDestination, string>> | null {
+  const usual = standing.find((r) => r.destination === destination)?.percent ?? 0
+  return usual > 0 ? withPartAt(rows, destination, Math.round(usual * 100)) : null
+}
+
 /** Whether a split is the household's usual one. */
 export function isUsualSplit(standing: readonly AllocationRule[], rules: readonly AllocationRule[]): boolean {
   return standing.every((s) => rules.some((r) => r.destination === s.destination && r.percent === s.percent))
@@ -200,6 +259,8 @@ export function planAllocation(args: {
   today: CivilDate
   /** Days until the second half of the fun money is released (~one pay period). */
   secondHalfAfterDays?: number
+  /** Two halves unless the person asked for it all at once. */
+  funMoney?: FunMoneyRelease
   /** Shortfalls the person ticked to cover first, in the order to cover them. */
   cover?: readonly Shortfall[]
 }): AllocationPlan {
@@ -239,7 +300,7 @@ export function planAllocation(args: {
   }))
 
   const lifestyle = shares.find((s) => s.destination === 'lifestyle')?.amountCents ?? 0
-  const [firstHalf, secondHalf] = apportion(lifestyle, [1, 1])
+  const [firstHalf, secondHalf] = args.funMoney === 'once' ? [lifestyle, 0] : apportion(lifestyle, [1, 1])
 
   return {
     floorCents: args.floorCents,
@@ -257,7 +318,7 @@ export function planAllocation(args: {
               amountCents: secondHalf ?? 0,
               releaseOn: addDays(args.today, args.secondHalfAfterDays ?? 14),
             },
-          ]
+          ].filter((release) => release.amountCents > 0)
         : [],
   }
 }

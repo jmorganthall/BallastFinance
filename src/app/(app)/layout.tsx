@@ -1,8 +1,11 @@
+import { Suspense } from 'react'
 import { requireViewer } from '@/server/session'
 import { AppHeader } from '@/components/shell/header'
 import { AppFooter } from '@/components/shell/footer'
 import { Sidebar } from '@/components/shell/sidebar'
 import { BottomNav } from '@/components/shell/nav'
+import { NewerBuildNotice } from '@/components/shell/newer-build-notice'
+import { runningBuild } from '@/server/version'
 
 /**
  * The shell every signed-in screen sits in.
@@ -23,6 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* group/shell: the footer follows a wide page's width too (has-[[data-wide]] below). */}
       <div className="group/shell flex min-h-dvh min-w-0 flex-col pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
         <AppHeader viewer={viewer} />
+        <NewerBuildNotice revision={runningBuild().revision} />
         {/*
           One column for reading and doing (This week, Check in, Share out, Settings). A page full of
           figures holds a data-wide element (Debts, a debt, Plans, a plan, Recurring, What could we buy,
@@ -30,7 +34,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           widens.
         */}
         <main className="mx-auto w-full max-w-2xl flex-1 px-4 pt-6 has-[[data-wide]]:max-w-[100rem] md:px-6">{children}</main>
-        <AppFooter />
+        {/*
+          On its own, because the first page of a fresh container waits here for the registry's answer
+          (up to three seconds): right after an update that held back the whole page.
+        */}
+        <Suspense fallback={null}>
+          <AppFooter />
+        </Suspense>
       </div>
 
       <BottomNav />
