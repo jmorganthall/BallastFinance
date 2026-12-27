@@ -382,6 +382,11 @@ import {
   calendarMonth as layOutMonth,
   tripStage,
   QUEUE_TIMES_PARKS,
+  inParkView,
+  tripIsOn,
+  WAIT_LOOK_BACK_DAYS,
+  type InParkView,
+  type LatestWait,
   DESTINATIONS,
   federalHolidaysBetween,
   indexWaitHistory,
@@ -6604,6 +6609,46 @@ export class Engine {
     }
     if (found.missing.length === 0) await this.putSetting('park_wait_ids', { key, parks: found.rows })
     return found.rows
+  }
+
+  /**
+   * The in-park page: one day of a trip with its park, hours, weather and
+   * bookings, and each ride's newest posted wait at that park. The facts
+   * are gathered here; which day, and what is old, is the domain's
+   * (in-park.ts). Only reads, so a trip from before its days were kept
+   * shows none until its own page has been opened. Null when no such trip.
+   */
+  async inPark(tripId: Id, asked: { date?: string; park?: string } = {}, now: Date = new Date()): Promise<{ view: InParkView; waits: LatestWait[] } | null> {
+    const trip = (await this.listTrips()).find((t) => t.id === tripId)
+    if (!trip) return null
+    const range = { from: trip.startDate, to: trip.endDate }
+    const [days, reservations, hours, weather, parkNames] = await Promise.all([
+      this.daysOf(this.db, tripId),
+      this.reservationsOf(this.db, tripId),
+      this.parkHours(range, trip.destination),
+      this.parkWeather(range, trip.destination),
+      this.waitParkNames(),
+    ])
+    const view = inParkView({ trip, days, reservations, hours, weather, now, askedDate: asked.date, askedPark: asked.park })
+    const parkName = view.park ? parkNames[view.park] : undefined
+    return { view, waits: parkName ? await this.latestWaits(parkName, now) : [] }
+  }
+
+  /** Each ride's newest posting at a park, looking back far enough that a ride with nothing today is still named. */
+  private async latestWaits(parkName: string, now: Date): Promise<LatestWait[]> {
+    const t = waitObservationsTable
+    const since = new Date(now.getTime() - WAIT_LOOK_BACK_DAYS * 86_400_000)
+    const rows = await this.db
+      .selectDistinctOn([t.rideId], { rideId: t.rideId, rideName: t.rideName, isOpen: t.isOpen, waitMinutes: t.waitMinutes, observedAt: t.observedAt })
+      .from(t)
+      .where(and(eq(t.parkName, parkName), gte(t.observedAt, since)))
+      .orderBy(t.rideId, desc(t.observedAt))
+    return rows.map((r) => ({ rideId: r.rideId, rideName: r.rideName, isOpen: r.isOpen, waitMinutes: r.waitMinutes, postedAt: r.observedAt.toISOString() }))
+  }
+
+  /** Whether the household is on a trip right now, by the parks' clock: then the waits are read every five minutes. */
+  async onTripNow(now: Date = new Date()): Promise<boolean> {
+    return (await this.listTrips()).some((t) => tripIsOn(t, now))
   }
 
   /** A month of the calendar (D29): the facts for it gathered here, laid out by the derivation module. */

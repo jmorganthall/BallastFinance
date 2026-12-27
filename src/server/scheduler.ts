@@ -23,6 +23,7 @@ import { sendNotification } from '@/server/notifications'
 import { Engine } from '@/server/engine'
 import { runDvcPull } from '@/server/dvc-pull-runner'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
+import { checkWaits } from '@/server/wait-check'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
 import { tripFetchEnabled } from '@/server/trip-fetch'
 import { compareDates } from '@/domain'
@@ -48,15 +49,18 @@ const MARKET_RATE_CRON = process.env.MARKET_RATE_CRON ?? '0 9 * * *'
 /**
  * Ballast's own park data (PRD §16, D28, D70 proposed). Weather, the crowd
  * outlook and park hours overnight, when the sources have posted the day
- * ahead. Waits are never shown live (Ballast is for booking): they are read
- * every half hour while parks are open, only to build the history behind
- * how busy a day usually is. Each is switched off on its own by setting its
- * cron to "off", and all three by PARK_DATA_FETCH=off. They are reference
+ * ahead. Waits are read every half hour while parks are open, to build the
+ * history behind how busy a day usually is; while a trip is on they are read
+ * every five minutes, as often as the feed changes, for the in-park page.
+ * Each is switched off on its own by setting its
+ * cron to "off", and all of them by PARK_DATA_FETCH=off. They are reference
  * data shared by every household, so each runs once.
  */
 const PARK_WEATHER_CRON = process.env.PARK_WEATHER_CRON ?? '15 3 * * *'
 const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
 const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/30 7-23 * * *'
+/** 6 AM to midnight Central is 7 AM to 1 AM at the parks: early entry to the last extended evening. */
+const TRIP_WAIT_POLL_CRON = process.env.TRIP_WAIT_POLL_CRON ?? '*/5 6-23 * * *'
 /**
  * The crowd calendars for the next twelve months, park by park (D70
  * proposed): weekly, Sunday early morning, kept as they arrive. The raw
@@ -179,9 +183,18 @@ async function refreshParkHours(): Promise<void> {
 async function pollWaits(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine) return
-  const done = await engine.pollWaits()
+  const done = await checkWaits(engine)
   for (const line of done.notes) console.error(`[cron:wait-poll] ${line}`)
   if (done.inserted > 0) console.log(`[cron:wait-poll] ${done.inserted} new postings`)
+}
+
+/** Every five minutes, but only while some household is on a trip. */
+async function pollWaitsOnTrip(): Promise<void> {
+  let onTrip = false
+  await forEachHousehold('trip-wait-poll', async (householdId, timezone) => {
+    onTrip ||= await new Engine({ householdId, actorUserId: null, timezone }).onTripNow()
+  })
+  if (onTrip) await pollWaits()
 }
 
 async function pullCrowdCalendars(): Promise<void> {
@@ -256,6 +269,7 @@ export function startScheduler(): void {
     schedule(PARK_WEATHER_CRON, 'park-weather', refreshParkWeather)
     schedule(PARK_HOURS_CRON, 'park-hours', refreshParkHours)
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
+    schedule(TRIP_WAIT_POLL_CRON, 'trip-wait-poll', pollWaitsOnTrip)
   }
 
   if (tripFetchEnabled()) schedule(CROWD_CALENDAR_CRON, 'crowd-calendars', pullCrowdCalendars)

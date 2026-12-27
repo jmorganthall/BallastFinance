@@ -123,8 +123,8 @@ export default async function TripsDataPage({
             <span className="font-medium">The first of each month:</span> Disney&apos;s points charts, while that read is on below.
           </li>
           <li>
-            <span className="font-medium">Every half hour while parks are open:</span> posted waits, only to learn how busy a day usually is. Ballast never
-            shows a live wait.
+            <span className="font-medium">Every half hour while parks are open:</span> posted waits, to learn how busy a day usually is. While a trip is on,
+            every five minutes, for its In the park page.
           </li>
         </ul>
         <p className="mt-3 text-xs text-[var(--color-ink-soft)]">

@@ -220,6 +220,10 @@ export default async function TripPage({
         <Link href="/trips/ours" className="text-[var(--color-accent)] underline underline-offset-4">
           All trips
         </Link>
+        {' · '}
+        <Link href={`/trips/${trip.id}/today`} className="text-[var(--color-accent)] underline underline-offset-4">
+          In the park
+        </Link>
       </p>
 
       {error ? (
