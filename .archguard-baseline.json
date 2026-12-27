@@ -1,7 +1,7 @@
 {
   "shape-outside-domain": 48,
   "escape-hatch": 2,
-  "cast-instead-of-parse": 87,
+  "cast-instead-of-parse": 85,
   "untyped-json-column": 12,
   "nullable-without-meaning": 18,
   "runtime-ddl": 1,

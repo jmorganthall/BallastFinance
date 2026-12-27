@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic'
 const STAGE_BADGES: Record<TripStage, { tone: 'neutral' | 'accent' | 'ahead'; label: string }> = {
   put_away: { tone: 'neutral', label: 'Put away' },
   plan: { tone: 'ahead', label: 'A plan now' },
+  locked: { tone: 'ahead', label: 'Locked in' },
   working: { tone: 'accent', label: 'Working it out' },
 }
 
