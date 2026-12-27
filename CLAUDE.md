@@ -103,8 +103,10 @@ principles, and they are non-negotiable.
 - **A page reads one moment** (docs/data-flow.md). A page that reads more
   than one figure does it inside `engine.reading((e) => ...)`, an engine
   bound to one read-only, repeatable-read transaction (a write inside it
-  fails); This week, Plans, a plan's page, Debts, a debt's page, Share out
-  and the digest do. Nothing under `src/app` or `src/components` imports
+  fails); This week, Plans, a plan's page, Debts, a debt's page, Share out,
+  Find, the trips calendar and the digest do. Reference data grows (waits,
+  points charts), so a large read that parts of a page share goes through
+  `readOnce`, which keeps it for that snapshot only. Nothing under `src/app` or `src/components` imports
   `@/db/client` or `@/db/schema` (`layers.test.ts`); the export is
   `Engine.exportAll`, every table the household owns and the whole log.
 - **The app connects as a restricted role** (`ballast_app`); migrations run as

@@ -125,6 +125,15 @@ describe('matching a name', () => {
     expect(resolveResort('typed', 'pop century', catalogue)?.id).toBe('wdw-pop-century')
   })
 
+  it('reads the resort list once however many names it is asked', () => {
+    // Find asks for every kept rate at every resort; reducing the whole list each time took seconds.
+    let reads = 0
+    const counted = [pop, aoa].map((r) => Object.defineProperty({ ...r }, 'name', { enumerable: true, get: () => ((reads += 1), r.name) }))
+    const list = { resorts: counted, aliases: catalogue.aliases }
+    for (let i = 0; i < 100; i++) expect(canonicalStay(i % 2 === 0 ? 'Pop Century' : 'Art of Animation', 'resortings', list)).toBe(i % 2 === 0 ? 'resort:wdw-pop-century' : 'resort:wdw-art-of-animation')
+    expect(reads).toBe(2)
+  })
+
   it('uses an alias only for its own source, or for any source', () => {
     expect(resolveResort('some_broker', 'POP', catalogue)?.id).toBe('wdw-pop-century')
     expect(resolveResort('another', 'POP', catalogue)).toBeNull()

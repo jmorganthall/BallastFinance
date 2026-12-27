@@ -132,9 +132,11 @@ None feeds a money figure, and none is copied and kept in sync by hand:
 - Settings append (migration 0027): a change is a new row, never an edit, and the latest
   written is the setting.
 - One snapshot per page: This week, the plans list, a plan's page, Debts, a debt's page,
-  Share out and the digest read through `Engine.reading`, an engine bound to one
-  read-only, repeatable-read transaction, so a write landing while a page is read is seen
-  by none of its figures until the next page drawn. The same layers test fails if a
+  Share out, Find, the trips calendar and the digest read through `Engine.reading`, an
+  engine bound to one read-only, repeatable-read transaction, so a write landing while a
+  page is read is seen by none of its figures until the next page drawn. Inside one, a
+  large read several parts share (the wait history, the points charts, the resort list)
+  is done once (`readOnce`); outside one nothing is kept. The same layers test fails if a
   screen, a component or a route reads the database other than through the engine.
 - The export (`/api/export`, `Engine.exportAll`) is every table the household owns plus
   the whole event log, read in one snapshot. Rows made before Phase 4 may have no
