@@ -18,11 +18,10 @@ import {
   type DebtInput,
   type DebtRowInput,
   type Recurrence,
-  type ThemePark,
+  type PlannedPlace,
   type TimelineStart,
   type TimelineStartChoice,
   type TripDestination,
-  type TripPark,
 } from '@/domain'
 import type { Engine } from '@/server/engine'
 import { checkForUpdatesNow, runningBuild } from '@/server/version'
@@ -1845,12 +1844,13 @@ export async function letPlanChooseDayAction(formData: FormData): Promise<void> 
  */
 export async function applyParkDayPlanAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { isThemePark } = await import('@/domain')
+  const { isDayOff, isThemePark, TRIP_PARKS } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
-  const shown: { dayId: string; park: ThemePark }[] = []
+  const shown: { dayId: string; park: PlannedPlace }[] = []
   for (const v of formData.getAll('assignment')) {
     const [dayId, park] = String(v).split(':')
-    if (dayId && park && isThemePark(park as TripPark)) shown.push({ dayId, park: park as ThemePark })
+    const place = TRIP_PARKS.find((p) => p === park)
+    if (dayId && place && (isThemePark(place) || isDayOff(place))) shown.push({ dayId, park: place })
   }
   const done = await tripRefusalOf(() => engine.applyParkDayPlan(tripId, shown))
   if (formData.get('back') === 'parks') backToParks(tripId, done.message)
@@ -1862,19 +1862,60 @@ export async function saveParkPrioritiesAction(formData: FormData): Promise<void
   const { engine } = await requireEngine()
   const { parkPrioritiesFromFields } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
-  const done = await tripRefusalOf(() => engine.setParkPriorities(tripId, parkPrioritiesFromFields((park) => String(formData.get(`priority_${park}`) ?? ''))))
+  const done = await tripRefusalOf(async () => {
+    const priorities = parkPrioritiesFromFields((park) => String(formData.get(`priority_${park}`) ?? ''))
+    const typed = String(formData.get('park_days') ?? '').trim()
+    // Only a number the person changed is theirs; the usual one shown stays the usual one.
+    if (typed !== String(formData.get('park_days_was') ?? '')) await engine.setParkDaysWanted(tripId, typed === '' ? null : Number(typed))
+    await engine.setParkPriorities(tripId, priorities)
+  })
   backToParks(tripId, done.message, '#days')
 }
 
-/** A park picked for a day on the parks page: the person's pick, kept and planned around. */
+/** "This is what we're doing": the dates and hotels, then straight on to planning the days. */
+export async function lockInTripAction(_was: FormState, formData: FormData): Promise<FormState> {
+  const { engine } = await requireEngine()
+  const { parkDataFetchEnabled } = await import('@/server/park-fetch')
+  const { TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const column = (name: string) => formData.getAll(name).map((v) => String(v).trim())
+  const [names, ins, outs] = [column('stay_name'), column('stay_in'), column('stay_out')]
+  const done = await tripRefusalOf(async () => {
+    const startDate = String(formData.get('start_date') ?? '')
+    const endDate = String(formData.get('end_date') ?? '')
+    assertCivilDate(startDate)
+    assertCivilDate(endDate)
+    const stays = names.map((name, i) => ({ name, checkIn: ins[i] ?? '', checkOut: outs[i] ?? '' }))
+      // The check-in is filled in for them, so a box with only that is one nobody used.
+      .filter((s) => s.name !== '' || s.checkOut !== '')
+    for (const s of stays) {
+      if (!s.checkIn || !s.checkOut) throw new TripPlanError(`${s.name || 'A hotel'} needs a check-in and a check-out day.`)
+      assertCivilDate(s.checkIn)
+      assertCivilDate(s.checkOut)
+    }
+    await engine.lockInTrip(tripId, { startDate, endDate, stays })
+  })
+  if (done.message !== null) return { problems: [{ path: '', message: done.message }] }
+  backToParks(tripId, null)
+}
+
+/** "Open it up again": the dates can move once more. */
+export async function unlockTripAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const tripId = String(formData.get('trip_id'))
+  const done = await tripRefusalOf(() => engine.unlockTrip(tripId))
+  backToTrip(tripId, done.message)
+}
+
+/** Where a day is spent, picked on the parks page: a park, a rest day, Disney Springs and so on. The person's pick, kept and planned around. */
 export async function pickParkAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const { TRIP_PARKS, TripPlanError } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
   const dayId = String(formData.get('day_id'))
   const done = await tripRefusalOf(async () => {
-    const park = THEME_PARKS.find((p) => p === formData.get('park'))
-    if (!park) throw new TripPlanError('Pick one of the four parks.')
+    const park = TRIP_PARKS.find((p) => p === formData.get('park'))
+    if (!park) throw new TripPlanError('Pick a park, or what the day is instead.')
     await engine.updateTripDay(tripId, dayId, { park, plan: { parkChosen: true } })
   })
   backToParks(tripId, done.message, `#day-${dayId}`)

@@ -54,6 +54,8 @@ const trip: Trip = {
   sentOn: null,
   createdAt: TODAY,
   retiredAt: null,
+  lockedOn: null,
+  parkDaysWanted: null,
 }
 
 const variant: TripVariant = {

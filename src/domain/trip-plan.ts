@@ -37,22 +37,58 @@ import {
   type TripVariant,
   type VariantPrice,
 } from './trip'
+import { firstDisneyCheckIn, type TripStay } from './trip-stay'
 
 // ---------------------------------------------------------------- facts
 
-export type TripPark = 'magic_kingdom' | 'epcot' | 'hollywood_studios' | 'animal_kingdom' | 'water_park' | 'other' | 'rest' | 'travel'
+export type TripPark =
+  | 'magic_kingdom'
+  | 'epcot'
+  | 'hollywood_studios'
+  | 'animal_kingdom'
+  | 'universal_studios'
+  | 'islands_of_adventure'
+  | 'epic_universe'
+  | 'water_park'
+  | 'disney_springs'
+  | 'citywalk'
+  | 'other'
+  | 'rest'
+  | 'travel'
 
-export const TRIP_PARKS: readonly TripPark[] = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'water_park', 'other', 'rest', 'travel']
+export const TRIP_PARKS: readonly TripPark[] = [
+  'magic_kingdom',
+  'epcot',
+  'hollywood_studios',
+  'animal_kingdom',
+  'universal_studios',
+  'islands_of_adventure',
+  'epic_universe',
+  'water_park',
+  'disney_springs',
+  'citywalk',
+  'other',
+  'rest',
+  'travel',
+]
 
 /** The four parks a crowd calendar rates day by day. */
 export const THEME_PARKS: readonly TripPark[] = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom']
+
+/** Universal's parks: a person can pick one, but the plan never proposes one and a Disney ticket never counts it. */
+export const UNIVERSAL_PARKS: readonly TripPark[] = ['universal_studios', 'islands_of_adventure', 'epic_universe']
 
 export const PARK_LABELS: Record<TripPark, string> = {
   magic_kingdom: 'Magic Kingdom',
   epcot: 'EPCOT',
   hollywood_studios: 'Hollywood Studios',
   animal_kingdom: 'Animal Kingdom',
+  universal_studios: 'Universal Studios',
+  islands_of_adventure: 'Islands of Adventure',
+  epic_universe: 'Epic Universe',
   water_park: 'Water park',
+  disney_springs: 'Disney Springs',
+  citywalk: 'CityWalk',
   other: 'Somewhere else',
   rest: 'Rest day',
   travel: 'Travel day',
@@ -63,6 +99,8 @@ export interface DayPlanNotes {
   ropeDrop: boolean
   /** A person picked this day's park (or rest, or travel) by hand: the park plan keeps it and plans around it (D32). */
   parkChosen: boolean
+  /** A rest day the park plan set: settled, and still the plan's to move. Absent means no. */
+  restPlanned?: boolean
 }
 
 export interface TripDay {
@@ -246,6 +284,22 @@ export function cutDays(trip: Pick<Trip, 'startDate' | 'endDate'>, existing: rea
 }
 
 /**
+ * What the ends of a trip become when its dates change, for the days nobody
+ * has settled: a day that was only a travel day because the trip started or
+ * ended there is open again once it is inside the trip, and a day still open
+ * that is now the first or last is a travel day.
+ */
+export function movedEnds(before: Pick<Trip, 'startDate' | 'endDate'>, after: Pick<Trip, 'startDate' | 'endDate'>, days: readonly TripDay[]): { day: TripDay; park: TripPark }[] {
+  return days.flatMap((day): { day: TripDay; park: TripPark }[] => {
+    const wasEnd = defaultPark(before, day.date) === 'travel' && (day.date === before.startDate || day.date === before.endDate)
+    const isEnd = defaultPark(after, day.date) === 'travel'
+    if (wasEnd && !isEnd && day.park === 'travel' && !day.plan.parkChosen) return [{ day, park: 'rest' }]
+    if (!wasEnd && isEnd && needsPark(day)) return [{ day, park: 'travel' }]
+    return []
+  })
+}
+
+/**
  * How many park days the trip's days lay out (D70, proposed): a day with one
  * of the four parks, and a day still open to the park plan (a "rest" day
  * nobody picked by hand, which is what a park day from the day cut or from
@@ -261,9 +315,9 @@ export function isParkDay(day: Pick<TripDay, 'park' | 'plan'>): boolean {
   return THEME_PARKS.includes(day.park) || needsPark(day)
 }
 
-/** A park day with no park yet: the "rest" a new day starts as, which nobody picked by hand. */
+/** A park day with no park yet: the "rest" a new day starts as, which neither a person nor the plan settled on. */
 export function needsPark(day: Pick<TripDay, 'park' | 'plan'>): boolean {
-  return day.park === 'rest' && !day.plan.parkChosen
+  return day.park === 'rest' && !day.plan.parkChosen && !day.plan.restPlanned
 }
 
 // ---------------------------------------------------------------- what to book, and when
@@ -297,8 +351,8 @@ export interface LightningLaneWindow {
   opensOn: CivilDate
   /** 7 for a stay at a Disney resort (rented DVC points are one), 3 for everyone else. */
   daysBefore: number
-  /** What the days are counted back from: check-in, taken as the trip's first day, or the first park day. */
-  countedFrom: 'check_in' | 'first_park_day'
+  /** What the days are counted back from: the Disney hotel's check-in once the trip is locked in, the trip's first day standing in for it before that, or the first park day. */
+  countedFrom: 'disney_check_in' | 'check_in' | 'first_park_day'
   pass: 'multi_pass' | 'premier'
 }
 
@@ -309,10 +363,13 @@ export interface LightningLaneWindow {
  * first ticket day, and both for the whole stay (checked 2026-12-27). With
  * no days given, the trip's first day stands in for the first park day.
  */
-export function lightningLaneWindow(trip: Pick<Trip, 'startDate'>, choices: TripVariant['choices'] | null, days: readonly TripDay[] = []): LightningLaneWindow | null {
+export function lightningLaneWindow(trip: Pick<Trip, 'startDate'>, choices: TripVariant['choices'] | null, days: readonly TripDay[] = [], stays: readonly TripStay[] = []): LightningLaneWindow | null {
   if (!choices || choices.lightningLane === 'none') return null
   const pass = choices.lightningLane
-  if (choices.lodging === 'disney_resort' || choices.lodging === 'dvc_rental') {
+  // Booked hotels outrank the way of doing it: it names one kind of stay, and a trip may have several.
+  const checkIn = firstDisneyCheckIn(stays)
+  if (checkIn) return { opensOn: addDays(checkIn, -LIGHTNING_LANE_RESORT_DAYS), daysBefore: LIGHTNING_LANE_RESORT_DAYS, countedFrom: 'disney_check_in', pass }
+  if (stays.length === 0 && (choices.lodging === 'disney_resort' || choices.lodging === 'dvc_rental')) {
     return { opensOn: addDays(trip.startDate, -LIGHTNING_LANE_RESORT_DAYS), daysBefore: LIGHTNING_LANE_RESORT_DAYS, countedFrom: 'check_in', pass }
   }
   const first = days.filter(isParkDay).reduce<CivilDate | null>((best, d) => (best === null ? d.date : minDate(best, d.date)), null)
@@ -339,6 +396,7 @@ export function bookingTimeline(
   variant: Pick<TripVariant, 'choices'> | null,
   today: CivilDate,
   days: readonly TripDay[] = [],
+  stays: readonly TripStay[] = [],
 ): GeneratedTask[] {
   const start = trip.startDate
   const before = (days: number) => addDays(start, -days)
@@ -363,7 +421,7 @@ export function bookingTimeline(
   if (!c || c.parkDays > 0) push('tickets', 'buy', 'Buy the park tickets', before(TICKETS_DAYS), 'tickets')
   if (c?.lodging === 'rental') push('rental_balance', 'pay', 'Pay the other half of the rental', before(RENTAL_BALANCE_DAYS), 'lodging')
   if (resort) push('resort_balance', 'pay', 'Pay the rest of the Disney resort room', before(RESORT_BALANCE_DAYS), 'lodging')
-  const window = lightningLaneWindow(trip, c, days)
+  const window = lightningLaneWindow(trip, c, days, stays)
   if (window) {
     if (days.some(needsPark) && compareDates(start, today) >= 0) {
       push(SETTLE_PARKS_KEY, 'do', 'Settle which park is which day, before Lightning Lane booking opens', addDays(window.opensOn, -SETTLE_PARKS_LEAD_DAYS), null)
@@ -711,7 +769,7 @@ export function dayPlan(
     const date = addDays(trip.startDate, i)
     const day = byDate.get(date) ?? null
     const park = day?.park ?? defaultPark(trip, date)
-    const own = busynessFor({ ...sources, date, park: THEME_PARKS.includes(park) ? park : 'other' })
+    const own = busynessFor({ ...sources, date, park: THEME_PARKS.includes(park) || UNIVERSAL_PARKS.includes(park) ? park : 'other' })
     let quietest: DayView['quietest'] = null
     for (const p of THEME_PARKS) {
       const l = busynessFor({ ...sources, date, park: p })

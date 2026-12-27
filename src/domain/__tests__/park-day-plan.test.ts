@@ -21,6 +21,7 @@ import {
   RAIN_WEIGHT,
   sameParkDayPlan,
   scoreParkDay,
+  type PlannedPlace,
   type ThemePark,
 } from '../park-day-plan'
 import type { CrowdLevel, TripDay, TripPark } from '../trip-plan'
@@ -290,7 +291,7 @@ describe('the plan for the trip', () => {
     const plan = planParkDays({ ...base, days: dates.map((d) => day(d)), busyness: { crowdLevels: levels } })
     expect(Date.now() - started).toBeLessThan(2000)
     expect(plan.assignments).toHaveLength(14)
-    const counts = new Map<ThemePark, number>()
+    const counts = new Map<PlannedPlace, number>()
     for (const a of plan.assignments) {
       // Before this day, no park may have been used less than the one taken now.
       const fewest = Math.min(...PARKS.map((p) => counts.get(p) ?? 0))

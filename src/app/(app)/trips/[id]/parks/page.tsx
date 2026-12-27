@@ -14,11 +14,16 @@ import {
   crowdWord,
   headCount,
   hourWords,
+  LIGHTNING_LANE_OTHER_DAYS,
   LIGHTNING_LANE_PASS_NAMES,
+  stayOnNight,
   mustDoSentence,
+  parkDaysField,
+  universalOn,
   PARK_LABELS,
   PARK_PRIORITIES,
   PARK_PRIORITY_WORDS,
+  QUEUE_TIMES_ATTRIBUTION,
   shortDate,
   WEATHER_HORIZON_WORDS,
   weekdayName,
@@ -26,7 +31,9 @@ import {
   type ParkDayComparison,
   type ParkOnDay,
   type ParkPriorities,
+  type TripPark,
   type TripReservation,
+  type TripStay,
   type VersusPlan,
 } from '@/domain'
 import { applyParkDayPlanAction, bookedLightningLaneAction, letPlanChooseDayAction, pickParkAction, removeReservationAction, saveParkPrioritiesAction } from '@/server/actions'
@@ -51,11 +58,13 @@ function Verdict({ versus, crowdsKnown }: { versus: VersusPlan; crowdsKnown: boo
       return <>closed that day</>
     case 'skipped':
       return <>you said skip</>
+    case 'enough':
+      return <>all your park days are already picked</>
     case 'repeat':
       return <>a second day before every park has had one</>
     case 'other': {
       if (versus.losesMustDo.length > 0) return <span className="text-[var(--color-behind)]">leaves no day for {versus.losesMustDo.map((p) => PARK_LABELS[p]).join(' or ')}</span>
-      const moves = versus.moves.map((m) => `${dayName(m.date)} becomes ${PARK_LABELS[m.to]}`).join(', ')
+      const moves = versus.moves.map((m) => `${dayName(m.date)} becomes ${m.to === 'day_off' ? 'a day off' : PARK_LABELS[m.to]}`).join(', ')
       return (
         <Hint detail={`The whole trip comes out ${versus.worseBy} levels of busy worse, counting rain, heat and hours.${moves ? ` ${moves}.` : ''}`}>
           {worseWords(versus.worseBy)} {crowdsKnown ? 'for the trip' : 'on hours and weather alone'}
@@ -105,6 +114,42 @@ function ParkRow({ on, day, tripId, priorities, editable }: { on: ParkOnDay; day
   )
 }
 
+/** The day as something other than a Disney park: a tap each, the one it is now marked. */
+function OtherPlaces({ day, tripId, universal }: { day: ParkDayComparison; tripId: string; universal: { park: TripPark; busyness: number | null }[] }) {
+  const travelling = day.state === 'off'
+  const places: { park: TripPark; busyness: number | null }[] = [
+    ...(travelling ? day.parks.map((p) => ({ park: p.park, busyness: p.busyness })) : []),
+    ...universal,
+    ...(['disney_springs', 'citywalk', 'water_park', 'rest', 'travel'] as const).map((park) => ({ park, busyness: null })),
+  ]
+  // A "rest" nobody has settled on is a day with nothing decided, not a rest day.
+  const now = day.current === 'rest' && day.undecided ? null : day.current
+  return (
+    <form action={pickParkAction} className="mt-2">
+      <input type="hidden" name="trip_id" value={tripId} />
+      <input type="hidden" name="day_id" value={day.dayId} />
+      <p className={fine}>{travelling ? 'Doing something this day?' : 'Or make it'}</p>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {places.map(({ park, busyness }) => (
+          <button
+            key={park}
+            type="submit"
+            name="park"
+            value={park}
+            aria-pressed={now === park}
+            aria-label={`${PARK_LABELS[park]} on ${dayName(day.date)}`}
+            className={`${smallButton} min-h-11 ${now === park ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold' : ''}`}
+          >
+            {PARK_LABELS[park]}
+            {busyness === null ? null : <span className="ml-1 text-xs font-normal text-[var(--color-ink-soft)]">busy {busyness}</span>}
+          </button>
+        ))}
+      </div>
+      {universal.some((p) => p.busyness === null) ? <p className={`${fine} mt-1`}>No crowd forecast for Universal&rsquo;s parks, so they are never the recommendation.</p> : null}
+    </form>
+  )
+}
+
 function DayCompared({
   day,
   tripId,
@@ -113,10 +158,14 @@ function DayCompared({
   passName,
   party,
   editable,
+  stay,
+  universal,
 }: {
   day: ParkDayComparison
   tripId: string
   priorities: ParkPriorities
+  stay: TripStay | null
+  universal: { park: TripPark; busyness: number | null }[]
   reservations: TripReservation[]
   passName: string
   party: number
@@ -136,23 +185,34 @@ function DayCompared({
               ? `${day.weather.highF}° / ${day.weather.lowF}°${day.weather.precipChance === null ? '' : `, ${day.weather.precipChance}% rain`} (${WEATHER_HORIZON_WORDS[day.weather.horizon]})`
               : 'No weather yet'}
           </p>
+          {stay ? <p className={fine}>Sleeping at {stay.name}</p> : null}
         </div>
         {day.state === 'locked' ? (
           <Pill tone="ahead">Lightning Lane booked</Pill>
         ) : day.state === 'yours' ? (
-          <Pill tone="accent">Your pick</Pill>
-        ) : day.current === day.park ? (
-          <Pill>Set</Pill>
+          <Pill tone="accent">Your pick: {PARK_LABELS[day.current]}</Pill>
+        ) : day.state === 'off' || !day.undecided ? (
+          <Pill tone={day.state === 'off' ? 'neutral' : 'ahead'}>{PARK_LABELS[day.current]}</Pill>
         ) : (
-          <Pill tone="caution">{day.current === 'rest' ? 'No park yet' : `Now ${PARK_LABELS[day.current]}`}</Pill>
+          <Pill tone="caution">Not decided</Pill>
         )}
       </div>
 
-      <ul className="mt-2 space-y-1">
-        {day.parks.map((on) => (
-          <ParkRow key={on.park} on={on} day={day} tripId={tripId} priorities={priorities} editable={editable} />
-        ))}
-      </ul>
+      {day.proposed ? (
+        <p className="mt-2 rounded-lg bg-[var(--color-ahead-soft)] px-3 py-2 text-sm">
+          <span className="font-medium">Recommended: {PARK_LABELS[day.proposed.park]}</span>
+          <span className={`block ${fine}`}>{day.proposed.reasons.join(', ')}</span>
+        </p>
+      ) : null}
+
+      {day.state === 'off' ? null : (
+        <ul className="mt-2 space-y-1">
+          {day.parks.map((on) => (
+            <ParkRow key={on.park} on={on} day={day} tripId={tripId} priorities={priorities} editable={editable} />
+          ))}
+        </ul>
+      )}
+      {editable && day.state !== 'locked' ? <OtherPlaces day={day} tripId={tripId} universal={universal} /> : null}
 
       {others.length > 0 ? (
         <p className={`mt-2 ${fine}`}>
@@ -191,7 +251,7 @@ function DayCompared({
         </form>
       ) : null}
 
-      {editable && day.state !== 'locked' ? (
+      {editable && day.state !== 'locked' && day.state !== 'off' ? (
         <details className="mt-2">
           <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">I booked Lightning Lane for this day</summary>
           <form action={bookedLightningLaneAction} className="mt-2 space-y-2">
@@ -238,18 +298,26 @@ export default async function SettleParksPage({ params, searchParams }: { params
   const { trip, plan, priorities, status, window, gaps } = view
   const today = engine.today()
   const editable = !trip.retiredAt
-  const days = view.comparison.filter((d) => d.state !== 'off' && d.date >= today)
-  const changes = plan.assignments.filter((a) => a.current !== a.park).length
+  const days = view.comparison.filter((d) => d.date >= today)
+  const changes = plan.assignments.filter((a) => a.changes).length
   const passName = window ? LIGHTNING_LANE_PASS_NAMES[window.pass] : 'Lightning Lane'
 
   return (
     <>
-      <PageHeader title="Settle your parks" subtitle={`${trip.name} · ${humanDate(trip.startDate)} to ${humanDate(trip.endDate)}`} />
+      <PageHeader title="What are you doing each day?" subtitle={`${trip.name} · ${humanDate(trip.startDate)} to ${humanDate(trip.endDate)}`} />
       <p className="-mt-4 mb-4 text-sm">
         <Link href={`/trips/${trip.id}`} className="text-[var(--color-accent)] underline underline-offset-4">
           The whole trip
         </Link>
       </p>
+      {!trip.lockedOn && editable ? (
+        <p className="mb-4 text-sm">
+          These dates aren&apos;t locked in yet, so your hotels aren&apos;t counted.{' '}
+          <Link href={`/trips/${trip.id}/lock`} className="text-[var(--color-accent)] underline underline-offset-4">
+            Lock them in
+          </Link>
+        </p>
+      ) : null}
 
       {error ? <Problem className="mb-4">{error}</Problem> : saved ? <p className="mb-4 rounded-xl bg-[var(--color-ahead-soft)] p-3 text-sm text-[var(--color-ahead)]">Saved.</p> : null}
 
@@ -259,7 +327,9 @@ export default async function SettleParksPage({ params, searchParams }: { params
         {status.mustDoWithoutADay.length > 0 ? <p className="mt-1 text-sm font-medium text-[var(--color-behind)]">{mustDoSentence(status.mustDoWithoutADay)}</p> : null}
         <p className={`mt-1 ${fine}`}>
           {window
-            ? window.countedFrom === 'check_in'
+            ? window.countedFrom === 'disney_check_in'
+              ? `${window.daysBefore} days before you check in to your Disney hotel. It opens for the whole stay at once; a park day before that check-in opens ${LIGHTNING_LANE_OTHER_DAYS} days ahead of itself.`
+              : window.countedFrom === 'check_in'
               ? `${window.daysBefore} days before check-in, taken as the trip's first day. If you check in later, it opens later.`
               : `${window.daysBefore} days before your first park day, for a stay outside a Disney resort.`
             : null}{' '}
@@ -287,12 +357,21 @@ export default async function SettleParksPage({ params, searchParams }: { params
         </Card>
       ) : null}
 
-      <h2 className={sectionTitle}>Which parks matter most</h2>
+      <h2 className={sectionTitle}>How many park days, and which matter most</h2>
       <Card>
         <p className={soft}>A must do always gets a day, and gets any second day first. Crowds, weather and hours decide which day. A park you skip is never planned.</p>
         <form action={saveParkPrioritiesAction} className="mt-2">
           <input type="hidden" name="trip_id" value={trip.id} />
-          <div className="divide-y divide-[var(--color-line)]">
+          <label className="block text-sm font-medium">
+            Days in a Disney park
+            <input type="hidden" name="park_days_was" value={parkDaysField(view.parkDays)} />
+            <input name="park_days" type="number" inputMode="numeric" min={0} max={view.comparison.length} defaultValue={parkDaysField(view.parkDays)} disabled={!editable} placeholder="every open day" className={`${input} sm:max-w-40`} />
+            <span className={`mt-1 block font-normal ${fine}`}>
+              {trip.parkDaysWanted === null && view.parkDays !== null ? 'From your usual trip, under Preferences. Set it to the days on your tickets. ' : ''}
+              The busiest and wettest days are the ones left for resting.
+            </span>
+          </label>
+          <div className="mt-2 divide-y divide-[var(--color-line)]">
             {(Object.keys(priorities) as (keyof ParkPriorities)[]).map((park) => (
               <fieldset key={park} disabled={!editable} className="py-2 sm:flex sm:items-center sm:justify-between sm:gap-4">
                 <legend className="text-sm font-medium sm:float-left">{PARK_LABELS[park]}</legend>
@@ -352,11 +431,11 @@ export default async function SettleParksPage({ params, searchParams }: { params
       ) : null}
 
       <h2 id="days" className={sectionTitle}>
-        Every park, every day
+        Day by day
       </h2>
       {days.length === 0 ? (
         <Card>
-          <p className={soft}>No park days still to come.</p>
+          <p className={soft}>No days still to come.</p>
         </Card>
       ) : (
         <div data-wide="" className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 2xl:grid-cols-3">
@@ -370,10 +449,18 @@ export default async function SettleParksPage({ params, searchParams }: { params
               passName={passName}
               party={headCount(trip.travelers).guests}
               editable={editable}
+              stay={stayOnNight(view.stays, d.date)}
+              universal={universalOn(view.universal, d.date)}
             />
           ))}
         </div>
       )}
+      <p className={`mt-4 ${fine}`}>
+        Crowds, park by park:{' '}
+        <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+          {QUEUE_TIMES_ATTRIBUTION.text}
+        </a>
+      </p>
     </>
   )
 }

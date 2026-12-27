@@ -229,14 +229,19 @@ export interface Trip {
   sentOn: CivilDate | null
   createdAt: CivilDate
   retiredAt: CivilDate | null
+  /** The day the family said "this is what we're doing"; null while the dates are still being chosen. */
+  lockedOn: CivilDate | null
+  /** How many days they want in a Disney park; null until somebody says. */
+  parkDaysWanted: number | null
 }
 
-/** Where a trip stands (D54): being worked out, a plan (sent to Plans), or put away. The trip's own facts say it; nothing is stored. */
-export type TripStage = 'working' | 'plan' | 'put_away'
+/** Where a trip stands (D54): being worked out, locked in (its dates decided), a plan (sent to Plans), or put away. The trip's own facts say it; nothing is stored. */
+export type TripStage = 'working' | 'locked' | 'plan' | 'put_away'
 
-export function tripStage(trip: Pick<Trip, 'packageId' | 'retiredAt'>): TripStage {
+export function tripStage(trip: Pick<Trip, 'packageId' | 'retiredAt' | 'lockedOn'>): TripStage {
   if (trip.retiredAt) return 'put_away'
-  return trip.packageId ? 'plan' : 'working'
+  if (trip.packageId) return 'plan'
+  return trip.lockedOn ? 'locked' : 'working'
 }
 
 export type TravelChoice = 'drive' | 'fly'

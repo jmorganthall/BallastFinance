@@ -186,6 +186,11 @@ export const tripParkEnum = pgEnum('trip_park', [
   'other',
   'rest',
   'travel',
+  'universal_studios',
+  'islands_of_adventure',
+  'epic_universe',
+  'disney_springs',
+  'citywalk',
 ])
 export const tripReservationKindEnum = pgEnum('trip_reservation_kind', [
   'dining',
@@ -541,8 +546,13 @@ export const trips = pgTable(
     sentOn: date('sent_on'),
     createdAt: date('created_at').notNull(),
     retiredAt: date('retired_at'),
+    /** null means: the dates are still being chosen; a date is the day the family locked the trip in. */
+    lockedOn: date('locked_on'),
+    /** null means: nobody has said how many Disney park days they want. */
+    parkDaysWanted: integer('park_days_wanted'),
   },
   (t) => [
+    check('trips_park_days_wanted_in_range', sql`${t.parkDaysWanted} is null or ${t.parkDaysWanted} between 0 and 60`),
     index('trips_household_idx').on(t.householdId),
     check('trips_dates_in_order', sql`${t.endDate} >= ${t.startDate}`),
     // A car is a vehicle or a typed figure, never both; seats say there is a car.
@@ -694,11 +704,35 @@ export const tripDays = pgTable(
       .references(() => trips.id, { onDelete: 'cascade' }),
     date: date('date').notNull(),
     park: tripParkEnum('park').notNull().default('rest'),
-    /** {notes, ropeDrop, parkChosen} -- parkChosen (D32) is absent on rows from before it and reads as false. */
+    /** {notes, ropeDrop, parkChosen, restPlanned} -- parkChosen (D32) is absent on rows from before it and reads as false, as restPlanned does unless the plan set a rest day. */
     plan: jsonb('plan').notNull().default(sql`'{"notes":"","ropeDrop":false}'::jsonb`),
     sort: integer('sort').notNull().default(0),
   },
   (t) => [uniqueIndex('trip_days_trip_date_idx').on(t.tripId, t.date)],
+)
+
+/**
+ * A hotel booked for part of a trip, said when the trip is locked in; a trip
+ * may have several. Whose hotel it is comes from the resort list by name and
+ * is never stored.
+ */
+export const tripStays = pgTable(
+  'trip_stays',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    checkIn: date('check_in').notNull(),
+    /** The morning they leave, so its night is not in the stay. */
+    checkOut: date('check_out').notNull(),
+  },
+  (t) => [
+    uniqueIndex('trip_stays_trip_check_in_idx').on(t.tripId, t.checkIn),
+    check('trip_stays_named', sql`btrim(${t.name}) <> ''`),
+    check('trip_stays_a_night_or_more', sql`${t.checkOut} > ${t.checkIn}`),
+  ],
 )
 
 /**

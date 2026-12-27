@@ -62,6 +62,8 @@ const trip: Trip = {
   sentOn: null,
   createdAt: TODAY,
   retiredAt: null,
+  lockedOn: null,
+  parkDaysWanted: null,
 }
 
 const choices = (over: Partial<VariantChoices> = {}): VariantChoices => ({
@@ -503,10 +505,12 @@ describe('validation', () => {
 
 describe("a trip's stage", () => {
   it('working it out until it is a plan; put away over both (D54)', () => {
-    const trip = { packageId: null, retiredAt: null }
+    const trip = { packageId: null, retiredAt: null, lockedOn: null }
     expect(tripStage(trip)).toBe('working')
     expect(tripStage({ ...trip, packageId: 'p1' })).toBe('plan')
-    expect(tripStage({ packageId: 'p1', retiredAt: '2026-10-01' })).toBe('put_away')
+    expect(tripStage({ ...trip, lockedOn: '2026-10-01' })).toBe('locked')
+    expect(tripStage({ ...trip, lockedOn: '2026-10-01', packageId: 'p1' })).toBe('plan')
+    expect(tripStage({ packageId: 'p1', lockedOn: null, retiredAt: '2026-10-01' })).toBe('put_away')
     expect(tripStage({ ...trip, retiredAt: '2026-10-01' })).toBe('put_away')
   })
 })

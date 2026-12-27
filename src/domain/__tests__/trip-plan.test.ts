@@ -74,6 +74,8 @@ const trip: Trip = {
   sentOn: null,
   createdAt: TODAY,
   retiredAt: null,
+  lockedOn: null,
+  parkDaysWanted: null,
 }
 
 const variant = (over: Partial<VariantChoices> = {}): TripVariant => ({
@@ -725,6 +727,8 @@ describe("other weeks price the way's resort nights at their own dates (D71, pro
     sentOn: null,
     createdAt: '2026-09-25',
     retiredAt: null,
+    lockedOn: null,
+    parkDaysWanted: null,
   }
   const variant: TripVariant = { id: 'v', tripId: 't', name: 'Fly', choices: { travel: 'fly', lodging: 'disney_resort', lightningLane: 'none', dining: 'out_of_pocket', parkDays: 2 }, createdAt: '2026-09-25' }
   // June nights are $200; any other month has no figure.

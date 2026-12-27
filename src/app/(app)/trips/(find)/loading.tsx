@@ -3,9 +3,13 @@
  * is worked out: the heading and the tabs, still tappable, and where the
  * page will land. Without this file the old page stays on screen until the
  * new one is ready, which reads as a tap that did nothing.
+ *
+ * Kept beside each tab's page and never in trips/ itself: there it also covers
+ * a trip's own pages (/trips/[id]), where Next.js then saves a form but never
+ * leaves the page, the button stuck on what it said when pressed.
  */
 import { Card } from '@/components/ui'
-import { TripsHeader } from './shared'
+import { TripsHeader } from '../shared'
 
 const bar = 'rounded-lg bg-[var(--color-line)] motion-safe:animate-pulse'
 
