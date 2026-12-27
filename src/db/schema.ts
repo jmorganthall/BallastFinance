@@ -550,6 +550,8 @@ export const trips = pgTable(
     lockedOn: date('locked_on'),
     /** null means: nobody has said how many Disney park days they want. */
     parkDaysWanted: integer('park_days_wanted'),
+    /** null means: nobody has said for this trip, so what the household usually buys stands in. */
+    parkHopper: boolean('park_hopper'),
   },
   (t) => [
     check('trips_park_days_wanted_in_range', sql`${t.parkDaysWanted} is null or ${t.parkDaysWanted} between 0 and 60`),

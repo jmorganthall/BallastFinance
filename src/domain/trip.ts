@@ -233,6 +233,8 @@ export interface Trip {
   lockedOn: CivilDate | null
   /** How many days they want in a Disney park; null until somebody says. */
   parkDaysWanted: number | null
+  /** Whether this trip has Park Hopper; null until somebody says. */
+  parkHopper: boolean | null
 }
 
 /** Where a trip stands (D54): being worked out, locked in (its dates decided), a plan (sent to Plans), or put away. The trip's own facts say it; nothing is stored. */

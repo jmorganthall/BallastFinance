@@ -11,6 +11,8 @@ import {
   dayParksWords,
   hourWords,
   isThemePark,
+  isUniversalPark,
+  mayAddParks,
   PARK_LABELS,
   shortDate,
   WEATHER_HORIZON_WORDS,
@@ -120,8 +122,8 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
           </PickButton>
         ) : null}
         {hoppable ? (
-          <PickButton tripId={tripId} day={day} park={on.park} how="then" label={`Go on to ${name} on ${dayName(day.date)}`} accent>
-            Then here
+          <PickButton tripId={tripId} day={day} park={on.park} how="then" label={`Add ${name} to ${dayName(day.date)}`} accent>
+            + Add
           </PickButton>
         ) : null}
         {pickable ? (
@@ -131,6 +133,29 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
         ) : null}
       </div>
     </li>
+  )
+}
+
+/** How a day gets a second park, said on every day whatever it has so far. */
+function HopHint({ day, hopper }: { day: ParkDayComparison; hopper: TripHopper }) {
+  const first = day.places[0]
+  const several = day.places.length > 1
+  if (!mayAddParks(hopper))
+    return (
+      <>
+        One park a day, because you said no to Park Hopper.{' '}
+        <a href="#park-hopper" className="text-[var(--color-accent)] underline underline-offset-4">
+          Change that
+        </a>
+      </>
+    )
+  if (first !== undefined && isUniversalPark(first)) return <>Park Hopper goes between Disney&apos;s four parks, so there is nothing to add to a Universal day.</>
+  if (first === undefined || !isThemePark(first)) return <>Going to more than one Disney park? Pick the first, then add the next.</>
+  return (
+    <>
+      Going to {several ? 'another' : 'a second'} park too? Tap <span className="font-medium text-[var(--color-accent)]">+ Add</span> beside it.
+      {hopper.who === 'nobody' ? ' That says this trip has Park Hopper.' : ''}
+    </>
   )
 }
 
@@ -190,7 +215,7 @@ export function DayCard({
   const others = reservations.filter((r) => r.kind !== 'lightning_lane')
   const first = day.places[0]
   // Somewhere to go on from: a Disney park the day already has.
-  const canHop = hopper.who !== 'nobody' && day.state !== 'off' && first !== undefined && isThemePark(first)
+  const canHop = mayAddParks(hopper) && day.state !== 'off' && first !== undefined && isThemePark(first)
   const settled = day.proposed !== null && !day.undecided && day.proposed.park === day.current
   const row = (on: ParkOnDay<TicketedPark>) => <ParkRow key={on.park} on={on} day={day} tripId={tripId} priorities={priorities} editable={editable} canHop={canHop} />
   return (
@@ -250,6 +275,12 @@ export function DayCard({
             </PickButton>
           ) : null}
         </div>
+      ) : null}
+
+      {editable ? (
+        <p className="mt-3 px-2 text-sm">
+          <HopHint day={day} hopper={hopper} />
+        </p>
       ) : null}
 
       <h4 className={groupTitle}>Disney</h4>
