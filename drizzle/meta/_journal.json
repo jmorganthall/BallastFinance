@@ -274,6 +274,13 @@
       "when": 1798295557169,
       "tag": "0038_annual_fees",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798334284187,
+      "tag": "0039_park_priorities",
+      "breakpoints": true
     }
   ]
 }

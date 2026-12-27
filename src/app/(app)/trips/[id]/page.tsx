@@ -81,6 +81,9 @@ import {
   taskBucket,
   THEME_PARKS,
   laidOutParkDays,
+  lockedPark,
+  SETTLE_PARKS_KEY,
+  taskHref,
   TRIP_LINE_CATEGORIES,
   TRIP_PARKS,
   tripNights,
@@ -798,6 +801,14 @@ export default async function TripPage({
               </form>
             ) : null}
           </div>
+          <p className="mb-4 text-sm">
+            <Link href={`/trips/${trip.id}/parks`} className="font-medium text-[var(--color-accent)] underline underline-offset-4">
+              Settle your parks
+            </Link>{' '}
+            <span className="text-[var(--color-ink-soft)]">
+              Say which parks matter most and see all four side by side, before a Lightning Lane ties you to one.
+            </span>
+          </p>
           <ParkDayPlanCard plan={plan.parkDayPlan} tripId={trip.id} editable={planning} />
           <div className="grid gap-4 md:grid-cols-2">
             {plan.dayViews.map((d) => (
@@ -1141,6 +1152,15 @@ function TaskRow({
             {task.doneOn ? `Done ${humanDate(task.doneOn)} · was due ` : overdue ? 'Was due ' : 'By '}
             <span className={overdue && !task.doneOn ? 'text-[var(--color-behind)]' : ''}>{humanDate(task.dueOn)}</span>
             {lineName ? ` · ${lineName}` : ''}
+            {task.key === SETTLE_PARKS_KEY && !task.doneOn ? (
+              <>
+                {' '}
+                ·{' '}
+                <Link href={taskHref(task)} className="text-[var(--color-accent)] underline underline-offset-4">
+                  settle them
+                </Link>
+              </>
+            ) : null}
             {task.link ? (
               <>
                 {' '}
@@ -1258,8 +1278,8 @@ function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId
       </div>
       <p className="mt-1 text-xs leading-snug text-[var(--color-ink-soft)]">
         From how busy each park is, the weather and the park hours: the quietest park first, a wet day to the parks with the most under cover, a hot
-        day to the one that opens earliest, a late close for the evening, and each of the four parks once before any repeats. A day you set yourself is
-        kept and planned around. Nothing changes until you press &ldquo;Use this plan&rdquo;.
+        day to the one that opens earliest, a late close for the evening, and each park you want once before any repeats. A day you set yourself, or
+        one with a Lightning Lane, is kept and planned around. Nothing changes until you press &ldquo;Use this plan&rdquo;.
       </p>
       {plan.assignments.length > 0 ? (
         <ul className="mt-2 divide-y divide-[var(--color-line)] text-sm">
@@ -1277,11 +1297,16 @@ function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId
           ))}
         </ul>
       ) : (
-        <p className="mt-2 text-sm text-[var(--color-ink-soft)]">Every day is your pick, a travel day, or already gone, so there is nothing for the plan to choose.</p>
+        <p className="mt-2 text-sm text-[var(--color-ink-soft)]">Every day is your pick, held by a Lightning Lane, a travel day, or already gone, so there is nothing for the plan to choose.</p>
       )}
       {plan.unchanged.length > 0 ? (
         <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
           Your pick: {plan.unchanged.map((u) => `${weekdayName(u.date).slice(0, 3)} ${shortDate(u.date)} ${PARK_LABELS[u.park].toLowerCase()}`).join(', ')}.
+        </p>
+      ) : null}
+      {plan.locked.length > 0 ? (
+        <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
+          Held by a Lightning Lane: {plan.locked.map((l) => `${weekdayName(l.date).slice(0, 3)} ${shortDate(l.date)} ${PARK_LABELS[l.park]}`).join(', ')}.
         </p>
       ) : null}
       {plan.unplanned.length > 0 ? (
@@ -1315,7 +1340,8 @@ function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId
 function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tripId: string; today: string; editable: boolean; proposal: ParkDayAssignment | null }) {
   const inPark = THEME_PARKS.includes(day.park)
   const levelPark = inPark ? day.park : 'other'
-  const yourPick = day.day?.plan.parkChosen === true
+  const held = lockedPark(day, day.reservations) !== null
+  const yourPick = !held && day.day?.plan.parkChosen === true
   return (
     <Card>
       <div id={`day-${day.day?.id ?? day.date}`} className="flex items-baseline justify-between gap-4">
@@ -1325,6 +1351,7 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
         <span className="text-sm">
           {PARK_LABELS[day.park]}
           {yourPick ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">(your pick)</span> : null}
+          {held ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">(Lightning Lane booked)</span> : null}
         </span>
       </div>
       {proposal ? (
@@ -1386,8 +1413,8 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
             <input type="hidden" name="day_id" value={day.day.id} />
             <input type="hidden" name="park_was" value={day.day.park} />
             <label className="block text-xs text-[var(--color-ink-soft)]">
-              Where (a change here is your pick, and the plan keeps it)
-              <select name="park" defaultValue={day.day.park} className={input}>
+              {held ? 'Where (held by the Lightning Lane; change that reservation to move it)' : 'Where (a change here is your pick, and the plan keeps it)'}
+              <select name="park" defaultValue={day.day.park} disabled={held} className={input}>
                 {TRIP_PARKS.map((p) => (
                   <option key={p} value={p}>
                     {PARK_LABELS[p]}
