@@ -426,16 +426,17 @@ function planUniversalDays(input: ParkDayPlanInput, laid: ReturnType<typeof layO
 }
 
 /** What a day with no Disney park is proposed as, and why. */
-function planDaysOff(off: readonly TripDay[], laid: ReturnType<typeof layOut>): Map<Id, { park: DayOff; reasons: string[] }> {
+function planDaysOff(off: readonly TripDay[], laid: ReturnType<typeof layOut>, parkDays: number): Map<Id, { park: DayOff; reasons: string[] }> {
   const out = new Map<Id, { park: DayOff; reasons: string[] }>()
   let next: DayOff = 'rest'
   for (const day of off) {
     const rain = laid.weatherOf(day.date)?.precipChance ?? null
     const wet = rain !== null && rain >= RAIN_THRESHOLD_PERCENT
     const levels = [...laid.scores.get(day.id)!.values()].flatMap((s) => (s.available && s.busyness !== null ? [s.busyness] : []))
-    const reasons = levels.length > 0 ? [`the quietest park is at ${Math.min(...levels)} that day`] : []
+    // Why it is left over, and nothing about how good it is: picks can use up the park days whatever the crowds say.
+    const reasons = [parkDays === 0 ? 'this trip has no Disney park days' : parkDays === 1 ? 'this trip has 1 Disney park day, and it is on another day' : `this trip has ${parkDays} Disney park days, all on other days`]
+    if (levels.length > 0) reasons.push(`the quietest park is at ${Math.min(...levels)} that day`)
     if (wet) reasons.push(`${rain}% rain`)
-    reasons.push('a worse day for a park than the ones picked')
     out.set(day.id, { park: wet ? 'rest' : next, reasons })
     if (!wet) next = next === 'rest' ? 'disney_springs' : 'rest'
   }
@@ -460,7 +461,7 @@ export function planParkDays(input: ParkDayPlanInput): ParkDayPlan {
   }
 
   const chosen = chooseParks({ days: plannable, scores, fixedUses: uses, parks, priorities, parkCount })?.parks ?? []
-  const daysOff = planDaysOff(plannable.filter((_, i) => !chosen[i]), laid)
+  const daysOff = planDaysOff(plannable.filter((_, i) => !chosen[i]), laid, input.parkDays ?? plannable.length)
   const atUniversal = planUniversalDays(input, laid)
   const assignments: ParkDayAssignment[] = [...plannable, ...universal].map((day, i) => {
     const there = atUniversal.get(day.id)

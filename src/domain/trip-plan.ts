@@ -584,13 +584,15 @@ export function crowdFreshness(level: Pick<CrowdLevel, 'fetchedOn'>, today: Civi
   return { ageDays, stale: ageDays > staleAfterDays }
 }
 
-/** "quiet", "busy", "packed": a word for a level, for a person who does not think in tens. */
-export function crowdWord(level: number): string {
-  if (level <= 3) return 'quiet'
-  if (level <= 6) return 'moderate'
-  if (level <= 8) return 'busy'
-  return 'packed'
+/** The colour step for a level, 1 to 5: two levels a step on the green-to-red scale (--color-busy-1..5, D32), so it reads at a glance. */
+export function busynessStep(level: number): 1 | 2 | 3 | 4 | 5 {
+  return Math.max(1, Math.min(5, Math.ceil(Math.round(level) / 2))) as 1 | 2 | 3 | 4 | 5
 }
+
+const CROWD_WORDS = { 1: 'very quiet', 2: 'quiet', 3: 'moderate', 4: 'busy', 5: 'packed' } as const
+
+/** A word for a level, for a person who does not think in tens. One word a colour step, so two levels in one colour never read as two different words. */
+export const crowdWord = (level: number): string => CROWD_WORDS[busynessStep(level)]
 
 // ---------------------------------------------------------------- which week
 
