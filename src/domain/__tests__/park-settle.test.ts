@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { addDays } from '../dates'
 import type { ParkHours, ParkWeather } from '../park-data'
 import { compareParkDays, DEFAULT_PARK_PRIORITIES, lockedPark, parkPrioritiesFrom, parkPrioritiesFromFields, planParkDays, worseWords, type ParkDayPlanInput, type ThemePark } from '../park-day-plan'
-import { mustDoSentence, planGaps, settleStatus } from '../park-settle'
+import { dataAlarm, mustDoSentence, planGaps, settleStatus } from '../park-settle'
 import type { VariantChoices } from '../trip'
 import { bookingTimeline, lightningLaneWindow, SETTLE_PARKS_KEY, taskHref, type CrowdLevel, type TripDay, type TripPark, type TripReservation } from '../trip-plan'
 
@@ -185,14 +185,49 @@ describe('what the plan is missing', () => {
     ])
   })
 
-  it('says what is old, and a forecast that should have arrived', () => {
+  it('says a nightly feed has stopped, until it is old enough for the warning at the top', () => {
+    const at = (read: string) => planGaps(plan(2, { today: '2027-06-10', weather: D.slice(0, 2).map((d) => sky(d, 'forecast', read)), hours: allHours(read) }))
+    expect(at('2027-06-05')).toEqual(['The forecast is old (fetched 5 days ago).', 'Some park hours are old (fetched 5 days ago).'])
+    expect(at('2027-06-02')).toEqual([])
+    expect(planGaps(plan(2, { today: '2027-06-10', weather: [sky(D[0], 'forecast', '2027-06-10'), sky(D[1], 'normal', '2027-06-10')], hours: allHours('2027-06-10') }))).toEqual(['No forecast has arrived for 1 of your 2 park days, though one should reach that far by now.'])
+  })
+
+  describe('the warning at the top', () => {
     const today = '2027-06-10'
-    const gaps = planGaps(plan(2, { today, weather: [sky(D[0], 'forecast', '2027-06-01'), sky(D[1], 'normal', '2027-06-01')], hours: allHours('2027-06-01') }))
-    expect(gaps).toEqual([
-      'Some crowd levels are old (fetched 40 days ago).',
-      'No forecast has arrived for 1 of your 2 park days, though one should reach that far by now.',
-      'The forecast is old (fetched 9 days ago).',
-      'Some park hours are old (fetched 9 days ago).',
-    ])
+    const alarm = (read: string, over: Partial<ParkDayPlanInput> = {}, toUniversal = false) =>
+      dataAlarm(plan(2, { today, weather: D.slice(0, 2).map((d) => sky(d, 'forecast', read)), hours: allHours(read), busyness: { crowdLevels: levels([], read) }, ...over }), toUniversal)
+
+    it('is large past 7 days and loud past 30, and not on the day itself', () => {
+      expect(alarm('2027-06-03')).toBeNull()
+      expect(alarm('2027-06-02')).toMatchObject({ level: 'large', headline: 'Some of the data on this page is over a week old' })
+      expect(alarm('2027-06-02')!.lines[0]).toEqual({ feed: 'Weather', loud: false, words: '8 days old, last read Jun 2' })
+      expect(alarm('2027-05-11')!.level).toBe('large')
+      expect(alarm('2027-05-10')!.level).toBe('loud')
+    })
+
+    it('one very old feed is loud and comes first', () => {
+      const got = alarm('2027-06-02', { busyness: { crowdLevels: levels([], '2027-05-01') } })!
+      expect(got.level).toBe('loud')
+      expect(got.lines.map((l) => [l.feed, l.loud])).toEqual([['Crowd forecast', true], ['Weather', false], ['Park hours', false]])
+    })
+
+    it('data that should be here and never came is loud, typical weather and last year standing in or not', () => {
+      expect(alarm(today, { hours: [] })).toMatchObject({ level: 'loud', lines: [{ feed: 'Park hours', words: 'never arrived for any day still to come' }] })
+      expect(alarm(today, { weather: [sky(D[0], 'forecast', today), sky(D[1], 'normal', today)] })!.lines).toEqual([{ feed: 'Weather', loud: true, words: 'never arrived for 1 of 2 days still to come' }])
+      expect(alarm(today, { busyness: { crowdLevels: [] } })!.lines[0]!.feed).toBe('Crowd forecast')
+    })
+
+    it('says nothing about a trip further off than the feeds reach, or what a person typed', () => {
+      const edge = '2027-05-31'
+      expect(alarm(edge, { today: edge, weather: D.slice(0, 2).map((d) => sky(d, 'subseasonal', edge)) })).toBeNull()
+      expect(alarm(TODAY, { today: TODAY, weather: [], hours: [], busyness: { crowdLevels: [] } })).toBeNull()
+      expect(alarm(today, { busyness: { crowdLevels: levels([], '2027-01-01').map((l) => ({ ...l, source: 'typed' })) } })).toBeNull()
+    })
+
+    it("counts Universal's parks only on a trip that goes there", () => {
+      const old = [...allHours(today), hours(D[0], 'epic_universe', '09:00', '20:00', '2027-05-01')]
+      expect(alarm(today, { hours: old })).toBeNull()
+      expect(alarm(today, { hours: old }, true)!.level).toBe('loud')
+    })
   })
 })

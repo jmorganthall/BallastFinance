@@ -13,7 +13,7 @@ import { blendWeather, busynessFor, dataAge, splitWeather } from './park-data'
 import { isThemePark, lockedPark, ticketedPark, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkPriorities, type ThemePark, type TicketedPark } from './park-day-plan'
 import type { ParkAdvice } from './park-advice'
 import type { Trip } from './trip'
-import { CROWD_STALE_AFTER_DAYS, dayParks, isParkDay, isUniversalPark, LIGHTNING_LANE_PASS_NAMES, needsPark, PARK_LABELS, shortDate, THEME_PARKS, UNIVERSAL_PARKS, type LightningLaneWindow, type TripDay, type TripReservation } from './trip-plan'
+import { dayParks, isParkDay, isUniversalPark, LIGHTNING_LANE_PASS_NAMES, needsPark, PARK_LABELS, shortDate, THEME_PARKS, UNIVERSAL_PARKS, type LightningLaneWindow, type TripDay, type TripReservation } from './trip-plan'
 import type { TripShape } from './trip-shape'
 import type { TripStay } from './trip-stay'
 
@@ -30,6 +30,8 @@ export interface ParkSettleView {
   status: SettleStatus
   /** What the plan had to do without, or that is old, in words. */
   gaps: string[]
+  /** The page's weather, hours or crowd levels are too old to trust, or never came; null while they are current. */
+  alarm: DataAlarm | null
   /** The hotels booked; none while the trip is not locked in. */
   stays: TripStay[]
   /** How many Disney park days the plan is working to; null gives every open day a park. */
@@ -134,10 +136,81 @@ export const FORECAST_REACH_DAYS = 15
 export const NIGHTLY_FEED_OLD_AFTER_DAYS = 3
 
 /**
+ * A day this near with nothing from a feed means the feed never came. Set
+ * well inside what each one gives (16 days of forecast, 30 of crowds, more of
+ * hours), so the hours before the nightly read, or a few missed nights at the
+ * far edge, never raise a false alarm.
+ */
+export const FORECAST_MISSING_WITHIN_DAYS = 10
+export const FEEDS_MISSING_WITHIN_DAYS = 21
+/** The household's own lines (Dec 27, 2026): a large warning past a week, a loud red one past a month. */
+export const OLD_DATA_AFTER_DAYS = 7
+export const VERY_OLD_DATA_AFTER_DAYS = 30
+
+const oldest = (found: readonly CivilDate[]) => found.reduce<CivilDate | null>((a, b) => (a === null || compareDates(b, a) < 0 ? b : a), null)
+
+export interface DataAlarm {
+  /** loud: over a month old, or it should be here and never came. */
+  level: 'large' | 'loud'
+  headline: string
+  /** One a feed, the loud ones first. */
+  lines: { feed: string; words: string; loud: boolean }[]
+}
+
+/**
+ * Whether the figures on the parks page can be trusted, by when the oldest
+ * one shown was read: the weather, the park hours and the crowd levels of
+ * every day still to come. Only what the page shows counts, so a source
+ * nothing on it comes from never sets this off. Not judged: a level a person
+ * typed, a typical day's weather and last year's crowds, none of which go
+ * out of date. A day so near that a feed must cover it, with nothing from
+ * that feed, is as loud as very old data.
+ */
+export function dataAlarm(input: Pick<ParkDayPlanInput, 'days' | 'busyness' | 'weather' | 'hours' | 'today'>, toUniversal: boolean): DataAlarm | null {
+  const { today } = input
+  const dates = input.days.map((d) => d.date).filter((d) => compareDates(d, today) >= 0)
+  const parks = [...THEME_PARKS, ...(toUniversal ? UNIVERSAL_PARKS : [])]
+  const split = splitWeather(input.weather)
+
+  /** Each day's reads, and how far ahead the feed is sure to reach. */
+  const feed = (name: string, reach: number, readOn: (date: CivilDate) => { reads: CivilDate[]; judged: boolean }): DataAlarm['lines'][number] | null => {
+    const days = dates.map((date) => ({ date, ...readOn(date) }))
+    const absent = days.filter((d) => d.judged && d.reads.length === 0 && compareDates(d.date, today) <= reach).length
+    if (absent > 0) return { feed: name, loud: true, words: `never arrived for ${absent === dates.length ? (absent === 1 ? 'the day' : 'any day') : `${absent} of ${dates.length} days`} still to come` }
+    const from = oldest(days.flatMap((d) => d.reads))
+    const age = from ? compareDates(today, from) : 0
+    return from && age > OLD_DATA_AFTER_DAYS ? { feed: name, loud: age > VERY_OLD_DATA_AFTER_DAYS, words: `${age} days old, last read ${shortDate(from)}` } : null
+  }
+
+  const found = [
+    feed('Weather', FORECAST_MISSING_WITHIN_DAYS, (date) => {
+      const shown = blendWeather({ ...split, date })
+      // An outlook standing in on a day a forecast must reach is a forecast that never came.
+      const due = compareDates(date, today) <= FORECAST_MISSING_WITHIN_DAYS
+      return { reads: shown && shown.horizon !== 'normal' && !(due && shown.horizon !== 'forecast') ? [shown.fetchedOn] : [], judged: true }
+    }),
+    feed('Park hours', FEEDS_MISSING_WITHIN_DAYS, (date) => ({ reads: input.hours.filter((h) => h.date === date && parks.includes(h.park)).map((h) => h.fetchedOn), judged: true })),
+    feed('Crowd forecast', FEEDS_MISSING_WITHIN_DAYS, (date) => {
+      const levels = parks.flatMap((park) => busynessFor({ ...input.busyness, date, park }) ?? [])
+      const read = levels.filter((l) => l.source !== 'typed' && l.source !== 'last_year')
+      return { reads: read.flatMap((l) => (l.fetchedOn ? [l.fetchedOn] : [])), judged: read.length === 0 && !levels.some((l) => l.source === 'typed') }
+    }),
+  ].flatMap((line) => line ?? [])
+  if (found.length === 0) return null
+  const loud = found.some((l) => l.loud)
+  return {
+    level: loud ? 'loud' : 'large',
+    headline: loud ? "Don't plan from this page yet: its data is badly out of date or missing" : 'Some of the data on this page is over a week old',
+    lines: [...found].sort((a, b) => Number(b.loud) - Number(a.loud)),
+  }
+}
+
+/**
  * What the plan had to do without on the park days ahead, a line each:
  * missing crowd levels, weather and hours, and any that are old. Empty when
  * everything is there and fresh. A typical figure for a far-off date is not
- * a gap; no forecast for a day a forecast reaches is.
+ * a gap; no forecast for a day a forecast reaches is. Anything over a week
+ * old is dataAlarm's to say.
  */
 export function planGaps(input: Pick<ParkDayPlanInput, 'days' | 'busyness' | 'weather' | 'hours' | 'today' | 'reservations'>): string[] {
   const { today } = input
@@ -146,7 +219,8 @@ export function planGaps(input: Pick<ParkDayPlanInput, 'days' | 'busyness' | 'we
   const parks = THEME_PARKS.filter(isThemePark)
   const of = (n: number) => (n === dates.length ? (n === 1 ? 'your park day' : 'any of your park days') : `${n} of your ${dates.length} park days`)
   const age = (fetchedOn: CivilDate) => compareDates(today, fetchedOn)
-  const oldest = (found: readonly CivilDate[]) => found.reduce<CivilDate | null>((a, b) => (a === null || compareDates(b, a) < 0 ? b : a), null)
+  /** Old enough to mention, and not yet so old that dataAlarm says it louder. */
+  const stopped = (from: CivilDate | null): from is CivilDate => from !== null && age(from) > NIGHTLY_FEED_OLD_AFTER_DAYS && age(from) <= OLD_DATA_AFTER_DAYS
   const out: string[] = []
 
   const levels = dates.map((date) => parks.map((park) => busynessFor({ ...input.busyness, date, park })))
@@ -156,8 +230,6 @@ export function planGaps(input: Pick<ParkDayPlanInput, 'days' | 'busyness' | 'we
   if (partly > 0) out.push(`Some parks have no crowd level on ${of(partly)}; the plan takes those as middling.`)
   const guessed = levels.filter((day) => day.some((l) => l?.source === 'last_year')).length
   if (guessed > 0) out.push(`No crowd forecast reaches ${of(guessed)} yet, so the plan goes by how busy each park was on the same weekday last year.`)
-  const crowdsFrom = oldest(levels.flat().flatMap((l) => (l && l.source !== 'typed' && l.source !== 'last_year' && l.fetchedOn ? [l.fetchedOn] : [])))
-  if (crowdsFrom && age(crowdsFrom) > CROWD_STALE_AFTER_DAYS) out.push(`Some crowd levels are old (${dataAge(crowdsFrom, today)}).`)
 
   const split = splitWeather(input.weather)
   const weather = dates.map((date) => ({ date, blended: blendWeather({ ...split, date }) }))
@@ -166,12 +238,12 @@ export function planGaps(input: Pick<ParkDayPlanInput, 'days' | 'busyness' | 'we
   const late = weather.filter((w) => w.blended && w.blended.horizon !== 'forecast' && compareDates(w.date, today) <= FORECAST_REACH_DAYS).length
   if (late > 0) out.push(`No forecast has arrived for ${of(late)}, though one should reach that far by now.`)
   const forecastFrom = oldest(weather.flatMap((w) => (w.blended?.horizon === 'forecast' ? [w.blended.fetchedOn] : [])))
-  if (forecastFrom && age(forecastFrom) > NIGHTLY_FEED_OLD_AFTER_DAYS) out.push(`The forecast is old (${dataAge(forecastFrom, today)}).`)
+  if (stopped(forecastFrom)) out.push(`The forecast is old (${dataAge(forecastFrom, today)}).`)
 
   const hours = dates.map((date) => input.hours.filter((h) => h.date === date))
   const unknown = hours.filter((h) => h.length === 0).length
   if (unknown > 0) out.push(`No park hours yet for ${of(unknown)}, so opening and closing times do not count there.`)
   const hoursFrom = oldest(hours.flat().map((h) => h.fetchedOn))
-  if (hoursFrom && age(hoursFrom) > NIGHTLY_FEED_OLD_AFTER_DAYS) out.push(`Some park hours are old (${dataAge(hoursFrom, today)}).`)
+  if (stopped(hoursFrom)) out.push(`Some park hours are old (${dataAge(hoursFrom, today)}).`)
   return out
 }

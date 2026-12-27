@@ -1183,7 +1183,12 @@ principles, and they are non-negotiable.
   timeline's `settle_parks` to-do comes 3 days before that and is there only
   while a day needs a park; a change of days never brings back a to-do a
   person took off (`refreshTimeline`'s scope). `planGaps` says on the page
-  what data is missing or old. "Settled" is never stored.
+  what data is missing or old. "Settled" is never stored. **Old data is said
+  loudly, at the very top** (the household, Dec 27, 2026): `dataAlarm` takes
+  the oldest weather, hours or crowd figure the page shows for a day still to
+  come, large past `OLD_DATA_AFTER_DAYS` (7), solid red past
+  `VERY_OLD_DATA_AFTER_DAYS` (30) or when a day a feed must cover has nothing
+  from it. A typed level, typical weather and last year's crowds never count.
 - **The parks page speaks in two voices, and a day can hold more than one
   park** (asked for by the household on Dec 27, 2026; not yet in the PRD).
   `src/domain/park-advice.ts`: "If I was planning this trip" is
@@ -1404,7 +1409,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1506 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1516 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
