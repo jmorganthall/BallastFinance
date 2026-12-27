@@ -7,20 +7,23 @@
  * reservations and choices; "settled" is never stored.
  */
 
-import { addDays, compareDates, type CivilDate } from './dates'
+import { compareDates, type CivilDate } from './dates'
 import { humanDistance } from './next-due'
-import { blendWeather, busynessFor, dataAge, splitWeather, type BusynessSource, type BusynessSources, type ParkHours } from './park-data'
-import { isThemePark, lockedPark, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkPriorities, type ThemePark, type TicketedPark } from './park-day-plan'
+import { blendWeather, busynessFor, dataAge, splitWeather } from './park-data'
+import { isThemePark, lockedPark, ticketedPark, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkPriorities, type ThemePark, type TicketedPark } from './park-day-plan'
+import type { ParkAdvice } from './park-advice'
 import type { Trip } from './trip'
-import { CROWD_STALE_AFTER_DAYS, isParkDay, isUniversalPark, LIGHTNING_LANE_PASS_NAMES, needsPark, PARK_LABELS, shortDate, THEME_PARKS, UNIVERSAL_PARKS, type LightningLaneWindow, type TripDay, type TripPark, type TripReservation } from './trip-plan'
+import { CROWD_STALE_AFTER_DAYS, dayParks, isParkDay, isUniversalPark, LIGHTNING_LANE_PASS_NAMES, needsPark, PARK_LABELS, shortDate, THEME_PARKS, UNIVERSAL_PARKS, type LightningLaneWindow, type TripDay, type TripReservation } from './trip-plan'
 import type { TripShape } from './trip-shape'
-import { stayOnNight, type TripStay } from './trip-stay'
+import type { TripStay } from './trip-stay'
 
 /** The "settle your parks" page: every park on every day, the plan, what is booked, and when booking opens. */
 export interface ParkSettleView {
   trip: Trip
   comparison: ParkDayComparison[]
   plan: ParkDayPlan
+  /** What Ballast would do on its own, and how its advice bends around the picks. */
+  advice: ParkAdvice
   priorities: ParkPriorities
   reservations: TripReservation[]
   window: LightningLaneWindow | null
@@ -31,15 +34,8 @@ export interface ParkSettleView {
   stays: TripStay[]
   /** How many Disney park days the plan is working to; null gives every open day a park. */
   parkDays: number | null
-  /** How busy Universal's parks are on the days around a night at one of its hotels, or a day at one of its parks. */
-  universal: { date: CivilDate; parks: UniversalOnDay[] }[]
-}
-
-export interface UniversalOnDay {
-  park: TripPark
-  busyness: number | null
-  source: BusynessSource | null
-  hours: ParkHours | null
+  /** The trip goes to Universal, so its parks are open on every day rather than folded away. */
+  universal: boolean
 }
 
 /**
@@ -51,29 +47,15 @@ export function parkDaysAsked(trip: Pick<Trip, 'lockedOn' | 'parkDaysWanted'>, s
   return trip.parkDaysWanted ?? (trip.lockedOn ? shape.parkDaysMax : null)
 }
 
-/** Universal's parks on the days they make sense: waking up or going to sleep at one of its hotels, or already picked. */
-export function universalDays(days: readonly TripDay[], stays: readonly TripStay[], busyness: BusynessSources, hours: readonly ParkHours[] = []): ParkSettleView['universal'] {
-  const there = (date: CivilDate) => stayOnNight(stays, date)?.brand === 'universal'
-  return days
-    .filter((d) => there(d.date) || there(addDays(d.date, -1)) || isUniversalPark(d.park))
-    .map((d) => ({
-      date: d.date,
-      parks: UNIVERSAL_PARKS.map((park) => {
-        const busy = busynessFor({ ...busyness, date: d.date, park })
-        return { park, busyness: busy?.level ?? null, source: busy?.source ?? null, hours: hours.find((h) => h.park === park && h.date === d.date) ?? null }
-      }),
-    }))
+/** Whether the trip has anything to do with Universal: a night at one of its hotels, a day at one of its parks, or tickets. */
+export function goesToUniversal(days: readonly TripDay[], stays: readonly TripStay[], reservations: readonly TripReservation[]): boolean {
+  return stays.some((s) => s.brand === 'universal') || days.some((d) => dayParks(d).some(isUniversalPark) || ticketedPark(d.date, reservations) !== null)
 }
 
 /** Of the days still to come, how many are decided: a day only counts as open while nobody, and no plan, has said what it is for. */
 export function settledDays(days: readonly TripDay[], today: CivilDate): { settled: number; ahead: number } {
   const ahead = days.filter((d) => compareDates(d.date, today) >= 0)
   return { settled: ahead.filter((d) => !needsPark(d)).length, ahead: ahead.length }
-}
-
-/** Universal's parks to offer on one day; none on most. */
-export function universalOn(days: ParkSettleView['universal'], date: CivilDate): ParkSettleView['universal'][number]['parks'] {
-  return days.find((d) => d.date === date)?.parks ?? []
 }
 
 /** The park days wanted as a form's box holds them: empty while nobody has said. */
@@ -109,7 +91,7 @@ export function settleStatus(input: {
   const needPark = ahead.filter((d) => needsPark(d) && parkOf(d) === null).map((d) => d.date)
   const booked = ahead.filter((d) => lockedPark(d, reservations) !== null).length
   const settled = ahead.length > 0 && needPark.length === 0
-  const visited = new Set(input.days.map((d) => parkOf(d) ?? d.park))
+  const visited = new Set(input.days.flatMap((d) => [...dayParks(d), ...(parkOf(d) ? [parkOf(d)] : [])]))
   const mustDoWithoutADay = settled ? [...THEME_PARKS.filter(isThemePark), ...UNIVERSAL_PARKS].filter((p) => input.priorities[p] === 'must_do' && !visited.has(p)) : []
 
   const days = (n: number) => `${n} park ${n === 1 ? 'day' : 'days'}`

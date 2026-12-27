@@ -10,7 +10,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Card, humanDate, PageHeader, Problem } from '@/components/ui'
-import { dataAge, PARK_LABELS, QUEUE_TIMES_ATTRIBUTION, RESERVATION_KIND_LABELS, shortDate, THEME_PARKS, WEATHER_HORIZON_WORDS, weekdayName, type InParkView, type TripPark } from '@/domain'
+import { dataAge, dayParksWords, PARK_LABELS, QUEUE_TIMES_ATTRIBUTION, RESERVATION_KIND_LABELS, shortDate, THEME_PARKS, WEATHER_HORIZON_WORDS, weekdayName, type InParkView, type TripPark } from '@/domain'
 import { checkWaitsAction } from '@/server/actions'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
 import { requireEngine } from '@/server/session'
@@ -88,7 +88,7 @@ export default async function InParkPage({
 
   return (
     <>
-      <PageHeader title={view.park ? PARK_LABELS[view.park] : PARK_LABELS[view.planned]} subtitle={`${weekdayName(view.date)}, ${humanDate(view.date)} · ${view.trip.name}`} />
+      <PageHeader title={view.park ? PARK_LABELS[view.park] : dayParksWords(view.planned)} subtitle={`${weekdayName(view.date)}, ${humanDate(view.date)} · ${view.trip.name}`} />
 
       <p className="-mt-4 mb-4 text-sm">
         <Link href={`/trips/${id}`} className="text-[var(--color-accent)] underline underline-offset-4">
@@ -107,7 +107,7 @@ export default async function InParkPage({
           <Link key={p} href={href(view.date, p)} aria-current={p === view.park ? 'page' : undefined} className={chip(p === view.park)}>
             <span>
               {PARK_LABELS[p]}
-              {p === view.planned ? <span className="block text-xs font-normal text-[var(--color-ink-soft)]">your plan</span> : null}
+              {view.planned.includes(p) ? <span className="block text-xs font-normal text-[var(--color-ink-soft)]">{view.planned.length > 1 ? `your plan, ${['first', 'second', 'third', 'fourth'][view.planned.indexOf(p)]}` : 'your plan'}</span> : null}
             </span>
           </Link>
         ))}
@@ -190,7 +190,7 @@ export default async function InParkPage({
           <Link key={d.date} href={href(d.date, null)} aria-current={d.date === view.date ? 'page' : undefined} className={chip(d.date === view.date)}>
             <span>
               {weekdayName(d.date).slice(0, 3)}, {shortDate(d.date)}
-              <span className="block text-xs font-normal text-[var(--color-ink-soft)]">{PARK_LABELS[d.park]}</span>
+              <span className="block text-xs font-normal text-[var(--color-ink-soft)]">{dayParksWords(d.parks)}</span>
             </span>
           </Link>
         ))}
