@@ -17,6 +17,8 @@ COPY . .
 # is exactly the kind of thing that later gets copied into a deployment.
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
+# The server's node_modules apart from the app, so it can be a layer of its own.
+RUN mv .next/standalone/node_modules /app/runtime_modules
 # The bootstrap is bundled to a single file so the runtime image needs neither
 # node_modules nor the drizzle-kit CLI, which is a devDependency: calling the
 # CLI at boot would mean fetching it from npm on every container start.
@@ -27,12 +29,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
-# The git revision this image was built from, so the running app can compare
-# itself with the published `latest` and say when a newer one exists. The
-# publish workflow passes it; a plain local build leaves it empty and the check
-# reports "unavailable" rather than guessing.
-ARG GIT_SHA=""
-ENV BALLAST_BUILD_SHA=$GIT_SHA
+
+# Layers are ordered by how often they change, because an update downloads
+# every layer from the first changed one on. System packages and node_modules
+# (most of the image) come first and stay the same between releases; the app
+# itself comes last. Nothing above the app may read the revision.
 
 # pg_dump, for the backup the bootstrap takes before a migration. It must be
 # the server's major version or newer: the database is postgres:16. Should a
@@ -45,6 +46,7 @@ RUN addgroup -g 1001 -S nodejs && adduser -S ballast -u 1001
 # folder's owner, so the default mount is writable by the app's user.
 RUN mkdir /backups && chown ballast:nodejs /backups
 
+COPY --from=builder --chown=ballast:nodejs /app/runtime_modules ./node_modules
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=ballast:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=ballast:nodejs /app/.next/static ./.next/static
@@ -54,6 +56,14 @@ COPY --from=builder --chown=ballast:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=ballast:nodejs /app/drizzle ./drizzle
 COPY --from=builder --chown=ballast:nodejs /app/dist/bootstrap.mjs ./bootstrap.mjs
 COPY --chown=ballast:nodejs docker/entrypoint.sh ./entrypoint.sh
+
+# Last, because it differs in every build: the git revision this image was
+# built from, so the running app can compare
+# itself with the published `latest` and say when a newer one exists. The
+# publish workflow passes it; a plain local build leaves it empty and the check
+# reports "unavailable" rather than guessing.
+ARG GIT_SHA=""
+ENV BALLAST_BUILD_SHA=$GIT_SHA
 
 USER ballast
 EXPOSE 3000

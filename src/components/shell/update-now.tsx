@@ -2,69 +2,88 @@
 
 /**
  * "Update now" in the footer's update notice (design 2026-10-29). Pressing it
- * asks the server to call Watchtower; the page then waits for a different
- * build to answer and reloads. It gives up after four minutes and says so,
- * because Watchtower taking the request never meant the build changed.
+ * asks the server to call Watchtower; the page then says what is happening
+ * (downloading, restarting, opening the new version), waits for a different
+ * build to answer and reloads. It gives up after four minutes, or sooner once
+ * Watchtower has answered, and says so, because Watchtower taking the request
+ * never meant the build changed.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { updateNowAction } from '@/server/actions'
-import { GIVE_UP_AFTER_MS, POLL_EVERY_MS, outcomeOfCallError, shouldReload } from './update-now-logic'
+import {
+  GIVE_UP_AFTER_ANSWER_MS,
+  GIVE_UP_AFTER_MS,
+  POLL_EVERY_MS,
+  askWhichBuild,
+  isAnotherBuild,
+  outcomeOfCallError,
+  waitingWords,
+} from './update-now-logic'
 
 type Phase =
   | { kind: 'idle' }
-  | { kind: 'starting' }
-  | { kind: 'updating'; since: number }
+  | { kind: 'waiting'; answering: boolean }
+  | { kind: 'opening' }
   | { kind: 'stuck' }
   | { kind: 'error'; message: string }
 
 export function UpdateNow({ revision }: { revision: string | null }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  const giveUpAt = useRef(0)
+  const waiting = phase.kind === 'waiting'
 
   useEffect(() => {
-    if (phase.kind !== 'updating') return
-    const timer = setInterval(async () => {
-      if (Date.now() - phase.since > GIVE_UP_AFTER_MS) {
-        clearInterval(timer)
+    if (!waiting) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const ask = async () => {
+      const polled = await askWhichBuild()
+      if (stopped) return
+      if (isAnotherBuild(revision, polled)) {
+        setPhase({ kind: 'opening' })
+        window.location.reload()
+        return
+      }
+      if (Date.now() > giveUpAt.current) {
         setPhase({ kind: 'stuck' })
         return
       }
-      try {
-        const response = await fetch('/api/version', { cache: 'no-store' })
-        const polled = response.ok ? ((await response.json()) as { revision: string | null }) : null
-        if (shouldReload(revision, polled)) window.location.reload()
-      } catch {
-        // The container is between builds; keep asking.
-      }
-    }, POLL_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [phase, revision])
+      setPhase({ kind: 'waiting', answering: polled !== null })
+      timer = setTimeout(ask, POLL_EVERY_MS)
+    }
+    timer = setTimeout(ask, POLL_EVERY_MS)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [waiting, revision])
 
   const press = async () => {
-    setPhase({ kind: 'starting' })
-    let result: Awaited<ReturnType<typeof updateNowAction>> | undefined
+    giveUpAt.current = Date.now() + GIVE_UP_AFTER_MS
+    setPhase({ kind: 'waiting', answering: true })
+    // The wait may already have ended (a new build answered first): never go back from that.
+    const stopWaiting = (next: Phase) => setPhase((now) => (now.kind === 'waiting' ? next : now))
     try {
-      result = await updateNowAction()
+      const result = await updateNowAction()
+      // No answer at all: the session ended and the action sent the page to sign in.
+      if (!result) stopWaiting({ kind: 'idle' })
+      else if (!result.started) stopWaiting({ kind: 'error', message: result.message })
+      else if (result.answered) giveUpAt.current = Date.now() + GIVE_UP_AFTER_ANSWER_MS
     } catch (error) {
-      setPhase(
-        outcomeOfCallError(error) === 'started'
-          ? { kind: 'updating', since: Date.now() }
-          : { kind: 'error', message: 'Something went wrong before Watchtower was asked. Nothing was updated.' },
-      )
-      return
+      if (outcomeOfCallError(error) === 'failed') {
+        stopWaiting({
+          kind: 'error',
+          message: 'Something went wrong before Watchtower was asked. Nothing was updated.',
+        })
+      }
     }
-    // No answer at all: the session ended and the action sent the page to sign in.
-    if (!result) {
-      setPhase({ kind: 'idle' })
-      return
-    }
-    setPhase(result.started ? { kind: 'updating', since: Date.now() } : { kind: 'error', message: result.message })
   }
 
-  if (phase.kind === 'updating') {
+  if (phase.kind === 'waiting' || phase.kind === 'opening') {
     return (
       <p className="mt-4 font-medium" role="status">
-        Updating — back in a minute
+        {phase.kind === 'opening' ? 'The new version is up. Opening it…' : waitingWords(phase.answering)}
       </p>
     )
   }
@@ -84,10 +103,9 @@ export function UpdateNow({ revision }: { revision: string | null }) {
       <button
         type="button"
         onClick={press}
-        disabled={phase.kind === 'starting'}
-        className="rounded-xl bg-[var(--color-accent)] px-4 py-2 font-medium text-[var(--color-on-fill)] disabled:opacity-60"
+        className="rounded-xl bg-[var(--color-accent)] px-4 py-2 font-medium text-[var(--color-on-fill)]"
       >
-        {phase.kind === 'starting' ? 'Starting…' : 'Update now'}
+        Update now
       </button>
       {phase.kind === 'error' ? (
         <p className="mt-2 text-[var(--color-behind)]" role="alert">
