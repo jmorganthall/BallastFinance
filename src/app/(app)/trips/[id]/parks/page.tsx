@@ -23,6 +23,7 @@ import {
   QUEUE_TIMES_ATTRIBUTION,
   stayOnNight,
   type ParkDayPlan,
+  type DataAlarm,
   type ParkPriorities,
   type TripHopper,
 } from '@/domain'
@@ -55,6 +56,34 @@ function UsePlan({ tripId, plan, editable, label }: { tripId: string; plan: Park
         Sets {changes} {changes === 1 ? 'day' : 'days'}. You can still change any day until its Lightning Lane is booked.
       </p>
     </form>
+  )
+}
+
+/** The page's data is too old to plan from: large past a week, solid red past a month or when it never came. */
+function OldData({ alarm }: { alarm: DataAlarm }) {
+  const loud = alarm.level === 'loud'
+  return (
+    <div
+      role="alert"
+      className={`mb-4 flex items-start gap-3 rounded-xl p-4 sm:p-5 ${loud ? 'bg-[var(--color-alarm)] text-white' : 'border-2 border-[var(--color-caution)] bg-[var(--color-caution-soft)]'}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" className={`shrink-0 ${loud ? 'h-10 w-10' : 'h-8 w-8 text-[var(--color-caution)]'}`} fill="currentColor">
+        <path fillRule="evenodd" d="M12 2.5a1.6 1.6 0 0 1 1.4.8l9 15.8a1.6 1.6 0 0 1-1.4 2.4H3a1.6 1.6 0 0 1-1.4-2.4l9-15.8a1.6 1.6 0 0 1 1.4-.8Zm0 5.7a1.2 1.2 0 0 0-1.2 1.2v4.4a1.2 1.2 0 1 0 2.4 0V9.4A1.2 1.2 0 0 0 12 8.2Zm0 7.7a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />
+      </svg>
+      <div className="min-w-0">
+        <h2 className={`font-bold ${loud ? 'text-2xl' : 'text-xl'}`}>{alarm.headline}</h2>
+        <ul className={`mt-2 space-y-1 ${loud ? 'text-lg' : 'text-base'}`}>
+          {alarm.lines.map((l) => (
+            <li key={l.feed}>
+              <span className="font-semibold">{l.feed}:</span> {l.words}
+            </li>
+          ))}
+        </ul>
+        <Link href="/trips/data" className="mt-2 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+          Read it again on Data collection
+        </Link>
+      </div>
+    </div>
   )
 }
 
@@ -96,7 +125,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
   const { engine } = await requireEngine()
   const view = await engine.reading((e) => e.parkSettleView(id))
   if (!view) notFound()
-  const { trip, plan, advice, priorities, status, window, gaps } = view
+  const { trip, plan, advice, priorities, status, window, gaps, alarm } = view
   const today = engine.today()
   const editable = !trip.retiredAt
   const days = view.comparison.filter((d) => d.date >= today)
@@ -104,6 +133,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
 
   return (
     <>
+      {alarm ? <OldData alarm={alarm} /> : null}
       <PageHeader title="What are you doing each day?" subtitle={`${trip.name} · ${humanDate(trip.startDate)} to ${humanDate(trip.endDate)}`} />
       <p className="-mt-4 mb-4 text-sm">
         <Link href={`/trips/${trip.id}`} className="text-[var(--color-accent)] underline underline-offset-4">
