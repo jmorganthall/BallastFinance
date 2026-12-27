@@ -28,9 +28,11 @@ import {
   setDvcAvailabilityPullAction,
 } from '@/server/actions'
 import type { SourceArrived } from '@/server/engine'
+import { crowdRun } from '@/server/crowd-run'
 import { dvcPullFailure, dvcPullRunningSince } from '@/server/dvc-pull-runner'
 import { addDays, dvcMonthTestQuery, dvcNightDetailWords, dvcPullPlanWords, DVC_QUERY_MAX_NIGHTS, DVC_ROOM_TYPES_READ, dvcOpennessByResort, dvcPerPointSpread, dvcPointCostRows, dvcRatePerPointCents, crowdPullSummary, ratesPullSummary, POINTS_CREDIT, QUEUE_TIMES_ATTRIBUTION, RESORTINGS_CREDIT, stayKey, stayWords, shortDate } from '@/domain'
 import { input, secondaryButton, sectionTitle, smallButton, TripsHeader } from '../shared'
+import { CrowdRunStatus } from './crowd-run-status'
 
 export const dynamic = 'force-dynamic'
 
@@ -110,7 +112,7 @@ export default async function TripsDataPage({
       <Card>
         <ul className="space-y-1 text-sm">
           <li>
-            <span className="font-medium">Every night:</span> the weather and its outlook, each park&apos;s crowd outlook about three months out, and the four parks&apos; hours as far ahead as Disney posts them.
+            <span className="font-medium">Every night:</span> the weather and its outlook, each Disney park&apos;s crowd outlook about three months out, how busy every Disney and Universal park turned out to be, and their hours as far ahead as they are posted.
           </li>
           <li>
             <span className="font-medium">Every Sunday:</span> Thrill Data&apos;s crowd calendar for the next twelve months, kept as it arrives.
@@ -140,7 +142,22 @@ export default async function TripsDataPage({
           <Arrived what="Forecast" from="Open-Meteo" got={arrived.weather} />
           <Arrived what="Park hours" from="ThemeParks.wiki" got={arrived.hours} />
           <Arrived what="How busy each park will be" from="Queue-Times" got={arrived.outlook} />
+          <li>
+            <span className="font-medium">How busy each park turned out to be</span> from Queue-Times, for last year&apos;s levels:{' '}
+            {arrived.past.from && arrived.past.to ? (
+              <>
+                {humanDate(arrived.past.from)} to {humanDate(arrived.past.to)}, at {arrived.past.parks} of 7 parks
+              </>
+            ) : (
+              <span className="text-[var(--color-caution)]">nothing has arrived yet</span>
+            )}
+          </li>
           <Arrived what="How busy, the months after that" from="Thrill Data" got={arrived.calendar} />
+          {arrived.calendarProblem ? (
+            <li className="text-[var(--color-caution)]">
+              Thrill Data was last asked {humanDate(arrived.calendarProblem.on)} and brought nothing. {arrived.calendarProblem.problem}
+            </li>
+          ) : null}
           <li>
             <span className="font-medium">Posted waits</span> from Queue-Times:{' '}
             {arrived.waits.latest ? (
@@ -152,11 +169,12 @@ export default async function TripsDataPage({
             )}
           </li>
         </ul>
+        <CrowdRunStatus run={crowdRun()} at={at} />
         <p className="mt-3 text-xs text-[var(--color-ink-soft)]">
           <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
             {QUEUE_TIMES_ATTRIBUTION.text}
           </a>
-          . Past those days, the calendar shows typical weather for the date and no park hours.
+          . Past those days, a day goes by how busy each park was on the same weekday last year (around Easter, the same day around last Easter), and so does a Universal park, because Queue-Times does not forecast those. Past them the calendar also shows typical weather and no park hours.
         </p>
       </Card>
 
@@ -211,7 +229,7 @@ export default async function TripsDataPage({
           </Link>
         </form>
         <p className="mt-2 text-xs text-[var(--color-ink-soft)]">
-          Now, rather than overnight: the weather, the four parks&apos; hours and the crowd outlook, and Thrill Data&apos;s crowd calendar for the month and the next, held above until you keep it.
+          Now, rather than overnight: the weather, the parks&apos; hours and the crowd outlook, and Thrill Data&apos;s crowd calendar for the month and the next, held above until you keep it.
         </p>
       </Card>
 

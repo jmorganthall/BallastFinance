@@ -43,9 +43,9 @@
  * the closest horizon wins, and the cell is marked with which one it was.
  */
 
-import { addDays, compareDates, todayIn, type CivilDate } from './dates'
+import { addDays, compareDates, easterSunday, toDayNumber, todayIn, type CivilDate } from './dates'
 import type { TripDestination, TripStage } from './trip'
-import { pickLevel, THEME_PARKS, UNIVERSAL_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark } from './trip-plan'
+import { pickLevel, THEME_PARKS, isUniversalPark, UNIVERSAL_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark, type UniversalPark } from './trip-plan'
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
 import { stayWords, type DayPrice } from './night-cost'
@@ -121,13 +121,14 @@ export interface WaitDaySummary {
   observations: number
 }
 
-export type BusynessSource = 'typed' | 'outlook' | 'wait_history' | 'crowd_level'
+export type BusynessSource = 'typed' | 'outlook' | 'wait_history' | 'crowd_level' | 'last_year'
 
 export const BUSYNESS_SOURCE_WORDS: Record<BusynessSource, string> = {
   typed: 'typed by you',
   outlook: 'Queue-Times forecast',
   wait_history: 'from our own wait history',
   crowd_level: 'crowd calendar',
+  last_year: 'the same weekday last year, not a forecast',
 }
 
 export interface Busyness {
@@ -160,6 +161,13 @@ export const QUEUE_TIMES_PARKS: Record<'magic_kingdom' | 'epcot' | 'hollywood_st
 /** The company Queue-Times lists them under, beside Disney's parks everywhere else. */
 export const QUEUE_TIMES_GROUP = 'Walt Disney Attractions'
 
+/** Universal Orlando's parks as Queue-Times and ThemeParks.wiki number them (both seen live 2026-12-27). */
+export const UNIVERSAL_PARK_IDS: Record<UniversalPark, { queueTimes: string; themeParks: string }> = {
+  universal_studios: { queueTimes: '65', themeParks: 'eb3f4560-2383-4a36-9152-6b3e5ed6bc57' },
+  islands_of_adventure: { queueTimes: '64', themeParks: '267615cc-8943-4c2a-ae2c-5da728ca591f' },
+  epic_universe: { queueTimes: '334', themeParks: '12dbb85b-265f-44e6-bccf-f1faa17211fc' },
+}
+
 /** ThemeParks.wiki's destination for Walt Disney World. */
 export const THEMEPARKS_WDW_DESTINATION_ID = 'e957da41-3552-4cf6-b636-5babc5cbc4e5'
 
@@ -182,7 +190,7 @@ export function validateParkWeather(w: Pick<ParkWeather, 'date' | 'highF' | 'low
 
 export function validateParkHours(h: Pick<ParkHours, 'date' | 'park' | 'opens' | 'closes' | 'earlyEntry' | 'extendedEvening' | 'source'>): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(h.date)) throw new TripPlanError('Park hours need a date.')
-  if (!THEME_PARKS.includes(h.park)) throw new TripPlanError('Park hours are for the four theme parks.')
+  if (!THEME_PARKS.includes(h.park) && !isUniversalPark(h.park)) throw new TripPlanError('Park hours are for the theme parks.')
   for (const t of [h.opens, h.closes, h.earlyEntry, h.extendedEvening]) {
     if (t !== null && !TIME.test(t)) throw new TripPlanError('A park time is hours and minutes, like 09:00.')
   }
@@ -367,11 +375,134 @@ export interface BusynessSources {
   crowdLevels?: readonly CrowdLevel[]
   /** Typed rows, when kept apart from the fetched ones; otherwise found by source in crowdLevels. */
   typed?: readonly CrowdLevel[]
+  /** What each park measured on days gone by, for the days nothing forecasts. */
+  measured?: MeasuredLevels
+}
+
+/** The last time the crowd calendars were asked, whatever came of it. */
+export interface CrowdCalendarTry {
+  on: CivilDate
+  kept: number
+  problem: string | null
+}
+
+/** One read of the past year's crowds and the crowd calendar: going on, or done. */
+export interface CrowdRun {
+  startedAt: Date
+  /** Null while it is going. */
+  finishedAt: Date | null
+  doing: 'past' | 'calendar' | null
+  /** Null when this run did not read it, or has not yet. */
+  past: { pages: number; of: number; kept: number; notes: string[] } | null
+  calendar: { kept: number; problem: string | null } | null
+}
+
+/** What a run is doing, or what it did, a line each. */
+export function crowdRunWords(run: CrowdRun): string[] {
+  const { past, calendar } = run
+  if (run.finishedAt === null) {
+    if (run.doing === 'calendar') return ['Asking Thrill Data.']
+    return [past && past.of > 0 ? `Reading how busy each park was over the past year: page ${past.pages} of ${past.of}.` : 'Starting.']
+  }
+  const lines: string[] = []
+  if (past) {
+    if (past.kept > 0) lines.push(`How busy each park was over the past year: ${past.kept.toLocaleString('en-US')} park-days read from ${past.pages} pages.`)
+    else if (past.notes.length === 0) lines.push('How busy each park was over the past year: already up to date.')
+    lines.push(...past.notes)
+  }
+  if (calendar) lines.push(calendar.problem ? `Thrill Data brought nothing. ${calendar.problem}` : `Thrill Data: ${calendar.kept.toLocaleString('en-US')} park-days read.`)
+  return lines
+}
+
+// ---------------------------------------------------------------- the same weekday last year
+
+/** Measured levels by park and date. */
+export type MeasuredLevels = ReadonlyMap<string, CrowdLevel>
+
+const measuredKey = (park: TripPark, date: CivilDate) => `${park}|${date}`
+
+/** Of the outlook's rows, the ones read after their day had passed: what happened, not what was forecast. */
+export function measuredLevels(levels: readonly CrowdLevel[]): MeasuredLevels {
+  return new Map(levels.filter((l) => l.source === OUTLOOK_SOURCE && compareDates(l.date, l.fetchedOn) < 0).map((l) => [measuredKey(l.park, l.date), l]))
+}
+
+/** 52 weeks, so a Saturday is measured by a Saturday and Thanksgiving by Thanksgiving. Easter moves, and is followed below. */
+export const YEAR_BACK_DAYS = 364
+/** How far back measured levels are kept and read: a year, and the month it starts in. */
+export const MEASURED_MONTHS = 13
+
+/**
+ * The months of measured days one park still needs read, oldest first.
+ * `readOn` is the day each month was last read. A month gone by is read once
+ * it is over and never again; the one running, about once a week.
+ */
+export function measuredMonthsToRead(today: CivilDate, readOn: ReadonlyMap<string, CivilDate>): string[] {
+  const now = monthOf(today)
+  return Array.from({ length: MEASURED_MONTHS }, (_, i) => shiftMonth(now, i + 1 - MEASURED_MONTHS)).filter((month) => {
+    const read = readOn.get(month)
+    if (!read) return true
+    return month === now ? compareDates(today, read) >= 7 : monthOf(read) <= month
+  })
+}
+
+/** Parks that opened lately. A park's first year is no guide to the ones after it. */
+export const PARK_OPENED: Partial<Record<TripPark, CivilDate>> = { epic_universe: '2025-05-22' }
+
+/** Two weeks of spring break before Easter to the Sunday after it: the days that move with it. */
+const EASTER_BEFORE = 14
+const EASTER_AFTER = 7
+const nearEaster = (date: CivilDate, easter: CivilDate) => {
+  const away = toDayNumber(date) - toDayNumber(easter)
+  return away >= -EASTER_BEFORE && away <= EASTER_AFTER
+}
+
+/**
+ * The day a date is measured by, `back` years earlier. Around Easter it is the
+ * same day around that year's Easter; any other day never lands in that
+ * year's Easter weeks, and takes the nearest week outside them. Checked on
+ * March 1 to May 15, 2026 at four parks: 17 points off, against 22 without.
+ */
+export function sameDayBack(date: CivilDate, back: number): CivilDate {
+  const year = Number(date.slice(0, 4))
+  const easter = easterSunday(year)
+  const earlier = easterSunday(year - back)
+  if (nearEaster(date, easter)) return addDays(earlier, toDayNumber(date) - toDayNumber(easter))
+  const then = addDays(date, -YEAR_BACK_DAYS * back)
+  for (const weeks of [0, -1, 1, -2, 2, -3, 3]) {
+    const day = addDays(then, weeks * 7)
+    if (!nearEaster(day, earlier)) return day
+  }
+  return then
+}
+
+/**
+ * How busy a park was on the same weekday 52 weeks earlier (or 104, and so
+ * on, for a date further out than a year), for a date nothing forecasts.
+ * Never a forecast, and the source says so.
+ *
+ * Checked against Queue-Times' own days, January to December 2026: off by
+ * 12 to 18 points in 100 for Magic Kingdom, EPCOT, Universal Studios and
+ * Islands of Adventure, against 17 to 25 for always saying the park's
+ * average. Epic Universe's first year misled (33 points, worse than its
+ * average), while the mean of Universal's other two parks came within 17; so
+ * a day that falls in a park's first year is read off the resort's others.
+ */
+export function sameDayLastYear(measured: MeasuredLevels, date: CivilDate, park: TripPark): Busyness | null {
+  for (let back = 1; back <= 3; back += 1) {
+    const then = sameDayBack(date, back)
+    const opened = PARK_OPENED[park]
+    const firstYear = opened !== undefined && compareDates(then, addDays(opened, YEAR_BACK_DAYS)) < 0
+    const parks = firstYear ? (isUniversalPark(park) ? UNIVERSAL_PARKS : THEME_PARKS).filter((p) => p !== park) : [park]
+    const found = parks.flatMap((p) => measured.get(measuredKey(p, then)) ?? [])
+    if (found.length === 0) continue
+    return { level: Math.round(found.reduce((s, l) => s + l.level, 0) / found.length), source: 'last_year', detail: OUTLOOK_SOURCE, fetchedOn: found[0]!.fetchedOn }
+  }
+  return null
 }
 
 const fromCrowd = (l: CrowdLevel, source: BusynessSource): Busyness => ({ level: l.level, source, detail: l.source, fetchedOn: l.fetchedOn })
 
-const TIER_ORDER: BusynessSource[] = ['typed', 'outlook', 'wait_history', 'crowd_level']
+const TIER_ORDER: BusynessSource[] = ['typed', 'outlook', 'wait_history', 'crowd_level', 'last_year']
 
 /** The mean of the theme parks that answered, labelled with the best tier among them and how many parks it covers. */
 function meanOfParks(answers: readonly (Busyness | null)[]): Busyness | null {
@@ -415,6 +546,7 @@ export function busynessFor(input: { date: CivilDate; park: TripPark } & Busynes
       return l ? fromCrowd(l, 'crowd_level') : null
     },
   ]
+  const lastYear = (p: TripPark) => (input.measured ? sameDayLastYear(input.measured, date, p) : null)
   const own = (p: TripPark): Busyness | null => {
     for (const tier of tiers) {
       const hit = tier(p)
@@ -422,9 +554,9 @@ export function busynessFor(input: { date: CivilDate; park: TripPark } & Busynes
     }
     return null
   }
-  // A Universal park never falls back to Disney's levels. Queue-Times has crowd predictions switched off for them (checked 2026-12-27), so only a typed level says anything.
-  if (THEME_PARKS.includes(park) || UNIVERSAL_PARKS.includes(park)) return own(park)
-  return tiers[0]!('other') ?? tiers[1]!('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? tiers[3]!('other')
+  // A Universal park never falls back to Disney's levels, and the resort-wide figure is Disney's.
+  if (THEME_PARKS.includes(park) || isUniversalPark(park)) return own(park) ?? lastYear(park)
+  return tiers[0]!('other') ?? tiers[1]!('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? tiers[3]!('other') ?? meanOfParks(THEME_PARKS.map(lastYear))
 }
 
 // ---------------------------------------------------------------- the calendar (D29)
@@ -622,7 +754,7 @@ export function calendarMonth(input: {
       busyness: newest(cells.map((c) => c.busyness?.fetchedOn)),
     },
     horizonsShown: WEATHER_HORIZONS.filter((h) => cells.some((c) => c.weather?.horizon === h)),
-    busynessSourcesShown: (['typed', 'outlook', 'wait_history', 'crowd_level'] as BusynessSource[]).filter((s) => cells.some((c) => c.busyness?.source === s)),
+    busynessSourcesShown: TIER_ORDER.filter((s) => cells.some((c) => c.busyness?.source === s)),
     prices: input.prices && cells.some((c) => c.price !== null) ? { stay: stayWords(input.prices.stay), scaleNights: input.prices.scaleNights } : null,
   }
 }

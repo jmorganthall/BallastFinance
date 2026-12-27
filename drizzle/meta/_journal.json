@@ -288,6 +288,13 @@
       "when": 1798334344187,
       "tag": "0040_lock_in_trip",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798334404187,
+      "tag": "0041_universal_priorities",
+      "breakpoints": true
     }
   ]
 }

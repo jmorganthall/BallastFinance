@@ -4,11 +4,11 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { ParkWeather } from '../park-data'
-import { compareParkDays, planParkDays, type ThemePark } from '../park-day-plan'
+import type { ParkHours, ParkWeather } from '../park-data'
+import { compareParkDays, DEFAULT_PARK_PRIORITIES, planParkDays, type ParkPriorities, type ThemePark } from '../park-day-plan'
 import { parkDaysAsked, settledDays, universalDays } from '../park-settle'
 import type { VariantChoices } from '../trip'
-import { laidOutParkDays, lightningLaneWindow, movedEnds, type CrowdLevel, type TripDay, type TripPark } from '../trip-plan'
+import { laidOutParkDays, lightningLaneWindow, movedEnds, UNIVERSAL_PARKS, type CrowdLevel, type TripDay, type TripPark } from '../trip-plan'
 import { checkStays, nightsWithoutAStay, stayOnNight, type TripStay } from '../trip-stay'
 
 const TODAY = '2026-12-27'
@@ -54,11 +54,31 @@ describe('when Lightning Lane opens on a trip with several hotels', () => {
 })
 
 describe('planning the days around the stays and the park days wanted', () => {
-  it('a night at Universal is CityWalk, and the busiest days are the ones off', () => {
+  it('a night at Universal with no crowd level is CityWalk, and the busiest days are the ones off', () => {
     const got = byDay(planParkDays({ ...base, parkDays: 4 }))
     expect(got[2]).toBe('citywalk')
     expect([got[3], got[4]]).toEqual(['rest', 'disney_springs'])
     expect([5, 6, 7, 8].map((n) => got[n]).sort()).toEqual([...PARKS].sort())
+  })
+
+  it('a night at Universal is its quietest park, CityWalk when that is packed, and a must do either way', () => {
+    const there = (levels: number[], priorities: Partial<ParkPriorities> = {}, hours: ParkHours[] = []) =>
+      planParkDays({ ...base, parkDays: 4, hours, priorities: { ...DEFAULT_PARK_PRIORITIES, ...priorities }, busyness: { crowdLevels: [...crowdLevels, ...UNIVERSAL_PARKS.map((p, i) => level(2, p, levels[i]!))] } }).assignments.find((a) => a.dayId === 'd2')!
+    expect(there([7, 4, 8])).toMatchObject({ park: 'islands_of_adventure', busyness: 4 })
+    expect(there([7, 4, 8]).reasons).toContain('needs a Universal ticket')
+    expect(there([7, 4, 8], { epic_universe: 'must_do' }).park).toBe('epic_universe')
+    expect(there([7, 4, 8], { islands_of_adventure: 'skip' }).park).toBe('universal_studios')
+    expect(there([9, 10, 9]).park).toBe('citywalk')
+    expect(there([9, 10, 10], { epic_universe: 'must_do' }).park).toBe('epic_universe')
+    const shut: ParkHours = { destination: 'wdw', park: 'islands_of_adventure', date: '2027-01-02', opens: '09:00', closes: '09:00', earlyEntry: null, extendedEvening: null, source: 'themeparks_wiki', fetchedOn: TODAY }
+    expect(there([7, 4, 8], {}, [shut]).park).toBe('universal_studios')
+  })
+
+  it("a Universal day never uses up a Disney park day, and is still the plan's to move", () => {
+    const set = DAYS.map((d) => (d.id === 'd2' ? day(2, 'epic_universe') : d))
+    const plan = planParkDays({ ...base, days: set, parkDays: 4 })
+    expect(plan.assignments.filter((a) => PARKS.some((p) => p === a.park))).toHaveLength(4)
+    expect(plan.assignments.find((a) => a.dayId === 'd2')).toMatchObject({ park: 'citywalk', changes: true })
   })
 
   it('a wet day goes before a slightly busier dry one, and is a rest day', () => {

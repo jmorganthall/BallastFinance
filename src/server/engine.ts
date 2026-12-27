@@ -434,6 +434,13 @@ import {
   resolveResort,
   universalDays,
   UNIVERSAL_PARKS,
+  UNIVERSAL_PARK_IDS,
+  isUniversalPark,
+  measuredLevels,
+  measuredMonthsToRead,
+  YEAR_BACK_DAYS,
+  type CrowdCalendarTry,
+  type MeasuredLevels,
   type TripStay,
   type TripStayInput,
   isThemePark,
@@ -525,10 +532,11 @@ import {
   type SimplifiRow,
   type SimplifiTarget,
 } from '@/domain'
-import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
+import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, politely, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
 import {
   fetchArchive,
   fetchForecast,
+  fetchCrowdMonth,
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
   fetchCrowdOutlook,
@@ -751,6 +759,10 @@ export interface ParkDataArrived {
   /** Thrill Data's year, for the months past the outlook. */
   calendar: SourceArrived
   waits: { latest: Date | null; postings: number }
+  /** The days measured after they were over, which last year's levels are read from, and how many parks have them. */
+  past: { from: CivilDate | null; to: CivilDate | null; parks: number }
+  /** The last read of Thrill Data, when it brought nothing: the day and what it said. */
+  calendarProblem: CrowdCalendarTry | null
 }
 
 /** The fetch a job or a test hands the park-data pulls. */
@@ -842,6 +854,7 @@ export class Engine {
     catalogue: new Map<'all', Promise<ResortCatalogue>>(),
     points: new Map<string, Promise<NightPoints[]>>(),
     waits: new Map<TripDestination, Promise<Pick<BusynessSources, 'waitHistory' | 'waitParkNames' | 'waitHistoryAsOf'>>>(),
+    measured: new Map<TripDestination, Promise<MeasuredLevels>>(),
   }
   private readonly db: Db
   private readonly householdId: Id
@@ -4882,7 +4895,7 @@ export class Engine {
       gaps: planGaps(facts),
       stays: [...stays],
       parkDays: facts.parkDays ?? null,
-      universal: universalDays(days, stays, busyness),
+      universal: universalDays(days, stays, busyness, facts.hours),
     }
   }
 
@@ -4898,7 +4911,7 @@ export class Engine {
       await this.tripForPlanning(tx, tripId)
       const rows = await tx.select().from(tripParkPrioritiesTable).where(eq(tripParkPrioritiesTable.tripId, tripId))
       const before = parkPrioritiesFrom(rows)
-      const changed = THEME_PARKS.filter(isThemePark).filter((p) => before[p] !== priorities[p])
+      const changed = [...THEME_PARKS.filter(isThemePark), ...UNIVERSAL_PARKS].filter((p) => before[p] !== priorities[p])
       if (changed.length === 0) return
       for (const park of changed) {
         await tx
@@ -5151,10 +5164,10 @@ export class Engine {
    * earlier months stand. A pull held for a person is left alone.
    */
   async pullAndKeepCrowds(
-    options: { destination?: TripDestination; months?: number; fetchImpl?: typeof fetch; sources?: readonly CrowdSource[] } = {},
-  ): Promise<{ kept: number; months: string[]; notes: string[] }> {
+    options: { destination?: TripDestination; months?: number; fetchImpl?: typeof fetch; sources?: readonly CrowdSource[]; pauseMs?: number } = {},
+  ): Promise<{ kept: number; months: string[]; notes: string[]; problem: string | null }> {
     const destination = options.destination ?? 'wdw'
-    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
+    const fetchImpl = politely(this.keepingRaw(options.fetchImpl ?? fetch), options.pauseMs ?? 1000)
     const sources = options.sources ?? CROWD_SOURCES
     const first = this.today().slice(0, 7)
     const done: { kept: number; months: string[]; notes: string[] } = { kept: 0, months: [], notes: [] }
@@ -5163,12 +5176,16 @@ export class Engine {
       const pulled = await pullCrowdCalendar(destination, [month], fetchImpl, sources)
       if (!pulled.source) {
         done.notes.push(`${month}: ${pulled.notes.join(' ') || 'no source had it yet.'}`)
+        // The month running may be missing from a page that has the ones after it.
+        if (i === 0) continue
         break
       }
       done.kept += await this.recordCrowdLevels(pulled.levels, { destination, source: pulled.source.key, fetchedOn: this.today() })
       done.months.push(month)
     }
-    return done
+    const tried: CrowdCalendarTry = { on: this.today(), kept: done.kept, problem: done.kept > 0 ? null : (done.notes[0]?.replace(/^\d{4}-\d{2}: [^:]+: /, '') ?? null) }
+    await this.putSetting('crowd_calendar_try', tried)
+    return { ...done, problem: tried.problem }
   }
 
   // -- where home is (D24), and the household's planning settings
@@ -6709,12 +6726,63 @@ export class Engine {
    * history indexed once. The choosing is busynessFor's.
    */
   async busynessSources(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<BusynessSources> {
-    const [crowdLevels, waits] = await Promise.all([
+    const [crowdLevels, measured, waits] = await Promise.all([
       this.crowdLevels(destination, range.from, range.to),
+      this.readOnce(this.alreadyRead.measured, destination, () => this.measuredCrowds(destination)),
       // The whole wait history, whatever the dates: read once for a page, however many months it draws.
       this.readOnce(this.alreadyRead.waits, destination, () => this.waitSources(destination)),
     ])
-    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE), ...waits })
+    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE), measured, ...waits })
+  }
+
+  /** What each park measured over the past year, for the dates nothing forecasts. */
+  private async measuredCrowds(destination: TripDestination): Promise<MeasuredLevels> {
+    const today = this.today()
+    return measuredLevels(await this.crowdLevels(destination, addDays(today, -YEAR_BACK_DAYS), today))
+  }
+
+  /**
+   * The past year's measured crowd levels, for Disney's and Universal's
+   * parks: a page a park and month, about ninety the first time and a few a
+   * week after that, one at a time with a pause between. Kept beside the
+   * outlook, since it is the same calendar.
+   */
+  async fillMeasuredCrowds(options: ParkFetchDeps & { pauseMs?: number; onPage?: (pages: number, of: number) => void } = {}): Promise<{ kept: number; pages: number; notes: string[] }> {
+    const destination: TripDestination = 'wdw'
+    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
+    const today = this.today()
+    const done = { kept: 0, pages: 0, notes: [] as string[] }
+    const c = crowdLevelsTable
+    const month = sql<string>`to_char(${c.date}, 'YYYY-MM')`
+    const read = await this.db
+      .select({ park: c.park, month, on: sql<string>`max(${c.fetchedOn})::text` })
+      .from(c)
+      .where(and(eq(c.destination, destination), eq(c.source, OUTLOOK_SOURCE)))
+      .groupBy(c.park, month)
+    const universal = UNIVERSAL_PARKS.map((park) => ({ park, id: UNIVERSAL_PARK_IDS[park].queueTimes }))
+    const parks = [...(await this.waitParks(fetchImpl, done.notes)), ...universal].map((park) => ({
+      park,
+      months: measuredMonthsToRead(today, new Map(read.filter((r) => r.park === park.park).map((r) => [r.month, r.on]))),
+    }))
+    const of = parks.reduce((sum, p) => sum + p.months.length, 0)
+    for (const { park, months } of parks) {
+      const rows: ParsedCrowdLevel[] = []
+      for (const m of months) {
+        if (done.pages > 0) await new Promise((resolve) => setTimeout(resolve, options.pauseMs ?? 1000))
+        done.pages += 1
+        options.onPage?.(done.pages, of)
+        try {
+          const got = await fetchCrowdMonth(park, m, fetchImpl)
+          if (got.reason) done.notes.push(`Past crowds, ${PARK_LABELS[park.park]}: ${got.reason}`)
+          rows.push(...got.rows)
+        } catch (error) {
+          done.notes.push(`Past crowds, ${PARK_LABELS[park.park]}: ${error instanceof Error ? error.message : String(error)}`)
+          break
+        }
+      }
+      done.kept += await this.recordCrowdLevels(rows, { destination, source: OUTLOOK_SOURCE, fetchedOn: today })
+    }
+    return done
   }
 
   private async waitSources(destination: TripDestination): Promise<Pick<BusynessSources, 'waitHistory' | 'waitParkNames' | 'waitHistoryAsOf'>> {
@@ -6794,7 +6862,8 @@ export class Engine {
             await this.keepThemeParkIds(destination, parks)
           } else note(`Park hours: ${found.reason ?? 'no parks found'}`)
         }
-        for (const park of parks ?? []) {
+        const universal = UNIVERSAL_PARKS.map((park) => ({ park, id: UNIVERSAL_PARK_IDS[park].themeParks }))
+        for (const park of [...(parks ?? []), ...universal]) {
           try {
             const got = await fetchThemeParksHours(park.id, today, fetchImpl)
             if (got.reason) {
@@ -6838,8 +6907,8 @@ export class Engine {
    * dates say nothing has ever arrived.
    */
   async parkDataArrived(destination: TripDestination = 'wdw'): Promise<ParkDataArrived> {
+    const c = crowdLevelsTable
     const newest = async (source: string) => {
-      const c = crowdLevelsTable
       const [row] = await this.db
         .select({ reaches: sql<string | null>`max(${c.date})::text`, fetchedOn: sql<string | null>`max(${c.fetchedOn})::text` })
         .from(c)
@@ -6848,7 +6917,7 @@ export class Engine {
     }
     const w = parkWeatherTable
     const h = parkHoursTable
-    const [[weather], [hours], outlook, calendar, [waits]] = await Promise.all([
+    const [[weather], [hours], outlook, calendar, [waits], [past]] = await Promise.all([
       this.db
         .select({ reaches: sql<string | null>`max(${w.date})::text`, fetchedOn: sql<string | null>`max(${w.fetchedOn})::text` })
         .from(w)
@@ -6860,11 +6929,18 @@ export class Engine {
       newest(OUTLOOK_SOURCE),
       newest('thrill_data'),
       this.db.select({ latest: sql<string | null>`max(${waitObservationsTable.observedAt})`, postings: count() }).from(waitObservationsTable),
+      this.db
+        .select({ from: sql<string | null>`min(${c.date})::text`, to: sql<string | null>`max(${c.date})::text`, parks: sql<number>`count(distinct ${c.park})::int` })
+        .from(c)
+        .where(and(eq(c.destination, destination), eq(c.source, OUTLOOK_SOURCE), sql`${c.fetchedOn} > ${c.date}`)),
     ])
+    const tried = await this.getSetting<CrowdCalendarTry | null>('crowd_calendar_try', null)
     return {
+      calendarProblem: tried?.problem ? tried : null,
       weather: { reaches: weather?.reaches ?? null, fetchedOn: weather?.fetchedOn ?? null },
       hours: { reaches: hours?.reaches ?? null, fetchedOn: hours?.fetchedOn ?? null },
       outlook,
+      past: { from: past?.from ?? null, to: past?.to ?? null, parks: past?.parks ?? 0 },
       calendar,
       waits: { latest: waits?.latest ? new Date(waits.latest) : null, postings: waits?.postings ?? 0 },
     }

@@ -77,7 +77,9 @@ export const TRIP_PARKS: readonly TripPark[] = [
 export const THEME_PARKS: readonly TripPark[] = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom']
 
 /** Universal's parks: a person can pick one, but the plan never proposes one and a Disney ticket never counts it. */
-export const UNIVERSAL_PARKS: readonly TripPark[] = ['universal_studios', 'islands_of_adventure', 'epic_universe']
+export type UniversalPark = 'universal_studios' | 'islands_of_adventure' | 'epic_universe'
+export const UNIVERSAL_PARKS: readonly UniversalPark[] = ['universal_studios', 'islands_of_adventure', 'epic_universe']
+export const isUniversalPark = (park: TripPark): park is UniversalPark => UNIVERSAL_PARKS.some((p) => p === park)
 
 export const PARK_LABELS: Record<TripPark, string> = {
   magic_kingdom: 'Magic Kingdom',
@@ -773,7 +775,7 @@ export function dayPlan(
     const date = addDays(trip.startDate, i)
     const day = byDate.get(date) ?? null
     const park = day?.park ?? defaultPark(trip, date)
-    const own = busynessFor({ ...sources, date, park: THEME_PARKS.includes(park) || UNIVERSAL_PARKS.includes(park) ? park : 'other' })
+    const own = busynessFor({ ...sources, date, park: THEME_PARKS.includes(park) || isUniversalPark(park) ? park : 'other' })
     let quietest: DayView['quietest'] = null
     for (const p of THEME_PARKS) {
       const l = busynessFor({ ...sources, date, park: p })

@@ -701,7 +701,7 @@ principles, and they are non-negotiable.
   request sets `origin` or `referer`.** Busyness is derived, never stored:
   `busynessFor` (typed → outlook → the household's own wait history ranked
   1–10 across the year, documented at the top of `park-data.ts` → a
-  crowd-calendar level → nothing), and `pickLevel`/`weekComparison`/
+  crowd-calendar level → the same weekday last year → nothing), and `pickLevel`/`weekComparison`/
   `dayPlan`/`bestWeeks`/the calendar all read through it. One exception to
   "no arithmetic in SQL", stated in `Engine.waitHistory`: the per-park,
   per-day mean wait is summed in SQL because a row per ride per five
@@ -1204,9 +1204,37 @@ principles, and they are non-negotiable.
   days, and `planParkDays` leaves the busiest and wettest off: Rest on a wet
   day, else Rest and Disney Springs in turn, CityWalk after a night at a
   Universal hotel. `plan.restPlanned` marks a rest day the plan set, so it is
-  decided but still the plan's to move. Universal's parks are never
-  recommended: Queue-Times has crowd predictions switched off for them, and
-  they never borrow Disney's levels.
+  decided but still the plan's to move. A night at a Universal hotel
+  is one of Universal's parks: see the next entry.
+- **Past what anyone forecasts, a park goes by the same weekday last year**
+  (asked for by the household on Dec 27, 2026; not yet in the PRD).
+  Queue-Times forecasts Disney's parks about three months out and does not
+  forecast Universal's, but its calendar keeps how busy every park at both
+  resorts turned out to be. `Engine.fillMeasuredCrowds` reads the past `MEASURED_MONTHS` (13) a page a park and month, one
+  a second: about 90 pages the first night, then only a month just ended or
+  the one running, once a week. They are ordinary `queue_times` rows; one
+  fetched after its date is what happened (`measuredLevels`), one before is
+  the outlook. `sameDayLastYear` in `park-data.ts` is the last tier of
+  `busynessFor`, source `last_year`, and every screen that shows it says "last
+  year" and never calls it a forecast. `sameDayBack` goes 52 weeks back, but
+  follows Easter; a day in a park's first year (`PARK_OPENED`, Epic Universe)
+  is read off the resort's other parks. Checked against 2026: 12 to 18 points
+  in 100 off, against 17 to 25 for a park's plain average. A level is against
+  that park's own usual, so it says which day suits a park, not which park
+  has fewer people. `planUniversalDays` gives a night at a Universal hotel the
+  best of Universal's three parks by the same fit (`scoreParkDay`), or
+  CityWalk when all are skipped or closed, no level is known, or the best is
+  at `UNIVERSAL_PACKED_LEVEL` (9) or more and is not a must do. It says a
+  Universal ticket is needed and never uses up a Disney park day. How much
+  each matters is in `trip_park_priorities` too (migration 0041), asked only
+  on a trip with Universal days. `src/server/crowd-run.ts` runs it and Thrill
+  Data's calendar in the background, one run at a time for the whole server:
+  at every start (so an update brings its data in about two minutes; what is
+  read is skipped), nightly, on Sunday for Thrill Data, and from the button on
+  Data collection, which follows along (`CrowdRun`, `crowdRunWords`). Each
+  Thrill Data address is asked once a run, a second apart (`politely`). How
+  the last try went is kept (`crowd_calendar_try`), and Data collection says
+  why when it brought nothing.
 - **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
   `/trips/[id]` too, and a form on those pages then saves but never leaves the
   page (Next 15.5, seen Dec 27, 2026). Each tab has its own, all exporting
@@ -1335,7 +1363,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1479 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1494 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

@@ -751,7 +751,7 @@ export const tripParkPriorities = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tripId, t.park] }),
-    check('trip_park_priorities_park', sql`${t.park} in ('magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom')`),
+    check('trip_park_priorities_park', sql`${t.park}::text in ('magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'universal_studios', 'islands_of_adventure', 'epic_universe')`),
     check('trip_park_priorities_priority', sql`${t.priority} in ('must_do', 'would_like', 'skip')`),
   ],
 )

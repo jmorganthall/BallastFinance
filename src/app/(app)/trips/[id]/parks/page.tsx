@@ -20,6 +20,8 @@ import {
   mustDoSentence,
   parkDaysField,
   universalOn,
+  isUniversalPark,
+  type UniversalOnDay,
   PARK_LABELS,
   PARK_PRIORITIES,
   PARK_PRIORITY_WORDS,
@@ -89,7 +91,8 @@ function ParkRow({ on, day, tripId, priorities, editable }: { on: ParkOnDay; day
             'how busy: not known'
           ) : (
             <>
-              <span className="inline-block h-3 w-3 rounded-sm align-middle" style={{ background: `var(--color-busy-${busynessStep(on.busyness)})` }} aria-hidden /> busy {on.busyness} ({crowdWord(on.busyness)})
+              <span className="inline-block h-3 w-3 rounded-sm align-middle" style={{ background: `var(--color-busy-${busynessStep(on.busyness)})` }} aria-hidden /> busy {on.busyness} ({crowdWord(on.busyness)}
+              {on.source === 'last_year' ? ', the same weekday last year' : ''})
             </>
           )}
           {on.hours && on.open ? ` · ${hourWords(on.hours.opens)} to ${hourWords(on.hours.closes)}` : ''}
@@ -115,11 +118,11 @@ function ParkRow({ on, day, tripId, priorities, editable }: { on: ParkOnDay; day
 }
 
 /** The day as something other than a Disney park: a tap each, the one it is now marked. */
-function OtherPlaces({ day, tripId, universal }: { day: ParkDayComparison; tripId: string; universal: { park: TripPark; busyness: number | null }[] }) {
+function OtherPlaces({ day, tripId, universal }: { day: ParkDayComparison; tripId: string; universal: UniversalOnDay[] }) {
   const travelling = day.state === 'off'
-  const places: { park: TripPark; busyness: number | null }[] = [
-    ...(travelling ? day.parks.map((p) => ({ park: p.park, busyness: p.busyness })) : []),
-    ...universal,
+  const places: { park: TripPark; busyness: number | null; lastYear?: boolean }[] = [
+    ...(travelling ? day.parks : []).map((p) => ({ park: p.park, busyness: p.busyness, lastYear: p.source === 'last_year' })),
+    ...universal.map((p) => ({ park: p.park, busyness: p.busyness, lastYear: p.source === 'last_year' })),
     ...(['disney_springs', 'citywalk', 'water_park', 'rest', 'travel'] as const).map((park) => ({ park, busyness: null })),
   ]
   // A "rest" nobody has settled on is a day with nothing decided, not a rest day.
@@ -130,7 +133,7 @@ function OtherPlaces({ day, tripId, universal }: { day: ParkDayComparison; tripI
       <input type="hidden" name="day_id" value={day.dayId} />
       <p className={fine}>{travelling ? 'Doing something this day?' : 'Or make it'}</p>
       <div className="mt-1 flex flex-wrap gap-2">
-        {places.map(({ park, busyness }) => (
+        {places.map(({ park, busyness, lastYear }) => (
           <button
             key={park}
             type="submit"
@@ -141,11 +144,17 @@ function OtherPlaces({ day, tripId, universal }: { day: ParkDayComparison; tripI
             className={`${smallButton} min-h-11 ${now === park ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold' : ''}`}
           >
             {PARK_LABELS[park]}
-            {busyness === null ? null : <span className="ml-1 text-xs font-normal text-[var(--color-ink-soft)]">busy {busyness}</span>}
+            {busyness === null ? null : (
+              <span className="ml-1 text-xs font-normal text-[var(--color-ink-soft)]">
+                busy {busyness}
+                {lastYear ? ' last year' : ''}
+              </span>
+            )}
           </button>
         ))}
       </div>
-      {universal.some((p) => p.busyness === null) ? <p className={`${fine} mt-1`}>No crowd forecast for Universal&rsquo;s parks, so they are never the recommendation.</p> : null}
+      {universal.some((p) => p.source === 'last_year') ? <p className={`${fine} mt-1`}>&ldquo;Last year&rdquo; is how busy it was on the same weekday a year earlier. It is not a forecast.</p> : null}
+      {universal.some((p) => p.busyness === null) ? <p className={`${fine} mt-1`}>Some of Universal&rsquo;s parks have no crowd level for this day yet.</p> : null}
     </form>
   )
 }
@@ -165,7 +174,7 @@ function DayCompared({
   tripId: string
   priorities: ParkPriorities
   stay: TripStay | null
-  universal: { park: TripPark; busyness: number | null }[]
+  universal: UniversalOnDay[]
   reservations: TripReservation[]
   passName: string
   party: number
@@ -372,7 +381,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
             </span>
           </label>
           <div className="mt-2 divide-y divide-[var(--color-line)]">
-            {(Object.keys(priorities) as (keyof ParkPriorities)[]).map((park) => (
+            {(Object.keys(priorities) as (keyof ParkPriorities)[]).filter((park) => !isUniversalPark(park) || view.universal.length > 0).map((park) => (
               <fieldset key={park} disabled={!editable} className="py-2 sm:flex sm:items-center sm:justify-between sm:gap-4">
                 <legend className="text-sm font-medium sm:float-left">{PARK_LABELS[park]}</legend>
                 <div className="flex flex-wrap gap-x-4">
