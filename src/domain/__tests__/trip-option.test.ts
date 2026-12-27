@@ -673,7 +673,7 @@ describe('the date grid', () => {
       month: '2026-11',
       weather: [],
       hours: [],
-      busyness: { crowdLevels: [{ destination: 'wdw', date: '2026-11-02', park: 'other', level: 7, source: 'ropedrop', fetchedOn: '2026-10-20' }] },
+      busyness: { crowdLevels: [{ destination: 'wdw', date: '2026-11-02', park: 'other', level: 7, source: 'queue_times', fetchedOn: '2026-10-20' }] },
       daysOff: [{ date: '2026-11-03', label: 'Election Day' }],
       schoolYearDays: [
         { schoolYear: '2026-27', which: 'first', date: '2026-08-12' },
