@@ -8,7 +8,7 @@ import type { ParkWeather } from '../park-data'
 import { compareParkDays, planParkDays, type ThemePark } from '../park-day-plan'
 import { parkDaysAsked, settledDays, universalDays } from '../park-settle'
 import type { VariantChoices } from '../trip'
-import { laidOutParkDays, lightningLaneWindow, type CrowdLevel, type TripDay, type TripPark } from '../trip-plan'
+import { laidOutParkDays, lightningLaneWindow, movedEnds, type CrowdLevel, type TripDay, type TripPark } from '../trip-plan'
 import { checkStays, nightsWithoutAStay, stayOnNight, type TripStay } from '../trip-stay'
 
 const TODAY = '2026-12-27'
@@ -92,6 +92,14 @@ describe('planning the days around the stays and the park days wanted', () => {
     expect(laidOutParkDays(planned)).toBe(laidOutParkDays(DAYS) - 1)
     const again = planParkDays({ ...base, days: planned, parkDays: 4 }).assignments.find((a) => a.dayId === 'd3')!
     expect(again).toMatchObject({ park: 'rest', changes: false })
+  })
+
+  it('locking in on other dates opens an old travel day now inside the trip, and closes a new end nobody settled', () => {
+    const before = { startDate: '2027-01-01', endDate: '2027-01-08' }
+    const days = DAYS.map((d) => (d.id === 'd8' ? day(8, 'travel') : d.id === 'd9' ? day(9) : d))
+    expect(movedEnds(before, trip, days).map((m) => [m.day.id, m.park])).toEqual([['d8', 'rest'], ['d9', 'travel']])
+    const picked = days.map((d) => (d.id === 'd8' ? day(8, 'travel', { parkChosen: true }) : d.id === 'd9' ? day(9, 'epcot') : d))
+    expect(movedEnds(before, trip, picked)).toEqual([])
   })
 
   it('the usual number of park days stands in only once the trip is locked in', () => {

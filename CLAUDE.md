@@ -1164,7 +1164,7 @@ principles, and they are non-negotiable.
   because the PRD asks for green to red.
 - **Parks are settled before Lightning Lane booking opens** (asked for by the
   household on Dec 27, 2026; not yet in the PRD). `/trips/[id]/parks`
-  ("Settle your parks", `Engine.parkSettleView`, reads only) asks how much
+  ("What are you doing each day?", `Engine.parkSettleView`, reads only) asks how much
   each park matters and shows all four on every day. How much is a fact per
   trip, `trip_park_priorities` (migration 0039: `must_do`, `would_like`,
   `skip`; no row is `would_like`; each change a `trip_changed` with
@@ -1178,12 +1178,39 @@ principles, and they are non-negotiable.
   written or the dates move, and `updateTripDay` refuses another park until
   the reservation changes; with one in each of two parks the day's own
   stands. `lightningLaneWindow` is the one answer to when booking opens: 7
+  days before check-in at the first Disney hotel of a locked-in trip, else 7
   days before the trip's first day at a Disney resort or on rented DVC
   points, else 3 days before the first park day (checked Dec 27, 2026). The
   timeline's `settle_parks` to-do comes 3 days before that and is there only
   while a day needs a park; a change of days never brings back a to-do a
   person took off (`refreshTimeline`'s scope). `planGaps` says on the page
   what data is missing or old. "Settled" is never stored.
+- **Locking a trip in is how a person says "this is what we're doing"** (asked
+  for by the household on Dec 26, 2026; not yet in the PRD).
+  `/trips/[id]/lock` takes the dates and every hotel; `Engine.lockInTrip`
+  writes them together (`trips.locked_on`, `trip_stays`, migration 0040) or
+  refuses with every problem at once (`checkStays` in
+  `src/domain/trip-stay.ts`: nights that overlap or fall outside the trip). A
+  night with no hotel is allowed and said. While locked, `updateTrip` and
+  `shiftTrip` refuse a change of dates (`assertDatesOpen`); it is changed on
+  the same page or opened up again (`unlockTrip`, which keeps the hotels but
+  nothing reads them: `bookedStays`). A trip already in Plans can be locked in
+  and its hotels changed, never its dates. The stage is `locked`
+  (`tripStage`), drawn solid. Prices still follow the variant's one lodging
+  choice, never the hotels. Then `/trips/[id]/parks` plans each day: beside
+  Disney's parks a day can be a Universal park, Disney Springs, CityWalk, a
+  rest day or a water park (`trip_park`). `trips.park_days_wanted` (null: the
+  usual trip's most park days once locked in, `parkDaysAsked`) caps the park
+  days, and `planParkDays` leaves the busiest and wettest off: Rest on a wet
+  day, else Rest and Disney Springs in turn, CityWalk after a night at a
+  Universal hotel. `plan.restPlanned` marks a rest day the plan set, so it is
+  decided but still the plan's to move. Universal's parks are never
+  recommended: Queue-Times has crowd predictions switched off for them, and
+  they never borrow Disney's levels.
+- **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
+  `/trips/[id]` too, and a form on those pages then saves but never leaves the
+  page (Next 15.5, seen Dec 27, 2026). Each tab has its own, all exporting
+  `(find)/loading.tsx`; the `(find)` group only gives Find one of its own.
 - **There is no AI reader any more** (removed Dec 27, 2026 at Josh's
   request; it was PRD §16, D27). It wanted `READER_API_KEY` in the
   environment, which nobody had asked for. A district's PDF or web page is
@@ -1308,7 +1335,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1462 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1479 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

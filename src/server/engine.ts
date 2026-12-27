@@ -4346,7 +4346,8 @@ export class Engine {
     await this.rebuildVariants(tx, after)
     if (after.startDate !== before.startDate || after.endDate !== before.endDate) {
       await this.applyDayCut(tx, after, true)
-      for (const { day, park } of movedEnds(before, after, await this.daysOf(tx, tripId))) {
+      // Only a lock-in re-reads the ends: an ordinary change of dates keeps every remaining day as it was.
+      for (const { day, park } of lockingIn ? movedEnds(before, after, await this.daysOf(tx, tripId)) : []) {
         await tx.update(tripDaysTable).set({ park }).where(eq(tripDaysTable.id, day.id))
         await this.recordTripChange(tx, { trip_id: tripId, day_id: day.id, before: dayEventShape(day), after: dayEventShape({ ...day, park }) })
       }

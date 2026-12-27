@@ -51,7 +51,7 @@ export interface VehiclesView {
 }
 
 /** Can this trip's car still be picked? Not once it is a plan, put away or over. */
-export function canPickCar(trip: Pick<Trip, 'packageId' | 'retiredAt' | 'endDate'>, today: CivilDate): boolean {
+export function canPickCar(trip: Pick<Trip, 'packageId' | 'retiredAt' | 'lockedOn' | 'endDate'>, today: CivilDate): boolean {
   return tripStage(trip) === 'working' && trip.endDate >= today
 }
 

@@ -284,7 +284,7 @@ export function cutDays(trip: Pick<Trip, 'startDate' | 'endDate'>, existing: rea
 }
 
 /**
- * What the ends of a trip become when its dates change, for the days nobody
+ * What the ends of a trip become when it is locked in on new dates, for the days nobody
  * has settled: a day that was only a travel day because the trip started or
  * ended there is open again once it is inside the trip, and a day still open
  * that is now the first or last is a travel day.
