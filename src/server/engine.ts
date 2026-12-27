@@ -97,6 +97,7 @@ import {
   type ResortAlias,
   type ResortPerk,
   type ResortAreaFact,
+  type ResortCatalogue,
   type ResortTransportFact,
   type PlacedResort,
   staysIn,
@@ -772,6 +773,12 @@ export class Engine {
    * moment, and a read that would open a snapshot of its own uses this one.
    */
   private snapshot: boolean
+  /** What a snapshot has already read, by what was asked (`readOnce`). Always empty outside one. */
+  private readonly alreadyRead = {
+    catalogue: new Map<'all', Promise<ResortCatalogue>>(),
+    points: new Map<string, Promise<NightPoints[]>>(),
+    waits: new Map<TripDestination, Promise<Pick<BusynessSources, 'waitHistory' | 'waitParkNames' | 'waitHistoryAsOf'>>>(),
+  }
   private readonly db: Db
   private readonly householdId: Id
   private readonly actorUserId: Id | null
@@ -804,6 +811,21 @@ export class Engine {
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     )
+  }
+
+  /**
+   * A read that several parts of one page ask for, done once: inside
+   * `reading` the database cannot change, so the first answer is every
+   * answer. Outside a snapshot it always reads again. The key must name
+   * everything the read depends on, and the answer must not be changed.
+   */
+  private readOnce<K, T>(kept: Map<K, Promise<T>>, key: K, read: () => Promise<T>): Promise<T> {
+    if (!this.snapshot) return read()
+    const had = kept.get(key)
+    if (had) return had
+    const reading = read()
+    kept.set(key, reading)
+    return reading
   }
 
   /**
@@ -5441,13 +5463,11 @@ export class Engine {
    * is and how it reaches the parks: the list a name is matched against
    * (D64 (2)) and a narrowing filters (D68, proposed).
    */
-  async resortCatalogue(): Promise<{
-    resorts: Resort[]
-    aliases: ResortAlias[]
-    perks: ResortPerk[]
-    areas: ResortAreaFact[]
-    transport: ResortTransportFact[]
-  }> {
+  async resortCatalogue(): Promise<ResortCatalogue> {
+    return this.readOnce(this.alreadyRead.catalogue, 'all', () => this.readResortCatalogue())
+  }
+
+  private async readResortCatalogue(): Promise<ResortCatalogue> {
     const [resortRows, aliasRows, perkRows, areaRows, transportRows] = await Promise.all([
       this.db.select().from(resortsTable).orderBy(resortsTable.destination, resortsTable.name),
       this.db.select().from(resortAliasesTable).orderBy(resortAliasesTable.source, resortAliasesTable.alias),
@@ -6009,6 +6029,10 @@ export class Engine {
 
   /** The kept points for every resort over a stretch of nights (D66). */
   async resortNightPoints(range: { from: CivilDate; to: CivilDate }): Promise<NightPoints[]> {
+    return this.readOnce(this.alreadyRead.points, `${range.from}|${range.to}`, () => this.readResortNightPoints(range))
+  }
+
+  private async readResortNightPoints(range: { from: CivilDate; to: CivilDate }): Promise<NightPoints[]> {
     const rows = await this.db
       .select()
       .from(resortNightPointsTable)
@@ -6481,18 +6505,17 @@ export class Engine {
    * history indexed once. The choosing is busynessFor's.
    */
   async busynessSources(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<BusynessSources> {
-    const [crowdLevels, summaries, waitParkNames, waitHistoryAsOf] = await Promise.all([
+    const [crowdLevels, waits] = await Promise.all([
       this.crowdLevels(destination, range.from, range.to),
-      this.waitHistory({}, destination),
-      this.waitParkNames(),
-      this.waitHistoryAsOf(),
+      // The whole wait history, whatever the dates: read once for a page, however many months it draws.
+      this.readOnce(this.alreadyRead.waits, destination, () => this.waitSources(destination)),
     ])
-    return busynessSources(crowdLevels, {
-      outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE),
-      waitHistory: indexWaitHistory(summaries),
-      waitParkNames,
-      waitHistoryAsOf,
-    })
+    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE), ...waits })
+  }
+
+  private async waitSources(destination: TripDestination): Promise<Pick<BusynessSources, 'waitHistory' | 'waitParkNames' | 'waitHistoryAsOf'>> {
+    const [summaries, waitParkNames, waitHistoryAsOf] = await Promise.all([this.waitHistory({}, destination), this.waitParkNames(), this.waitHistoryAsOf()])
+    return { waitHistory: indexWaitHistory(summaries), waitParkNames, waitHistoryAsOf }
   }
 
   /**

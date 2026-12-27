@@ -24,15 +24,18 @@ export default async function TripsFindPage({ searchParams }: { searchParams: Pr
   // Find lists dates; opened dates live on their own page, so a focus in the address is dropped here.
   // The date grid's three months of the park calendar (how busy, school, days we cannot go) load beside the search,
   // read from the address alone; an address that is not a search shows its words from exploreOptions instead.
-  const [explorer, homeDrive, weekWeights, calendars] = await Promise.all([
-    engine.exploreOptions({ ...params, park: undefined, pd: undefined }).catch((e: unknown) => (e instanceof TripDataError ? e.message : Promise.reject(e))),
-    engine.homeDrive(),
-    engine.weekWeights(),
-    engine
-      .horizonMonths()
-      .then((horizonMonths) => Promise.all(findMonths(explorerDatesFrom(params, { today, horizonMonths })).months.map((m) => engine.calendarMonth(m))))
-      .catch((e: unknown) => (e instanceof TripDataError ? [] : Promise.reject(e))),
-  ])
+  // All of it reads one moment (docs/data-flow.md), so what the search and the months share is read once.
+  const [explorer, homeDrive, weekWeights, calendars] = await engine.reading((e) =>
+    Promise.all([
+      e.exploreOptions({ ...params, park: undefined, pd: undefined }).catch((error: unknown) => (error instanceof TripDataError ? error.message : Promise.reject(error))),
+      e.homeDrive(),
+      e.weekWeights(),
+      e
+        .horizonMonths()
+        .then((horizonMonths) => Promise.all(findMonths(explorerDatesFrom(params, { today, horizonMonths })).months.map((m) => e.calendarMonth(m))))
+        .catch((error: unknown) => (error instanceof TripDataError ? [] : Promise.reject(error))),
+    ]),
+  )
   const lookedUp = /^\d+:\d+$/.test(driveParam || '') ? { miles: Number(driveParam!.split(':')[0]), minutes: Number(driveParam!.split(':')[1]) } : null
 
   // data-wide: Find takes the screen beside the sidebar, so the date grid's three months sit side by side on a laptop.
