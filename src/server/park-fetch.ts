@@ -8,8 +8,8 @@
  *   endpoint, and ten years of daily archive for what is typical on a date.
  * - Park hours: ThemeParks.wiki, the four parks' ids found once from the
  *   destination's children and kept in a setting.
- * - The forward crowd outlook: RopeDrop Planner's public JSON, from a
- *   setting, read defensively.
+ * - The forward crowd outlook: Queue-Times' public crowd calendar, a page
+ *   a park and month.
  * - Live waits: Queue-Times, polled every few minutes. Their data appears
  *   with "Powered by Queue-Times.com" wherever it is shown.
  *
@@ -23,19 +23,20 @@
  * (park-data.ts), which refuse anything that does not look like what was
  * asked for; a failure is a line in the log or on the screen, never a row.
  *
- * None of these hosts is reachable from the build sandbox: every adapter is
- * tested against a fake fetch and hand-written fixtures from the documented
- * response shapes.
+ * The tests use a fake fetch and fixtures; every adapter was run against the
+ * real service on 2026-12-27 and its fixtures follow what came back.
  */
 
 import {
   DESTINATIONS,
   addDays,
+  monthOf,
+  shiftMonth,
   parseOpenMeteoDaily,
   parseOpenMeteoSeasonal,
   parseQueueTimesParks,
   parseQueueTimesWaits,
-  parseRopeDropOutlook,
+  parseQueueTimesCalendar,
   parseThemeParksChildren,
   parseThemeParksSchedule,
   THEMEPARKS_WDW_DESTINATION_ID,
@@ -56,14 +57,6 @@ export const OPEN_METEO_SEASONAL_URL = 'https://seasonal-api.open-meteo.com/v1/s
 export const OPEN_METEO_ARCHIVE_URL = 'https://archive-api.open-meteo.com/v1/archive'
 export const THEMEPARKS_API_URL = 'https://api.themeparks.wiki/v1'
 export const QUEUE_TIMES_PARKS_URL = 'https://queue-times.com/parks.json'
-/**
- * There is no default crowd-outlook address. The one first shipped was a
- * guess at RopeDrop Planner's developer feed that was never seen live, and
- * the household's server got a 404 from it; its developer page documents
- * wait-time and strategy endpoints, and no crowd calendar could be
- * confirmed. The outlook runs only when a person sets an address that works.
- */
-
 export const FORECAST_DAYS = 16
 export const ARCHIVE_YEARS = 10
 export const HOURS_DAYS_AHEAD = 180
@@ -167,11 +160,66 @@ export async function fetchThemeParksSchedule(entityId: string, fetchImpl: typeo
   return parseThemeParksSchedule(await getJson(themeParksScheduleUrl(entityId), fetchImpl, 'The park service'))
 }
 
+export function themeParksMonthUrl(entityId: string, month: string): string {
+  return `${themeParksScheduleUrl(entityId)}/${month.replace('-', '/')}`
+}
+
+/**
+ * A park's hours as far ahead as they are posted. The plain schedule stops
+ * after about thirty days, so the months from its last day on are asked one
+ * at a time until one is empty (Disney posts about three months). A month
+ * that fails keeps the days already read, and `stopped` says why.
+ */
+export async function fetchThemeParksHours(
+  entityId: string,
+  today: CivilDate,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Parsed<ParsedParkHours> & { stopped: string | null }> {
+  const near = await fetchThemeParksSchedule(entityId, fetchImpl)
+  if (near.reason) return { ...near, stopped: null }
+  const byDate = new Map(near.rows.map((r) => [r.date, r]))
+  const last = monthOf(addDays(today, HOURS_DAYS_AHEAD))
+  let stopped: string | null = null
+  for (let month = monthOf(near.rows[near.rows.length - 1]!.date); month <= last; month = shiftMonth(month, 1)) {
+    try {
+      const got = parseThemeParksSchedule(await getJson(themeParksMonthUrl(entityId, month), fetchImpl, 'The park service'))
+      if (got.rows.length === 0) break
+      for (const r of got.rows) byDate.set(r.date, r)
+    } catch (error) {
+      stopped = `${(error as Error).message} for ${month}; the days before it are kept.`
+      break
+    }
+  }
+  return { rows: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)), reason: null, stopped }
+}
+
 // ---------------------------------------------------------------- the crowd outlook
 
-export async function fetchRopeDropOutlook(url: string, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedOutlookLevel>> {
-  if (!/^https?:\/\//.test(url)) return { rows: [], reason: 'The outlook link is not a web address.' }
-  return parseRopeDropOutlook(await getJson(url, fetchImpl, 'The crowd outlook'))
+export function queueTimesCalendarUrl(parkId: string, month: string): string {
+  return `https://queue-times.com/parks/${encodeURIComponent(parkId)}/calendar/${month.replace('-', '/')}`
+}
+
+/** Months asked for at most; Queue-Times forecasts about three. */
+export const OUTLOOK_MONTHS = 6
+
+/** One park's crowd outlook: a page a month from this one, until the first month with nothing on it. */
+export async function fetchCrowdOutlook(park: ResolvedPark, today: CivilDate, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedOutlookLevel>> {
+  const rows: ParsedOutlookLevel[] = []
+  for (let i = 0; i < OUTLOOK_MONTHS; i++) {
+    const month = shiftMonth(monthOf(today), i)
+    const response = await fetchImpl(queueTimesCalendarUrl(park.id, month), {
+      signal: AbortSignal.timeout(20_000),
+      headers: { accept: 'text/html', 'user-agent': userAgent() },
+    })
+    if (!response.ok) {
+      if (rows.length > 0) break
+      throw new Error(`Queue-Times answered ${response.status}`)
+    }
+    const got = parseQueueTimesCalendar(await response.text(), month, park.park)
+    if (got.rows.length === 0) return rows.length > 0 ? { rows, reason: null } : got
+    rows.push(...got.rows)
+  }
+  return { rows, reason: null }
 }
 
 // ---------------------------------------------------------------- live waits
@@ -182,10 +230,9 @@ export function queueTimesWaitsUrl(parkId: string): string {
 
 export async function fetchQueueTimesParks(
   wanted: WaitParkNames,
-  group: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ReturnType<typeof parseQueueTimesParks>> {
-  return parseQueueTimesParks(await getJson(QUEUE_TIMES_PARKS_URL, fetchImpl, 'The wait service'), wanted, group)
+  return parseQueueTimesParks(await getJson(QUEUE_TIMES_PARKS_URL, fetchImpl, 'The wait service'), wanted)
 }
 
 export async function fetchQueueTimesWaits(park: ResolvedPark, fetchImpl: typeof fetch = fetch): Promise<Parsed<WaitObservation>> {

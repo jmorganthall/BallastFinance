@@ -13,7 +13,6 @@ import { and, eq, gte, lte, or } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine, EngineError } from '@/server/engine'
-import type { readStructured } from '@/server/reader'
 import { shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
 
 const url = process.env.DATABASE_URL
@@ -51,7 +50,7 @@ describeDb('park data', () => {
 
   /** Only this file's crowd levels: the other integration files share the table, and wiping it under them is a race. */
   const clearOwnCrowdLevels = () =>
-    db.delete(schema.crowdLevels).where(or(eq(schema.crowdLevels.source, 'ropedrop'), and(gte(schema.crowdLevels.date, '2026-10-01'), lte(schema.crowdLevels.date, '2026-10-31'))))
+    db.delete(schema.crowdLevels).where(or(eq(schema.crowdLevels.source, 'queue_times'), and(gte(schema.crowdLevels.date, '2026-10-01'), lte(schema.crowdLevels.date, '2026-10-31'))))
 
   afterAll(async () => {
     await db.delete(schema.parkWeather)
@@ -133,27 +132,30 @@ describeDb('park data', () => {
       if (url.endsWith('/children')) return json({ children: [{ id: 'mk', name: 'Magic Kingdom Park', entityType: 'PARK' }, { id: 'ep', name: 'EPCOT', entityType: 'PARK' }] })
       if (url.endsWith('/mk/schedule')) return json({ schedule: [{ date: '2026-10-20', type: 'OPERATING', openingTime: '2026-10-20T09:00:00-04:00', closingTime: '2026-10-20T22:00:00-04:00' }, { date: '2025-01-01', type: 'OPERATING', openingTime: '2025-01-01T09:00:00-05:00', closingTime: '2025-01-01T22:00:00-05:00' }] })
       if (url.endsWith('/ep/schedule')) return new Response('down', { status: 503 })
-      if (url.includes('ropedropplanner.com')) return json({ parks: [{ name: 'Magic Kingdom', days: [{ date: '2026-10-20', crowd_level: 8 }] }, { name: 'Epcot', days: [{ date: '2026-10-20', crowd_level: 4 }] }] })
+      if (url === 'https://queue-times.com/parks.json') return json([{ id: 2, name: 'Walt Disney Attractions', parks: [{ id: 6, name: 'Disney Magic Kingdom' }, { id: 5, name: 'Epcot' }, { id: 7, name: 'Disney Hollywood Studios' }, { id: 8, name: 'Animal Kingdom' }] }])
+      if (url === 'https://queue-times.com/parks/8/calendar/2026/09') return new Response('busy', { status: 503 })
+      const calendar = /queue-times\.com\/parks\/(\d)\/calendar\/(2026\/(?:09|10))$/.exec(url)
+      if (calendar) return new Response(`<a class="calendar-day" href="/parks/${calendar[1]}/calendar/${calendar[2]}/20"><span class='calendar-day-percent'>${calendar[1]}0<small>%</small></span></a>`)
+      if (url.includes('queue-times.com')) return new Response('<html></html>')
       return new Response('not found', { status: 404 })
     }) as unknown as typeof fetch
 
-    // There is no usual outlook address: with none set, the outlook is never asked.
-    await engine.refreshParkData({ fetchImpl: fake, parts: ['outlook'] })
-    expect(asked).toEqual([])
-    await engine.setParkDataSources({ outlookUrl: 'https://ropedropplanner.com/api/crowd-calendar/walt-disney-world.json', waitParkNames: {} })
+    // Nothing has arrived, and it says so.
+    expect(await engine.parkDataArrived()).toMatchObject({ outlook: { reaches: null, fetchedOn: null } })
 
     const done = await engine.refreshParkData({ fetchImpl: fake })
     expect(done.weather).toBeGreaterThan(4) // 2 forecast + 2 subseasonal + the typical rows laid over 18 months
     expect(done.hours).toBe(1)
-    expect(done.outlook).toBe(2)
-    expect(done.notes).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503'])
+    expect(done.outlook).toBe(6) // September and October for three parks
+    expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503'].sort())
     expect(await engine.themeParkIds()).toEqual([{ park: 'magic_kingdom', id: 'mk', name: 'Magic Kingdom Park' }, { park: 'epcot', id: 'ep', name: 'EPCOT' }])
     const normals = (await engine.parkWeather({ from: '2026-10-25', to: '2027-11-30' })).filter((r) => r.horizon === 'normal')
     expect(normals.map((r) => `${r.date} ${r.highF}/${r.lowF}`)).toEqual(['2026-10-25 82/64', '2026-11-30 76/55', '2027-10-25 82/64', '2027-11-30 76/55'])
-    expect(await engine.crowdLevels('wdw', '2026-10-20', '2026-10-20')).toHaveLength(2)
+    expect((await engine.crowdLevels('wdw', '2026-10-20', '2026-10-20')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['magic_kingdom 6 queue_times', 'epcot 5 queue_times', 'hollywood_studios 7 queue_times'])
+    expect(await engine.parkDataArrived()).toMatchObject({ weather: { reaches: '2026-10-01', fetchedOn: TODAY }, hours: { fetchedOn: TODAY }, outlook: { reaches: '2026-10-20', fetchedOn: TODAY } })
     // Each page the refresh read is kept raw under its host first (D64 (1)); a 503 is not.
-    const raw = await db.select().from(schema.sourcePulls).where(or(eq(schema.sourcePulls.source, 'ropedropplanner.com'), eq(schema.sourcePulls.source, 'api.open-meteo.com')))
-    expect(raw.some((r) => r.url === 'https://ropedropplanner.com/api/crowd-calendar/walt-disney-world.json' && r.how === 'fetched' && r.mediaType === 'application/json')).toBe(true)
+    const raw = await db.select().from(schema.sourcePulls).where(or(eq(schema.sourcePulls.source, 'queue-times.com'), eq(schema.sourcePulls.source, 'api.open-meteo.com')))
+    expect(raw.some((r) => r.url === 'https://queue-times.com/parks/6/calendar/2026/10' && r.how === 'fetched')).toBe(true)
     expect(raw.some((r) => r.source === 'api.open-meteo.com')).toBe(true)
 
     // A second refresh reads the park ids from the setting, and typical figures fetched today are not fetched again.
@@ -164,10 +166,10 @@ describeDb('park data', () => {
     // Only the parts asked for run.
     asked.length = 0
     await engine.refreshParkData({ fetchImpl: fake, parts: ['outlook'] })
-    expect(asked).toEqual(['https://ropedropplanner.com/api/crowd-calendar/walt-disney-world.json'])
+    expect(asked.every((u) => /queue-times\.com\/parks\/\d\/calendar\//.test(u))).toBe(true)
   })
 
-  it('how busy from the crowd calendars: the first source that reads every month is held, the reader only with the fallback, nothing kept until a person says so', async () => {
+  it('how busy from the crowd calendars: the first source that reads every month is held, nothing kept until a person says so', async () => {
     const source = (key: CrowdSource['key'], label: string, levels: number | null): CrowdSource => ({
       key,
       label,
@@ -179,48 +181,20 @@ describeDb('park data', () => {
     const months = ['2026-10', '2026-11']
 
     // The first source reads nothing; the second reads both months and is held, not kept.
-    const held = await engine.checkCrowds({ destination: 'wdw', months }, { fallbackToReader: false, fetchImpl: fake, sources: [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', 3)] })
+    const held = await engine.checkCrowds({ destination: 'wdw', months }, { fetchImpl: fake, sources: [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', 3)] })
     expect(held).toEqual({ ok: true, count: 2 })
     expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'undercover_tourist', label: 'Undercover Tourist', months, notes: ['Thrill Data: Nothing on the page read as a crowd calendar.', 'Undercover Tourist: 2 park-days read.'] })
     expect(await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).toEqual([])
     expect(await engine.keepCrowdPull()).toBe(2)
     expect((await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['epcot 3 undercover_tourist'])
 
-    // Neither reads: without the fallback the reader is not asked, and nothing is held.
+    // Neither reads: each says why, and nothing is held.
     const nothing = [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', null)]
-    let readerCalls = 0
-    const asked: string[] = []
-    const read = (async (request: { source: { url: string }; shape: string }) => {
-      readerCalls += 1
-      asked.push(`${request.shape} ${request.source.url}`)
-      const month = request.source.url.slice(-7)
-      return {
-        ok: true as const,
-        value: { levels: [{ date: `${month}-20`, park: 'magic_kingdom', level: 7 }, { date: '2027-03-01', park: 'epcot', level: 2 }] },
-        model: 'test/model',
-        sourceUrl: request.source.url,
-        chars: 1,
-      }
-    }) as unknown as typeof readStructured
-    const readerEnv = { READER_API_KEY: 'k', READER_MODEL: 'test/model' }
-    expect(await engine.checkCrowds({ destination: 'wdw', months }, { fallbackToReader: false, fetchImpl: fake, sources: nothing, read, env: readerEnv })).toEqual({
+    expect(await engine.checkCrowds({ destination: 'wdw', months }, { fetchImpl: fake, sources: nothing })).toEqual({
       ok: false,
       notes: ['Thrill Data: Nothing on the page read as a crowd calendar.', 'Undercover Tourist: Nothing on the page read as a crowd calendar.'],
     })
     expect(await engine.pendingCrowdPull()).toBeNull()
-    expect(await engine.checkCrowds({ destination: 'wdw', months }, { fallbackToReader: true, fetchImpl: fake, sources: nothing, read, env: {} })).toMatchObject({
-      ok: false,
-      notes: expect.arrayContaining(['Add a reader key in the environment to read pages the app cannot.']),
-    })
-    expect(readerCalls).toBe(0)
-
-    // With the fallback and a key: one read a month of the first source's page, only that month's days kept, stored as read:<model>.
-    expect(await engine.checkCrowds({ destination: 'wdw', months }, { fallbackToReader: true, fetchImpl: fake, sources: nothing, read, env: readerEnv })).toEqual({ ok: true, count: 2 })
-    expect(asked).toEqual(['crowd_calendar https://thrill_data.test/2026-10', 'crowd_calendar https://thrill_data.test/2026-11'])
-    const pending = (await engine.pendingCrowdPull())!
-    expect(pending).toMatchObject({ source: 'read:test/model', label: 'Thrill Data' })
-    expect(pending.levels.map((l) => l.date)).toEqual(['2026-10-20', '2026-11-20'])
-    await engine.stashCrowdPull(null)
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
   })
 
@@ -239,7 +213,7 @@ describeDb('park data', () => {
     const done = await engine.pullAndKeepCrowds({ fetchImpl: fake, sources: [source], months: 12 })
     expect(done.months).toEqual([...published])
     expect(done.kept).toBe(2)
-    expect(done.notes).toEqual([`${shiftMonth(TODAY.slice(0, 7), 2)}: Undercover Tourist: Not published yet.`])
+    expect([...done.notes].sort()).toEqual([`${shiftMonth(TODAY.slice(0, 7), 2)}: Undercover Tourist: Not published yet.`])
     const first = `${TODAY.slice(0, 7)}-28`
     expect((await engine.crowdLevels('wdw', first, first)).filter((l) => l.source === 'undercover_tourist').map((l) => `${l.park} ${l.level}`)).toEqual(['hollywood_studios 4'])
     expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'manual' })
@@ -247,17 +221,19 @@ describeDb('park data', () => {
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
   })
 
-  it('a poll of the live waits finds the parks by the names set and says which the feed did not list', async () => {
+  it("a poll of the live waits finds the parks by the feed's own names and says which it did not list", async () => {
     const fake = (async (url: string) => {
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
-      if (url === 'https://queue-times.com/parks.json') return json([{ id: 16, name: 'Walt Disney World', parks: [{ id: 6, name: 'Magic Kingdom' }, { id: 5, name: 'Epcot' }] }])
+      if (url === 'https://queue-times.com/parks.json') return json([{ id: 2, name: 'Walt Disney Attractions', parks: [{ id: 6, name: 'Disney Magic Kingdom' }, { id: 5, name: 'Epcot' }] }])
       if (url === 'https://queue-times.com/parks/6/queue_times.json') return json({ lands: [{ rides: [{ id: 1, name: 'Space Mountain', is_open: true, wait_time: 35, last_updated: '2026-09-26T14:05:00.000Z' }] }] })
       if (url === 'https://queue-times.com/parks/5/queue_times.json') return json({ lands: [] })
       return new Response('', { status: 404 })
     }) as unknown as typeof fetch
+    // The refresh above found all four parks and kept their ids; forget them, as a new install has none.
+    await db.delete(schema.settings).where(and(eq(schema.settings.householdId, householdId), eq(schema.settings.key, 'park_wait_ids')))
     const first = await engine.pollWaits({ fetchImpl: fake })
     expect(first.inserted).toBe(1)
-    expect(first.notes).toEqual(["Posted waits: the wait service did not list Disney's Hollywood Studios, Disney's Animal Kingdom.", 'Epcot: The answer had no rides with a posted time.'])
+    expect(first.notes).toEqual(['Posted waits: the wait service did not list Disney Hollywood Studios, Animal Kingdom.', 'Epcot: The answer had no rides with a posted time.'])
     expect((await engine.pollWaits({ fetchImpl: fake })).inserted).toBe(0)
 
     // With every park found, the list is kept and not asked for again on the next poll.
@@ -265,7 +241,7 @@ describeDb('park data', () => {
     const whole = (async (url: string) => {
       asked.push(url)
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
-      if (url === 'https://queue-times.com/parks.json') return json([{ id: 16, name: 'Walt Disney World', parks: [{ id: 6, name: 'Magic Kingdom' }, { id: 5, name: 'Epcot' }, { id: 7, name: "Disney's Hollywood Studios" }, { id: 8, name: "Disney's Animal Kingdom" }] }])
+      if (url === 'https://queue-times.com/parks.json') return json([{ id: 2, name: 'Walt Disney Attractions', parks: [{ id: 6, name: 'Disney Magic Kingdom' }, { id: 5, name: 'Epcot' }, { id: 7, name: 'Disney Hollywood Studios' }, { id: 8, name: 'Animal Kingdom' }] }])
       return json({ lands: [] })
     }) as unknown as typeof fetch
     expect((await engine.pollWaits({ fetchImpl: whole })).notes).toHaveLength(4)
@@ -280,7 +256,7 @@ describeDb('park data', () => {
     expect(month.label).toBe('October 2026')
     const cell = (date: string) => month.weeks.flat().find((c) => c?.date === date)!
     expect(cell('2026-10-01')).toMatchObject({ weather: { horizon: 'forecast', highF: 91 }, earliestClose: { park: 'epcot', closes: '20:00' } })
-    expect(cell('2026-10-20')).toMatchObject({ weather: { horizon: 'subseasonal', highF: 85, lowF: 67 }, busyness: { level: 6, source: 'outlook', detail: '2 of 4 parks' }, earliestClose: { park: 'magic_kingdom', closes: '22:00' } })
+    expect(cell('2026-10-20')).toMatchObject({ weather: { horizon: 'subseasonal', highF: 85, lowF: 67 }, busyness: { level: 6, source: 'outlook', detail: '3 of 4 parks' }, earliestClose: { park: 'magic_kingdom', closes: '22:00' } })
     expect(cell('2026-10-21')).toMatchObject({ busyness: { level: 2, source: 'typed', detail: '1 of 4 parks' } })
     expect(cell('2026-10-25')).toMatchObject({ weather: { horizon: 'normal', highF: 82 }, busyness: null })
     expect(cell('2026-10-12').holidays).toEqual(['Columbus Day'])

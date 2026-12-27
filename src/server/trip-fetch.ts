@@ -10,8 +10,7 @@
  * - Days off school: the district's iCal feed, when it has one (D25).
  * - What DVC brokers have: a broker's public availability page, on a button
  *   press, shown before kept (D26). Not Disney's page, and not the members'
- *   tool behind a login. The reader (reader.ts) is the fallback, never the
- *   first choice, and only the action decides to ask it.
+ *   tool behind a login.
  *
  * Nothing Disney sells is fetched: there is no public API and the terms
  * forbid scraping. Flights and rentals are typed too (no open API remains).
@@ -349,8 +348,7 @@ export interface ListingPullResult {
 /**
  * The broker sources in order (D26): the first that reads as a list of
  * rooms for the dates asked wins. Each source's failure is a line for the
- * screen, never an exception. Nothing from any of them is the fallback's
- * cue: the action decides whether to ask the reader.
+ * screen, never an exception.
  */
 export async function pullDvcListings(
   args: ListingSourceArgs,

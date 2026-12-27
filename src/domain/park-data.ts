@@ -15,7 +15,8 @@
  *
  *   1. a level a person typed for that day (crowd_levels, source "typed"):
  *      the household's own word, kept over anything fetched (D23);
- *   2. the forward outlook (crowd_levels rows from the outlook source);
+ *   2. the forward outlook: Queue-Times' own forecast, park by park, about
+ *      three months out (crowd_levels rows from the outlook source);
  *   3. the household's own wait history, scaled to 1-10 (below);
  *   4. a level a crowd-calendar parser read (crowd_levels, any other source);
  *   5. nothing.
@@ -44,7 +45,7 @@
 
 import { addDays, compareDates, todayIn, type CivilDate } from './dates'
 import type { TripDestination, TripStage } from './trip'
-import { crowdLevelsFromJson, pickLevel, THEME_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark } from './trip-plan'
+import { pickLevel, THEME_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark } from './trip-plan'
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
 import { stayWords, type DayPrice } from './night-cost'
@@ -124,7 +125,7 @@ export type BusynessSource = 'typed' | 'outlook' | 'wait_history' | 'crowd_level
 
 export const BUSYNESS_SOURCE_WORDS: Record<BusynessSource, string> = {
   typed: 'typed by you',
-  outlook: 'crowd outlook',
+  outlook: 'Queue-Times forecast',
   wait_history: 'from our own wait history',
   crowd_level: 'crowd calendar',
 }
@@ -139,7 +140,7 @@ export interface Busyness {
 }
 
 /** The source key the outlook is stored under in crowd_levels. */
-export const OUTLOOK_SOURCE = 'ropedrop'
+export const OUTLOOK_SOURCE = 'queue_times'
 
 export const WAIT_HISTORY_MIN_DAYS = 14
 
@@ -149,14 +150,15 @@ export const QUEUE_TIMES_ATTRIBUTION = { text: 'Powered by Queue-Times.com', url
 export const OPEN_METEO_SOURCE = 'open_meteo'
 export const THEMEPARKS_SOURCE = 'themeparks_wiki'
 
-/** The park names Queue-Times uses, under its "Walt Disney World" group, laid over by a setting. */
-export const DEFAULT_QUEUE_TIMES_PARKS: Record<Exclude<TripPark, 'water_park' | 'other' | 'rest' | 'travel'>, string> = {
-  magic_kingdom: 'Magic Kingdom',
+/** The park names Queue-Times uses, as its list gave them on 2026-12-27. The names first shipped were guesses, and no park ever matched. */
+export const QUEUE_TIMES_PARKS: Record<Exclude<TripPark, 'water_park' | 'other' | 'rest' | 'travel'>, string> = {
+  magic_kingdom: 'Disney Magic Kingdom',
   epcot: 'Epcot',
-  hollywood_studios: "Disney's Hollywood Studios",
-  animal_kingdom: "Disney's Animal Kingdom",
+  hollywood_studios: 'Disney Hollywood Studios',
+  animal_kingdom: 'Animal Kingdom',
 }
-export const DEFAULT_QUEUE_TIMES_GROUP = 'Walt Disney World'
+/** The company Queue-Times lists them under, beside Disney's parks everywhere else. */
+export const QUEUE_TIMES_GROUP = 'Walt Disney Attractions'
 
 /** ThemeParks.wiki's destination for Walt Disney World. */
 export const THEMEPARKS_WDW_DESTINATION_ID = 'e957da41-3552-4cf6-b636-5babc5cbc4e5'
@@ -329,7 +331,7 @@ export function indexWaitHistory(summaries: readonly WaitDaySummary[], minDays: 
   return out
 }
 
-/** The park names the wait history is filed under, as the household set them; the default is Queue-Times' own names. */
+/** The park names the wait history is filed under: Queue-Times' own names. */
 export type WaitParkNames = Partial<Record<TripPark, string>>
 
 /**
@@ -341,7 +343,7 @@ export function waitHistoryToBusyness(
   observations: readonly WaitObservation[],
   args: { date: CivilDate; park: TripPark; parkNames?: WaitParkNames },
 ): Busyness | null {
-  return busynessFromWaits(indexWaitHistory(summariseWaits(observations)), args.date, args.park, args.parkNames ?? DEFAULT_QUEUE_TIMES_PARKS, null)
+  return busynessFromWaits(indexWaitHistory(summariseWaits(observations)), args.date, args.park, args.parkNames ?? QUEUE_TIMES_PARKS, null)
 }
 
 function busynessFromWaits(index: WaitHistoryIndex, date: CivilDate, park: TripPark, parkNames: WaitParkNames, fetchedOn: CivilDate | null): Busyness | null {
@@ -396,7 +398,7 @@ export function busynessFor(input: { date: CivilDate; park: TripPark } & Busynes
   const fetched = crowd.filter((l) => l.source !== 'typed' && l.source !== OUTLOOK_SOURCE)
   const outlook = input.outlook ?? crowd.filter((l) => l.source === OUTLOOK_SOURCE)
   const index = input.waitHistory instanceof Map ? input.waitHistory : input.waitHistory ? indexWaitHistory(input.waitHistory) : null
-  const parkNames = input.waitParkNames ?? DEFAULT_QUEUE_TIMES_PARKS
+  const parkNames = input.waitParkNames ?? QUEUE_TIMES_PARKS
 
   const tiers: ((p: TripPark) => Busyness | null)[] = [
     (p) => {
@@ -816,9 +818,10 @@ export function clockOf(iso: unknown): string | null {
 /**
  * ThemeParks.wiki's schedule for a park: {schedule: [{date, type,
  * openingTime, closingTime, description?}]}. OPERATING gives the day's
- * open and close; an EXTRA_HOURS entry whose description says early entry
- * gives when that starts, one that says extended evening gives when that
- * ends. Ticketed events are left out. Times are the strings' own clock.
+ * open and close. Early entry and extended evening come as TICKETED_EVENT
+ * entries (seen live 2026-12-27; EXTRA_HOURS in the documentation), told
+ * apart only by their description: early entry gives when that starts,
+ * extended evening when that ends. Any other ticketed event is left out. Times are the strings' own clock.
  */
 export function parseThemeParksSchedule(json: unknown): Parsed<ParsedParkHours> {
   const list = isRecord(json) && Array.isArray(json.schedule) ? json.schedule : null
@@ -834,10 +837,10 @@ export function parseThemeParksSchedule(json: unknown): Parsed<ParsedParkHours> 
     const closes = clockOf(item.closingTime)
     if (type === 'OPERATING' && opens && closes) {
       byDate.set(date, { date, opens, closes, earlyEntry: null, extendedEvening: null })
-    } else if (type === 'EXTRA_HOURS' || type === 'INFO') {
+    } else if (type === 'EXTRA_HOURS' || type === 'INFO' || type === 'TICKETED_EVENT') {
       const words = typeof item.description === 'string' ? item.description.toLowerCase() : ''
-      if (/early/.test(words) && opens) extras.push({ date, early: opens, evening: null })
-      else if (/extended|evening/.test(words) && closes) extras.push({ date, early: null, evening: closes })
+      if (/early entry/.test(words) && opens) extras.push({ date, early: opens, evening: null })
+      else if (/extended evening/.test(words) && closes) extras.push({ date, early: null, evening: closes })
     }
   }
   for (const e of extras) {
@@ -857,37 +860,37 @@ export interface ParsedOutlookLevel {
 }
 
 /**
- * RopeDrop Planner's outlook. The shape is not pinned down by its public
- * page, so the reader is defensive: any JSON carrying per-date, per-park
- * crowd levels or wait predictions is walked for {date, level | crowd |
- * index | wait, park?}, a percent is scaled to tens, and a predicted wait
- * in minutes is scaled to tens over ten-minute steps (a 60-minute average
- * wait is a 6). The caller adds the source. Nothing readable is nothing
- * with a reason.
+ * A month of Queue-Times' crowd calendar for one park, as the live page drew
+ * it on 2026-12-27: a link per day, its address naming the date,
+ *
+ *   <a class="box ... calendar-day" href="/parks/6/calendar/2027/02/01">
+ *     ... <span class='calendar-day-percent'>31<small>%</small></span>
+ *
+ * The percent is the site's crowd level, 0 the quietest day ever and 100 the
+ * busiest; tens of it are the 1 to 10 scale, rounded up. Days gone by are
+ * what happened, days ahead the site's forecast. A day with no percent is
+ * left out, and a month the site has not forecast has none at all.
  */
-export function parseRopeDropOutlook(json: unknown): Parsed<ParsedOutlookLevel> {
-  if (json === null || typeof json !== 'object') return { rows: [], reason: 'The outlook did not answer with JSON.' }
-  const found = crowdLevelsFromJson(json)
-  const seen = new Set<string>()
-  const rows = found.filter((l) => {
-    const key = `${l.date}|${l.park}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'Nothing in the outlook read as a crowd level by date.' }
+export function parseQueueTimesCalendar(html: string, month: string, park: TripPark): Parsed<ParsedOutlookLevel> {
+  const rows: ParsedOutlookLevel[] = []
+  for (const day of html.matchAll(/<a\b[^>]*\bhref="\/parks\/\d+\/calendar\/(\d{4})\/(\d{2})\/(\d{2})"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const date: CivilDate = `${day[1]}-${day[2]}-${day[3]}`
+    const percent = /calendar-day-percent['"][^>]*>\s*(\d{1,3})\s*</.exec(day[4]!)
+    if (!percent || monthOf(date) !== month || rows.some((r) => r.date === date)) continue
+    rows.push({ date, park, level: Math.max(1, Math.min(10, Math.ceil(Number(percent[1]) / 10))) })
+  }
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: `The crowd calendar had no days for ${monthLabel(month)}.` }
 }
 
 /**
  * Queue-Times' list of parks: [{id, name, parks: [{id, name}]}] grouped by
- * company. The four parks are found by the names the household set (the
- * defaults are Queue-Times' own) under the named group; a name not found
- * is reported so the log can say so.
+ * company. The four parks are found by Queue-Times' own names under the
+ * named group; a name not found is reported so the log can say so.
  */
 export function parseQueueTimesParks(
   json: unknown,
-  wanted: WaitParkNames = DEFAULT_QUEUE_TIMES_PARKS,
-  group: string = DEFAULT_QUEUE_TIMES_GROUP,
+  wanted: WaitParkNames = QUEUE_TIMES_PARKS,
+  group: string = QUEUE_TIMES_GROUP,
 ): Parsed<ResolvedPark> & { missing: string[] } {
   const groups = Array.isArray(json) ? json : isRecord(json) && Array.isArray(json.companies) ? json.companies : null
   const names = Object.entries(wanted).filter((e): e is [TripPark, string] => typeof e[1] === 'string' && e[1].trim() !== '')
@@ -911,7 +914,7 @@ export function parseQueueTimesParks(
     if (hit) rows.push({ park, id: hit.id, name: hit.name })
     else missing.push(name)
   }
-  return { rows, reason: rows.length === 0 ? `No park under "${group}" matched the names set.` : null, missing }
+  return { rows, reason: rows.length === 0 ? `No park under "${group}" matched.` : null, missing }
 }
 
 /**
