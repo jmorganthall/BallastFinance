@@ -1264,6 +1264,13 @@ principles, and they are non-negotiable.
   what was tapped stays at the same height on the screen however much changed
   above it, and "Saved" or the problem shows at the bottom of the screen. A
   new form on that page is a `StayForm`, never a plain form with a redirect.
+- **Disney Springs and CityWalk say "usually quiet", never a level** (asked for
+  by the household on Dec 27, 2026, by day and not by hour; not yet in the
+  PRD). Nobody publishes crowds for either by date, so `usualCrowd` in
+  `src/domain/usual-crowds.ts` is a pattern by weekday and season from two
+  guides that cite no data. It has a park's row, with the colour of its word
+  and "usually" to mark it, and no number: nobody publishes one. It
+  is not comparable with a park's 1 to 10: no plan, swap or score reads it.
 - **Locking a trip in is how a person says "this is what we're doing"** (asked
   for by the household on Dec 26, 2026; not yet in the PRD).
   `/trips/[id]/lock` takes the dates and every hotel; `Engine.lockInTrip`
@@ -1457,7 +1464,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1530 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1533 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
