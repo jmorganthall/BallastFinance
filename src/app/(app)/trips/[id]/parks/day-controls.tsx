@@ -4,6 +4,7 @@
  * locked day shows a closed lock and nothing to undo; tapping the lock opens it.
  */
 
+import { StayForm } from '@/components/stay-put'
 import { dayParksWords, type OnMyOwnDay, type ParkDayComparison, type ParkSwap } from '@/domain'
 import { holdDayAction, swapParksAction } from '@/server/actions'
 import { smallButton } from '../../shared'
@@ -30,7 +31,7 @@ const square = 'inline-flex h-11 w-11 items-center justify-center rounded-lg bor
 const closed = 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-card)]'
 const open = 'border-[var(--color-line)] text-[var(--color-ink-soft)]'
 
-export function DayControls({ tripId, day, held, editable, from }: { tripId: string; day: Pick<OnMyOwnDay, 'dayId' | 'date'>; held: ParkDayComparison['held']; editable: boolean; from: 'list' | 'day' }) {
+export function DayControls({ tripId, day, held, editable }: { tripId: string; day: Pick<OnMyOwnDay, 'dayId' | 'date'>; held: ParkDayComparison['held']; editable: boolean }) {
   const name = dayName(day.date)
   if (held === 'lightning_lane' || (held && !editable)) {
     const why = held === 'lightning_lane' ? `${name} is held by its Lightning Lane` : `${name} is locked in`
@@ -47,10 +48,9 @@ export function DayControls({ tripId, day, held, editable, from }: { tripId: str
     </button>
   )
   return (
-    <form action={holdDayAction} className="flex shrink-0 gap-2">
+    <StayForm action={holdDayAction} className="flex shrink-0 gap-2">
       <input type="hidden" name="trip_id" value={tripId} />
       <input type="hidden" name="day_id" value={day.dayId} />
-      <input type="hidden" name="from" value={from} />
       {held ? (
         button('unlock', 'lock', `${name} is locked in. Unlock it`, closed)
       ) : (
@@ -59,7 +59,7 @@ export function DayControls({ tripId, day, held, editable, from }: { tripId: str
           {button('lock', 'unlock', `Lock in ${name}`, open)}
         </>
       )}
-    </form>
+    </StayForm>
   )
 }
 
@@ -67,7 +67,7 @@ export function DayControls({ tripId, day, held, editable, from }: { tripId: str
 export function SwapLine({ tripId, swap, editable }: { tripId: string; swap: ParkSwap; editable: boolean }) {
   const [a, b] = swap.days
   return (
-    <form action={swapParksAction} className="flex items-start gap-3 text-sm">
+    <StayForm action={swapParksAction} className="flex items-start gap-3 text-sm">
       <input type="hidden" name="trip_id" value={tripId} />
       {swap.days.map((d) => (
         <input key={d.dayId} type="hidden" name="swap" value={`${d.dayId}:${d.now.join(',')}`} />
@@ -90,6 +90,6 @@ export function SwapLine({ tripId, swap, editable }: { tripId: string; swap: Par
           <Icon name="swap" /> Swap
         </button>
       ) : null}
-    </form>
+    </StayForm>
   )
 }

@@ -5,6 +5,7 @@
  */
 
 import type { ReactNode } from 'react'
+import { StayForm } from '@/components/stay-put'
 import { Card, Hint, Pill } from '@/components/ui'
 import {
   busynessStep,
@@ -33,7 +34,7 @@ import {
   type TripStay,
   type VersusPlan,
 } from '@/domain'
-import { bookedLightningLaneAction, moveParkAction, pickParkAction, removeReservationAction } from '@/server/actions'
+import { bookedLightningLaneAction, moveParkAction, pickParkAction, removeReservationHereAction } from '@/server/actions'
 import { clockWords } from '../../park-calendar'
 import { input, smallButton } from '../../shared'
 import { DayControls, Icon, SwapLine } from './day-controls'
@@ -72,7 +73,7 @@ const ORDER = ['First', 'Then', 'Then', 'Then']
 /** One button that changes the day's parks. */
 function PickButton({ tripId, day, park, how, label, children, then, accent = false }: { tripId: string; day: ParkDayComparison; park: TripPark; how: ParkPick; label: string; children: ReactNode; then?: TripPark; accent?: boolean }) {
   return (
-    <form action={pickParkAction} className="shrink-0">
+    <StayForm action={pickParkAction} className="shrink-0">
       <input type="hidden" name="trip_id" value={tripId} />
       <input type="hidden" name="day_id" value={day.dayId} />
       <input type="hidden" name="park" value={park} />
@@ -81,7 +82,7 @@ function PickButton({ tripId, day, park, how, label, children, then, accent = fa
       <button type="submit" aria-label={label} className={`${smallButton} min-h-11 ${accent ? 'border-[var(--color-accent)] text-[var(--color-accent)]' : ''}`}>
         {children}
       </button>
-    </form>
+    </StayForm>
   )
 }
 
@@ -177,7 +178,7 @@ const groupTitle = 'mt-3 px-2 text-xs font-semibold uppercase tracking-wide text
 /** A day with no park: a tap each, the one picked marked. */
 function NoPark({ day, tripId }: { day: ParkDayComparison; tripId: string }) {
   return (
-    <form action={pickParkAction}>
+    <StayForm action={pickParkAction}>
       <input type="hidden" name="trip_id" value={tripId} />
       <input type="hidden" name="day_id" value={day.dayId} />
       <h4 className={groupTitle}>No park</h4>
@@ -191,7 +192,7 @@ function NoPark({ day, tripId }: { day: ParkDayComparison; tripId: string }) {
           )
         })}
       </div>
-    </form>
+    </StayForm>
   )
 }
 
@@ -247,7 +248,7 @@ export function DayCard({
           {stay ? <p className={fine}>Sleeping at {stay.name}</p> : null}
         </div>
         {mine || (settled && editable) ? (
-          <DayControls tripId={tripId} day={day} held={day.held} editable={editable} from="day" />
+          <DayControls tripId={tripId} day={day} held={day.held} editable={editable} />
         ) : day.state === 'off' ? (
           <Pill tone="neutral">{PARK_LABELS[day.current]}</Pill>
         ) : settled ? (
@@ -275,7 +276,7 @@ export function DayCard({
                   Move {PARK_LABELS[advice.better.park]} here from {dayName(advice.better.from)}
                 </p>
                 {editable ? (
-                  <form action={moveParkAction} className="shrink-0">
+                  <StayForm action={moveParkAction} className="shrink-0">
                     <input type="hidden" name="trip_id" value={tripId} />
                     <input type="hidden" name="day_id" value={day.dayId} />
                     <input type="hidden" name="from_day_id" value={advice.better.fromDayId} />
@@ -283,7 +284,7 @@ export function DayCard({
                     <button type="submit" className={`${smallButton} min-h-11`}>
                       Yes, move it
                     </button>
-                  </form>
+                  </StayForm>
                 ) : null}
               </div>
               <p className={fine}>{advice.better.why}</p>
@@ -372,14 +373,13 @@ export function DayCard({
             {r.confirmation ? ` · #${r.confirmation}` : ''}
           </p>
           {editable ? (
-            <form action={removeReservationAction}>
+            <StayForm action={removeReservationHereAction}>
               <input type="hidden" name="trip_id" value={tripId} />
               <input type="hidden" name="reservation_id" value={r.id} />
-              <input type="hidden" name="back" value="parks" />
               <button type="submit" className={quiet}>
                 Not booked after all
               </button>
-            </form>
+            </StayForm>
           ) : null}
         </div>
       ))}
@@ -387,7 +387,7 @@ export function DayCard({
       {editable && day.state !== 'locked' && day.state !== 'off' ? (
         <details className="mt-2">
           <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">I booked Lightning Lane for this day</summary>
-          <form action={bookedLightningLaneAction} className="mt-2 space-y-2">
+          <StayForm action={bookedLightningLaneAction} className="mt-2 space-y-2">
             <input type="hidden" name="trip_id" value={tripId} />
             <input type="hidden" name="day_id" value={day.dayId} />
             <input type="hidden" name="date" value={day.date} />
@@ -415,7 +415,7 @@ export function DayCard({
             <button type="submit" className={`${smallButton} min-h-11`}>
               Hold this day at that park
             </button>
-          </form>
+          </StayForm>
         </details>
       ) : null}
     </Card>
