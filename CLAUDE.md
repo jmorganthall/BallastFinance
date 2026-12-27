@@ -1257,6 +1257,13 @@ principles, and they are non-negotiable.
   booking, a hotel at the other resort) is "Worth a look", the catch said.
   `swapDayParks` and `moveDayPark` write both days in one transaction. The
   icons are `parks/day-controls.tsx`, each named for a screen reader.
+- **A tap on the parks page saves without moving the page** (asked for by the
+  household on Dec 27, 2026; not yet in the PRD). Its forms are `StayForm`
+  inside `StayPut` (`src/components/stay-put.tsx`): the action answers with
+  what went wrong or null (`stayHere` in `actions.ts`) and never redirects,
+  what was tapped stays at the same height on the screen however much changed
+  above it, and "Saved" or the problem shows at the bottom of the screen. A
+  new form on that page is a `StayForm`, never a plain form with a redirect.
 - **Disney Springs and CityWalk say "usually quiet", never a level** (asked for
   by the household on Dec 27, 2026, by day and not by hour; not yet in the
   PRD). Nobody publishes crowds for either by date, so `usualCrowd` in
