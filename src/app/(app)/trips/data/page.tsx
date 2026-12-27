@@ -112,7 +112,7 @@ export default async function TripsDataPage({
       <Card>
         <ul className="space-y-1 text-sm">
           <li>
-            <span className="font-medium">Every night:</span> the weather and its outlook, each Disney park&apos;s crowd outlook about three months out, how busy every Disney and Universal park turned out to be, and their hours as far ahead as they are posted.
+            <span className="font-medium">Every night:</span> the weather and its outlook, how busy every Disney and Universal park will be for the next 30 days, how busy each turned out to be, and their hours as far ahead as they are posted.
           </li>
           <li>
             <span className="font-medium">Every Sunday:</span> Thrill Data&apos;s crowd calendar for the next twelve months, kept as it arrives.
