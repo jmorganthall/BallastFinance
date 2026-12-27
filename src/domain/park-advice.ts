@@ -121,15 +121,19 @@ export function planOnMyOwn(input: ParkDayPlanInput): ParkDayPlan {
 // ---------------------------------------------------------------- where to hop to
 
 export interface HopAdvice {
-  /** Null when no other park is worth going on to. */
+  /** Null when no other park is worth going on to, or nothing is known yet. */
   park: ThemePark | null
+  /** I'd go on to EPCOT, I'd stay put, or it's too soon to say. */
+  answer: string
   why: string
 }
 
-/** A second park has to stay open at least this much longer to be worth it for the evening alone. */
-export const HOP_LATER_MINUTES = 60
+/** A second park has to stay open at least this much longer to be worth it for the evening alone: getting between two takes a good part of an hour. */
+export const HOP_LATER_MINUTES = 90
 /** Or be at least this many levels quieter. */
 export const HOP_QUIETER_LEVELS = 2
+
+const goOn = (park: ThemePark) => `I'd go on to ${PARK_LABELS[park]}`
 
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
 
@@ -139,9 +143,10 @@ const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.
  * would like still gets a visit when days run short. Each such park goes to
  * one day, a must do choosing first, the day it is quietest and open latest.
  * Every other day hops only for a reason: a park open HOP_LATER_MINUTES or
- * more after the first one closes, or HOP_QUIETER_LEVELS or more quieter, and
- * never when what one gives the other takes away. A park they skip, or one
- * closed that day, is never said.
+ * more after the first one closes, which is an evening they would not have
+ * had, so a busier park counts too and the crowd is said; or one
+ * HOP_QUIETER_LEVELS or more quieter that does not close so much earlier that
+ * the quiet is lost. A park they skip, or one closed that day, is never said.
  */
 export function recommendHops(input: { days: readonly { dayId: Id; date: CivilDate; from: TripPark; parks: readonly ParkOnDay[] }[]; visited: ReadonlySet<TripPark>; priorities: ParkPriorities }): Map<Id, HopAdvice> {
   const { visited, priorities } = input
@@ -160,26 +165,29 @@ export function recommendHops(input: { days: readonly { dayId: Id; date: CivilDa
     if (out.has(h.dayId) || placed.has(h.park)) continue
     placed.add(h.park)
     const no = must(h) === 0 ? "it's a must do with no day of its own" : "you'd like it and it has no day of its own"
-    out.set(h.dayId, { park: h.park, why: [no, ...h.reasons].join(', ') })
+    out.set(h.dayId, { park: h.park, answer: goOn(h.park), why: [no, ...h.reasons].join(', ') })
   }
 
   for (const { day, from, to } of options) {
     if (out.has(day.dayId)) continue
-    const best = to.filter((h) => h.reasons.length > 0 && h.gain > 0).reduce<(typeof to)[number] | null>((a, h) => (a === null || h.gain > a.gain ? h : a), null)
+    const best = to.filter((h) => h.worth).reduce<(typeof to)[number] | null>((a, h) => (a === null || h.gain > a.gain ? h : a), null)
     const known = to.some((h) => h.known)
-    out.set(day.dayId, best ? { park: best.park, why: best.reasons.join(', ') } : { park: null, why: known ? `no other park is open much later than ${PARK_LABELS[from.park]} or quiet enough to be worth the trip` : 'there are no hours or crowds for that day yet to say' })
+    out.set(day.dayId, best ? { park: best.park, answer: goOn(best.park), why: best.reasons.join(', ') } : known ? { park: null, answer: "I'd stay put", why: `nowhere else is open enough later than ${PARK_LABELS[from.park]}, or enough quieter, to be worth the trip` } : { park: null, answer: "It's too soon to say", why: 'there are no hours or crowds for that day yet' })
   }
   return out
 }
 
-/** What going on from one park to another gives: hours of evening and levels of quiet, one for one, and the reasons that stand on their own. */
-function hopGain(from: ParkOnDay, to: ParkOnDay): { gain: number; reasons: string[]; known: boolean } {
+/** What going on from one park to another gives: hours of evening and levels of quiet, one for one, to choose between them; the reasons; and whether they are enough by themselves. */
+function hopGain(from: ParkOnDay, to: ParkOnDay): { gain: number; reasons: string[]; worth: boolean; known: boolean } {
   const later = from.hours && to.hours ? minutesOf(to.hours.closes) - minutesOf(from.hours.closes) : null
   const quieter = from.busyness !== null && to.busyness !== null ? from.busyness - to.busyness : null
+  const gain = (later ?? 0) / 60 + (quieter ?? 0)
   const reasons: string[] = []
-  if (later !== null && later >= HOP_LATER_MINUTES && to.hours && from.hours) reasons.push(`it's open till ${hourWords(to.hours.closes)}, after ${PARK_LABELS[from.park]} closes at ${hourWords(from.hours.closes)}`)
+  const evening = later !== null && later >= HOP_LATER_MINUTES
+  if (evening && to.hours && from.hours) reasons.push(`it's open till ${hourWords(to.hours.closes)}, after ${PARK_LABELS[from.park]} closes at ${hourWords(from.hours.closes)}`)
   if (quieter !== null && quieter >= HOP_QUIETER_LEVELS) reasons.push(`it's quieter, at ${to.busyness} against ${from.busyness}${to.source === 'last_year' ? ', going by last year' : ''}`)
-  return { gain: (later ?? 0) / 60 + (quieter ?? 0), reasons, known: later !== null || quieter !== null }
+  else if (evening && quieter !== null && quieter <= -HOP_QUIETER_LEVELS) reasons.push(`though it's busier that day, at ${to.busyness} against ${from.busyness}${to.source === 'last_year' ? ', going by last year' : ''}`)
+  return { gain, reasons, worth: evening || (quieter !== null && quieter >= HOP_QUIETER_LEVELS && gain > 0), known: later !== null || quieter !== null }
 }
 
 // ---------------------------------------------------------------- around your picks

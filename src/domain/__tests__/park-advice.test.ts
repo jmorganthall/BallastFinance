@@ -73,13 +73,15 @@ describe('around the picks', () => {
     expect(adviceFor(short).onMyOwn.every((a) => a.hop === null)).toBe(true)
   })
 
-  it('hops for the evening or for quiet, unless a much busier park takes it back', () => {
+  it('hops for the evening, saying when it is busier, or for quiet, unless it closes too early for that', () => {
     const at = (park: ThemePark, busyness: number | null, closes: string | null) => ({ park, busyness, source: null, hours: closes ? { destination: 'wdw' as const, date: '2027-02-02', park, opens: '09:00', closes, earlyEntry: null, extendedEvening: null, source: 'typed', fetchedOn: TODAY } : null, open: true, versus: null })
     const ask = (...parks: ReturnType<typeof at>[]) => recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'animal_kingdom', parks }], visited: new Set(PARKS), priorities: DEFAULT_PARK_PRIORITIES }).get('x')
-    expect(ask(at('animal_kingdom', 5, '18:00'), at('magic_kingdom', 5, '22:00'))).toEqual({ park: 'magic_kingdom', why: "it's open till 10 pm, after Animal Kingdom closes at 6 pm" })
+    expect(ask(at('animal_kingdom', 5, '18:00'), at('magic_kingdom', 5, '22:00'))).toEqual({ park: 'magic_kingdom', answer: "I'd go on to Magic Kingdom", why: "it's open till 10 pm, after Animal Kingdom closes at 6 pm" })
     expect(ask(at('animal_kingdom', 7, '18:00'), at('epcot', 3, '18:00'))?.why).toBe("it's quieter, at 3 against 7")
-    expect(ask(at('animal_kingdom', 2, '20:00'), at('magic_kingdom', 9, '22:00'))).toMatchObject({ park: null, why: expect.stringContaining('no other park') })
-    expect(ask(at('animal_kingdom', null, null), at('magic_kingdom', null, null))?.why).toMatch(/no hours or crowds/)
+    expect(ask(at('animal_kingdom', 4, '19:00'), at('magic_kingdom', 8, '23:00'))).toMatchObject({ park: 'magic_kingdom', why: "it's open till 11 pm, after Animal Kingdom closes at 7 pm, though it's busier that day, at 8 against 4" })
+    expect(ask(at('animal_kingdom', 5, '20:00'), at('magic_kingdom', 4, '20:30'))).toMatchObject({ park: null, answer: "I'd stay put" })
+    expect(ask(at('animal_kingdom', 6, '22:00'), at('epcot', 4, '19:00'))?.park).toBeNull()
+    expect(ask(at('animal_kingdom', null, null), at('magic_kingdom', null, null))).toMatchObject({ park: null, answer: "It's too soon to say" })
     // A rest day or a Universal day has nowhere to hop from.
     expect(recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'rest', parks: [at('epcot', 1, null)] }], visited: new Set(), priorities: DEFAULT_PARK_PRIORITIES }).size).toBe(0)
   })

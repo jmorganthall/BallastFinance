@@ -87,15 +87,7 @@ function PickButton({ tripId, day, park, how, label, children, then, accent = fa
 export function HopLine({ hop }: { hop: HopAdvice }) {
   return (
     <span className="block">
-      Park hop?{' '}
-      {hop.park ? (
-        <>
-          I&apos;d go on to <span className="font-medium">{PARK_LABELS[hop.park]}</span>
-        </>
-      ) : (
-        "I'd stay put"
-      )}
-      : {hop.why}.
+      Park hop? <span className="font-medium">{hop.answer}</span>: {hop.why}.
     </span>
   )
 }
