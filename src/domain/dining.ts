@@ -21,7 +21,7 @@ import { addDays, compareDates, type CivilDate } from './dates'
 import type { Parsed } from './park-data'
 import { isThemePark, type ThemePark } from './park-day-plan'
 import type { TripVariant, Trip } from './trip'
-import { DINING_WINDOW_DAYS, isUniversalPark, sortReservations, type TripDay, type TripPark, type TripReservation } from './trip-plan'
+import { dayParks, DINING_WINDOW_DAYS, isUniversalPark, sortReservations, type TripDay, type TripPark, type TripReservation } from './trip-plan'
 import { firstDisneyCheckIn, type TripStay } from './trip-stay'
 
 export const DINING_CREDIT = {
@@ -234,9 +234,6 @@ export interface DiningDay {
   opensOn: CivilDate
 }
 
-/** The parks of a day, in order. The one place dining reads a day's picks. */
-export const parksOfDay = (day: Pick<TripDay, 'park'>): TripPark[] => [day.park]
-
 /**
  * The day Disney opens dining for a date: 60 days ahead of itself for
  * everyone, and for a guest of a Disney hotel 60 days before check-in for
@@ -267,7 +264,7 @@ export function diningDays(input: {
   return input.days
     .filter((d) => compareDates(d.date, input.today) >= 0)
     .map((day) => {
-      const parks = parksOfDay(day)
+      const parks = dayParks(day)
       return {
         dayId: day.id,
         date: day.date,

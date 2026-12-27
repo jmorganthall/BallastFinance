@@ -11,19 +11,22 @@
  * is stored: busyness is derived on every read.
  *
  * HOW BUSY (D28). One function, busynessFor, answers for a date and a park,
- * and every screen and score reads through it. In order:
+ * and every screen and score reads through it. A level a person typed for
+ * that day and park always wins (D23). Past that, **every park on a date is
+ * read from one source, Disney's and Universal's alike**, because two sources
+ * side by side are two scales, and a forecast beside last year is no
+ * comparison at all. Each date takes the source that answers for the most of
+ * the seven parks, and between equals the one higher here:
  *
- *   1. a level a person typed for that day (crowd_levels, source "typed"):
- *      the household's own word, kept over anything fetched (D23);
- *   2. the forward outlook: Queue-Times' own forecast, park by park, about
- *      three months out (crowd_levels rows from the outlook source);
- *   3. the household's own wait history, scaled to 1-10 (below);
- *   4. a level a crowd-calendar parser read (crowd_levels, any other source);
- *   5. nothing.
+ *   1. Parky's forecast: all seven parks, 30 days out;
+ *   2. Queue-Times' forecast: Disney's four, about three months out;
+ *   3. the household's own wait history, scaled to 1-10 (below): Disney's four;
+ *   4. a level a crowd-calendar parser read;
+ *   5. what each park measured on the same weekday a year earlier: all seven.
  *
- * Each answer says which of these it is, so the screen can show its source
- * on tap. The resort as a whole on a date is the resort-wide figure a tier
- * gives (park "other"), else the mean of the theme parks that tier knows.
+ * A park the chosen source does not know is blank, never filled from another.
+ * Each answer says which source it is, so the screen can show it. The resort
+ * as a whole on a date is the mean of Disney's parks' own answers.
  *
  * WAIT HISTORY TO BUSYNESS. Queue-Times is polled every few minutes into
  * wait_observations. A day's figure for a park is the mean posted wait
@@ -125,7 +128,7 @@ export type BusynessSource = 'typed' | 'outlook' | 'wait_history' | 'crowd_level
 
 export const BUSYNESS_SOURCE_WORDS: Record<BusynessSource, string> = {
   typed: 'typed by you',
-  outlook: 'Queue-Times forecast',
+  outlook: 'forecast',
   wait_history: 'from our own wait history',
   crowd_level: 'crowd calendar',
   last_year: 'the same weekday last year, not a forecast',
@@ -140,8 +143,26 @@ export interface Busyness {
   fetchedOn: CivilDate | null
 }
 
-/** The source key the outlook is stored under in crowd_levels. */
+/** The source key Queue-Times' calendar is stored under in crowd_levels: its forecast, and what days gone by measured. */
 export const OUTLOOK_SOURCE = 'queue_times'
+
+/** The source key Parky's forecast is stored under in crowd_levels. */
+export const PARKY_SOURCE = 'parky'
+/** Parky's terms: one visible link on every page that shows its levels, or anything worked out from them. */
+export const PARKY_ATTRIBUTION = { text: 'Crowd forecast from Parky', url: 'https://parkypass.com/' }
+/** The seven parks by the names Parky's API takes. */
+export type CrowdPark = 'magic_kingdom' | 'epcot' | 'hollywood_studios' | 'animal_kingdom' | UniversalPark
+export const PARKY_PARKS: Record<CrowdPark, string> = {
+  magic_kingdom: 'magic-kingdom',
+  epcot: 'epcot',
+  hollywood_studios: 'hollywood-studios',
+  animal_kingdom: 'animal-kingdom',
+  universal_studios: 'universal-studios-florida',
+  islands_of_adventure: 'islands-of-adventure',
+  epic_universe: 'epic-universe',
+}
+/** Every park a day's one source is judged on. */
+export const CROWD_PARKS: readonly CrowdPark[] = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'universal_studios', 'islands_of_adventure', 'epic_universe']
 
 export const WAIT_HISTORY_MIN_DAYS = 14
 
@@ -364,7 +385,7 @@ function busynessFromWaits(index: WaitHistoryIndex, date: CivilDate, park: TripP
 
 /** Everything busynessFor can draw on, gathered once by the engine. */
 export interface BusynessSources {
-  /** Outlook rows (crowd_levels with the outlook source). */
+  /** Forecast rows (crowd_levels from Parky or Queue-Times). */
   outlook?: readonly CrowdLevel[]
   /** The household's own wait history, indexed; or the raw summaries. */
   waitHistory?: WaitHistoryIndex | readonly WaitDaySummary[]
@@ -513,50 +534,79 @@ function meanOfParks(answers: readonly (Busyness | null)[]): Busyness | null {
   return { level: Math.round(mean * 10) / 10, source: best.source, detail: `${found.length} of 4 parks`, fetchedOn: best.fetchedOn }
 }
 
+/** Crowd rows by date, indexed once an array: a year of seven parks is asked for thousands of times a page. */
+const rowsByDate = new WeakMap<readonly CrowdLevel[], ReadonlyMap<CivilDate, readonly CrowdLevel[]>>()
+const NO_ROWS: readonly CrowdLevel[] = []
+function rowsOn(levels: readonly CrowdLevel[] | undefined, date: CivilDate): readonly CrowdLevel[] {
+  if (!levels) return NO_ROWS
+  let index = rowsByDate.get(levels)
+  if (!index) {
+    const made = new Map<CivilDate, CrowdLevel[]>()
+    for (const l of levels) {
+      const day = made.get(l.date)
+      if (day) day.push(l)
+      else made.set(l.date, [l])
+    }
+    index = made
+    rowsByDate.set(levels, index)
+  }
+  return index.get(date) ?? NO_ROWS
+}
+
+const isForecast = (l: CrowdLevel) => l.source === PARKY_SOURCE || l.source === OUTLOOK_SOURCE
+
+/** Every park's answer on a date from the one source that knows the most of them; the order is at the top of the file. */
+function dayFromOneSource(date: CivilDate, crowd: readonly CrowdLevel[], outlook: readonly CrowdLevel[], sources: BusynessSources): ReadonlyMap<TripPark, Busyness> {
+  const index = sources.waitHistory instanceof Map ? sources.waitHistory : sources.waitHistory ? indexWaitHistory(sources.waitHistory) : null
+  const from = (rows: readonly CrowdLevel[], source: BusynessSource) => (p: TripPark) => {
+    const l = pickLevel(rows, date, p)
+    return l ? fromCrowd(l, source) : null
+  }
+  const kinds: ((p: TripPark) => Busyness | null)[] = [
+    from(outlook.filter((l) => l.source === PARKY_SOURCE), 'outlook'),
+    from(outlook.filter((l) => l.source !== PARKY_SOURCE), 'outlook'),
+    (p) => (index ? busynessFromWaits(index, date, p, sources.waitParkNames ?? QUEUE_TIMES_PARKS, sources.waitHistoryAsOf ?? null) : null),
+    from(crowd.filter((l) => l.source !== 'typed' && !isForecast(l)), 'crowd_level'),
+    (p) => (sources.measured ? sameDayLastYear(sources.measured, date, p) : null),
+  ]
+  let best: ReadonlyMap<TripPark, Busyness> = new Map()
+  for (const kind of kinds) {
+    const day = new Map<TripPark, Busyness>()
+    for (const p of CROWD_PARKS) {
+      const b = kind(p)
+      if (b) day.set(p, b)
+    }
+    if (day.size > best.size) best = day
+    if (best.size === CROWD_PARKS.length) break
+  }
+  return best
+}
+
 /**
- * The one answer to "how busy" for a date and a park (D28): the tiers in
- * the order at the top of the file, the first that knows wins, and the
- * answer says which it was. Park "other" is the resort as a whole: a
- * resort-wide figure a person typed or the outlook gave, else the mean of
- * each theme park's own answer (each from its best tier, so a typed level
- * for one park and a calendar's for another are averaged together, as a
- * person would), else a crowd calendar's resort-wide figure.
+ * The one answer to "how busy" for a date and a park (D28): a typed level,
+ * else that day's one source (the order at the top of the file), and the
+ * answer says which it was. Any other park is the resort as a whole: a
+ * resort-wide figure a person typed, else the mean of Disney's parks' own
+ * answers, else a resort-wide figure the forecast or a crowd calendar gave.
  */
 export function busynessFor(input: { date: CivilDate; park: TripPark } & BusynessSources): Busyness | null {
   const { date, park } = input
-  const crowd = input.crowdLevels ?? []
-  const typed = input.typed ?? crowd.filter((l) => l.source === 'typed')
-  const fetched = crowd.filter((l) => l.source !== 'typed' && l.source !== OUTLOOK_SOURCE)
-  const outlook = input.outlook ?? crowd.filter((l) => l.source === OUTLOOK_SOURCE)
-  const index = input.waitHistory instanceof Map ? input.waitHistory : input.waitHistory ? indexWaitHistory(input.waitHistory) : null
-  const parkNames = input.waitParkNames ?? QUEUE_TIMES_PARKS
-
-  const tiers: ((p: TripPark) => Busyness | null)[] = [
-    (p) => {
-      const l = pickLevel(typed, date, p)
-      return l ? fromCrowd(l, 'typed') : null
-    },
-    (p) => {
-      const l = pickLevel(outlook, date, p)
-      return l ? fromCrowd(l, 'outlook') : null
-    },
-    (p) => (index ? busynessFromWaits(index, date, p, parkNames, input.waitHistoryAsOf ?? null) : null),
-    (p) => {
-      const l = pickLevel(fetched, date, p)
-      return l ? fromCrowd(l, 'crowd_level') : null
-    },
-  ]
-  const lastYear = (p: TripPark) => (input.measured ? sameDayLastYear(input.measured, date, p) : null)
-  const own = (p: TripPark): Busyness | null => {
-    for (const tier of tiers) {
-      const hit = tier(p)
-      if (hit) return hit
-    }
-    return null
+  const crowd = rowsOn(input.crowdLevels, date)
+  const typed = input.typed ? rowsOn(input.typed, date) : crowd.filter((l) => l.source === 'typed')
+  const outlook = input.outlook ? rowsOn(input.outlook, date) : crowd.filter(isForecast)
+  const typedFor = (p: TripPark) => {
+    const l = pickLevel(typed, date, p)
+    return l ? fromCrowd(l, 'typed') : null
   }
-  // A Universal park never falls back to Disney's levels, and the resort-wide figure is Disney's.
-  if (THEME_PARKS.includes(park) || isUniversalPark(park)) return own(park) ?? lastYear(park)
-  return tiers[0]!('other') ?? tiers[1]!('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? tiers[3]!('other') ?? meanOfParks(THEME_PARKS.map(lastYear))
+  const day = dayFromOneSource(date, crowd, outlook, input)
+  const own = (p: TripPark): Busyness | null => typedFor(p) ?? day.get(p) ?? null
+  // The resort-wide figure is Disney's.
+  if (THEME_PARKS.includes(park) || isUniversalPark(park)) return own(park)
+  const whole = (rows: readonly CrowdLevel[], source: BusynessSource) => {
+    const l = pickLevel(rows, date, 'other')
+    return l ? fromCrowd(l, source) : null
+  }
+  return typedFor('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? whole(outlook, 'outlook') ?? whole(crowd.filter((l) => l.source !== 'typed' && !isForecast(l)), 'crowd_level')
 }
 
 // ---------------------------------------------------------------- the calendar (D29)
@@ -1016,6 +1066,23 @@ export function parseQueueTimesCalendar(html: string, month: string, park: TripP
     rows.push({ date, park, level: Math.max(1, Math.min(10, Math.ceil(Number(percent[1]) / 10))) })
   }
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: `The crowd calendar had no days for ${monthLabel(month)}.` }
+}
+
+/**
+ * Parky's forecast for one park: {days: [{date, crowd_level, ...}]}, a whole
+ * number from 1, among the park's quietest days, to 10, among its busiest. A
+ * day without one is left out.
+ */
+export function parseParkyCrowds(json: unknown, park: TripPark): Parsed<ParsedOutlookLevel> {
+  if (!isRecord(json) || !Array.isArray(json.days)) return { rows: [], reason: 'Parky did not answer with a list of days.' }
+  const byDate = new Map<CivilDate, ParsedOutlookLevel>()
+  for (const day of json.days) {
+    if (!isRecord(day) || typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date)) continue
+    const level = finite(day.crowd_level)
+    if (level === null || !Number.isInteger(level) || level < 1 || level > 10) continue
+    byDate.set(day.date, { date: day.date, park, level })
+  }
+  return byDate.size > 0 ? { rows: [...byDate.values()], reason: null } : { rows: [], reason: 'Parky had no days for this park.' }
 }
 
 /**

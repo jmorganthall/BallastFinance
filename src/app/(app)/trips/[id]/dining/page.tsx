@@ -11,6 +11,7 @@ import { notFound } from 'next/navigation'
 import { Card, humanDate, PageHeader, Pill, Problem } from '@/components/ui'
 import {
   dataAge,
+  dayParksWords,
   DINING_CREDIT,
   DINING_TIER_WORDS,
   DISNEY_DINING_URL,
@@ -153,7 +154,7 @@ function Day({ today, haveFigures, ...shared }: DayProps & { today: string; have
         <h2 className="font-semibold">
           {weekdayName(day.date)} <span className="font-normal text-[var(--color-ink-soft)]">{shortDate(day.date)}</span>
         </h2>
-        <Pill tone={day.undecided ? 'caution' : 'neutral'}>{day.undecided ? 'Not decided' : day.parks.map((p) => PARK_LABELS[p]).join(', then ')}</Pill>
+        <Pill tone={day.undecided ? 'caution' : 'neutral'}>{day.undecided ? 'Not decided' : dayParksWords(day.parks)}</Pill>
       </div>
       <p className={`mt-1 ${fine}`}>{open ? `Booking has been open since ${shortDate(day.opensOn)}.` : `Booking opens ${humanDate(day.opensOn)}, at about 6 AM Eastern.`}</p>
 

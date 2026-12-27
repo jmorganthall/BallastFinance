@@ -42,7 +42,12 @@
  * the same priorities, and takes none of the Disney park days. It is
  * CityWalk, which needs no ticket, when every Universal park is one to skip
  * or closed, or the best of them is packed (UNIVERSAL_PACKED_LEVEL) or has no
- * crowd level, and is not a must do. The plan does not know who has tickets, and says one is needed.
+ * crowd level, and is not a must do. The plan says when a ticket is needed.
+ *
+ * UNIVERSAL TICKETS (ticketedPark). An experience or other booking that names
+ * one of Universal's parks is a dated ticket: an open day with one is planned
+ * there whatever the crowds, and a park with a ticket or a pick on one day is
+ * never proposed for another.
  *
  * THE SCORE, lower is better, one function (scoreParkDay):
  *
@@ -72,7 +77,7 @@
 
 import { compareDates, type CivilDate } from './dates'
 import { blendWeather, busynessFor, splitWeather, type BlendedWeather, type Busyness, type BusynessSource, type BusynessSources, type ParkHours, type ParkWeather } from './park-data'
-import { isUniversalPark, needsPark, PARK_LABELS, sortReservations, THEME_PARKS, TripPlanError, UNIVERSAL_PARKS, type TripDay, type TripPark, type TripReservation, type UniversalPark } from './trip-plan'
+import { dayParks, isUniversalPark, needsPark, PARK_LABELS, shortDate, sortReservations, THEME_PARKS, TripPlanError, UNIVERSAL_PARKS, type TripDay, type TripPark, type TripReservation, type UniversalPark } from './trip-plan'
 import { stayOnNight, type TripStay } from './trip-stay'
 import type { Id } from './types'
 
@@ -164,9 +169,17 @@ export function validateParkPriorities(priorities: ParkPriorities): void {
 // ---------------------------------------------------------------- what a Lightning Lane locks
 
 /** The park a day is locked to by its Lightning Lane, or null when none is booked that names a theme park. */
-export function lockedPark(day: Pick<TripDay, 'date' | 'park'>, reservations: readonly TripReservation[]): ThemePark | null {
+export function lockedPark(day: Pick<TripDay, 'date' | 'park'> & { plan?: TripDay['plan'] }, reservations: readonly TripReservation[]): ThemePark | null {
   const parks = sortReservations(reservations.filter((r) => r.kind === 'lightning_lane' && r.date === day.date)).flatMap((r) => (r.park && isThemePark(r.park) ? [r.park] : []))
-  return parks.find((p) => p === day.park) ?? parks[0] ?? null
+  return parks.find((p) => dayParks(day).includes(p)) ?? parks[0] ?? null
+}
+
+/** The Universal park a day has tickets for: a booking there by its park, or by the park's own name in what was typed ("Epic Universe tickets"). A table is not a ticket. */
+export function ticketedPark(date: CivilDate, reservations: readonly TripReservation[]): UniversalPark | null {
+  const parks = sortReservations(reservations.filter((r) => r.date === date && (r.kind === 'experience' || r.kind === 'other'))).flatMap((r) =>
+    UNIVERSAL_PARKS.filter((p) => r.park === p || r.name.toLowerCase().includes(PARK_LABELS[p].toLowerCase())),
+  )
+  return parks[0] ?? null
 }
 
 // ---------------------------------------------------------------- one park, one day
@@ -316,7 +329,13 @@ function layOut(input: ParkDayPlanInput) {
   const days = [...input.days].sort((a, b) => compareDates(a.date, b.date))
   const split = splitWeather(input.weather)
   const uses = new Map<ThemePark, number>(PARK_LIST.map((p) => [p, 0]))
-  const use = (park: ThemePark) => uses.set(park, (uses.get(park) ?? 0) + 1)
+  /** Park days already spoken for: a day with two parks is one of them. */
+  let fixed = 0
+  const use = (parks: readonly TripPark[]) => {
+    const disney = parks.filter(isThemePark)
+    for (const park of disney) uses.set(park, (uses.get(park) ?? 0) + 1)
+    if (disney.length > 0) fixed += 1
+  }
   const unchanged: ParkDayPlan['unchanged'] = []
   const locked: ParkDayPlan['locked'] = []
   const open: TripDay[] = []
@@ -324,27 +343,29 @@ function layOut(input: ParkDayPlanInput) {
     const lock = lockedPark(day, input.reservations ?? [])
     if (lock) {
       locked.push({ dayId: day.id, date: day.date, park: lock })
-      use(lock)
+      use(dayParks(day).includes(lock) ? dayParks(day) : [lock])
     } else if (dayIsOpenToPlan(day, input.today)) open.push(day)
     else {
       if (day.plan.parkChosen) unchanged.push({ dayId: day.id, date: day.date, park: day.park })
-      if (isThemePark(day.park)) use(day.park)
+      use(dayParks(day))
     }
   }
 
   const weatherOf = (date: CivilDate) => blendWeather({ ...split, date })
   const hoursOf = (date: CivilDate) => input.hours.filter((h) => h.date === date)
-  const scoresOn = (date: CivilDate): Map<ThemePark, ParkDayScore> => {
+  const scoreAll = <P extends TicketedPark>(list: readonly P[], date: CivilDate): Map<P, ParkDayScore<P>> => {
     const blended = weatherOf(date)
     const weather = blended ? { highF: blended.highF, precipChance: blended.precipChance } : null
     const hours = hoursOf(date)
-    return new Map(PARK_LIST.map((park) => [park, scoreParkDay({ date, park, ...levelOf(busynessFor({ ...input.busyness, date, park })), weather, hours })]))
+    return new Map(list.map((park) => [park, scoreParkDay({ date, park, ...levelOf(busynessFor({ ...input.busyness, date, park })), weather, hours })]))
   }
+  const scoresOn = (date: CivilDate) => scoreAll(PARK_LIST, date)
+  const universalOn = (date: CivilDate) => scoreAll(UNIVERSAL_PARKS, date)
   const scores = new Map<Id, ReadonlyMap<ThemePark, ParkDayScore>>(open.map((day) => [day.id, scoresOn(day.date)]))
 
   // A day no park can take is set aside before the choosing.
   const unplanned: ParkDayPlan['unplanned'] = []
-  const atUniversal = (day: TripDay) => stayOnNight(input.stays ?? [], day.date)?.brand === 'universal'
+  const atUniversal = (day: TripDay) => stayOnNight(input.stays ?? [], day.date)?.brand === 'universal' || ticketedPark(day.date, input.reservations ?? []) !== null
   const plannable = open.filter((day) => {
     if (atUniversal(day)) return false
     const byPark = scores.get(day.id)!
@@ -353,10 +374,9 @@ function layOut(input: ParkDayPlanInput) {
     unplanned.push({ dayId: day.id, date: day.date, reason })
     return false
   })
-  const fixed = [...uses.values()].reduce((a, b) => a + b, 0)
   /** How many of the plannable days get a park. */
   const parkCount = input.parkDays === null || input.parkDays === undefined ? plannable.length : Math.min(plannable.length, Math.max(0, input.parkDays - fixed))
-  return { priorities, parks, days, uses, unchanged, locked, open, scores, scoresOn, weatherOf, hoursOf, unplanned, plannable, parkCount, universal: open.filter(atUniversal) }
+  return { priorities, parks, days, uses, unchanged, locked, open, scores, scoresOn, universalOn, weatherOf, hoursOf, unplanned, plannable, parkCount, universal: open.filter(atUniversal) }
 }
 
 type Proposal = Pick<ParkDayAssignment, 'park' | 'score' | 'reasons' | 'busyness'>
@@ -367,28 +387,39 @@ type Proposal = Pick<ParkDayAssignment, 'park' | 'score' | 'reasons' | 'busyness
  * the one chosen is packed and not a must do.
  */
 function planUniversalDays(input: ParkDayPlanInput, laid: ReturnType<typeof layOut>): Map<Id, Proposal> {
-  const parks = UNIVERSAL_PARKS.filter((p) => laid.priorities[p] !== 'skip')
-  const scores = new Map(
-    laid.universal.map((day) => {
-      const blended = laid.weatherOf(day.date)
-      const weather = blended ? { highF: blended.highF, precipChance: blended.precipChance } : null
-      const byPark = new Map(UNIVERSAL_PARKS.map((park) => [park, scoreParkDay({ date: day.date, park, ...levelOf(busynessFor({ ...input.busyness, date: day.date, park })), weather, hours: laid.hoursOf(day.date) })]))
-      return [day.id, byPark] as const
+  const reservations = input.reservations ?? []
+  /** The day each of Universal's parks already has, by a pick or by its tickets. */
+  const taken = new Map<UniversalPark, CivilDate>()
+  for (const day of laid.days) {
+    const ticket = ticketedPark(day.date, reservations)
+    for (const park of [...(laid.universal.includes(day) ? [] : dayParks(day)), ...(ticket ? [ticket] : [])]) if (isUniversalPark(park) && !taken.has(park)) taken.set(park, day.date)
+  }
+  const wanted = UNIVERSAL_PARKS.filter((p) => laid.priorities[p] !== 'skip')
+  const parks = wanted.filter((p) => !taken.has(p))
+  const scores = new Map(laid.universal.map((day) => [day.id, laid.universalOn(day.date)]))
+  const ticketed = new Map(
+    laid.universal.flatMap((day) => {
+      const park = ticketedPark(day.date, reservations)
+      return park ? [[day.id, park] as const] : []
     }),
   )
-  const days = laid.universal.filter((day) => parks.some((p) => scores.get(day.id)!.get(p)!.available))
-  const picked = laid.days.filter((d) => !laid.universal.includes(d)).map((d) => d.park)
-  const uses = new Map(UNIVERSAL_PARKS.map((p) => [p, picked.filter((x) => x === p).length]))
-  const chosen = chooseParks<UniversalPark>({ days, scores, fixedUses: uses, parks, priorities: laid.priorities, parkCount: days.length })?.parks ?? []
+  const days = laid.universal.filter((day) => !ticketed.has(day.id) && parks.some((p) => scores.get(day.id)!.get(p)!.available))
+  const chosen = chooseParks<UniversalPark>({ days, scores, fixedUses: new Map(), parks, priorities: laid.priorities, parkCount: days.length })?.parks ?? []
 
   return new Map(
     laid.universal.map((day): [Id, Proposal] => {
+      const ticket = ticketed.get(day.id)
+      if (ticket) {
+        const there = scores.get(day.id)!.get(ticket)!
+        return [day.id, { park: ticket, score: there.score, reasons: ['your tickets are booked for that day', ...there.reasons], busyness: there.busyness }]
+      }
       const sleeping = `you sleep at ${stayOnNight(input.stays ?? [], day.date)!.name}`
       const park = chosen[days.indexOf(day)]
       const best = park ? scores.get(day.id)!.get(park)! : null
-      const wanted = best !== null && (laid.priorities[best.park] === 'must_do' || (best.busyness !== null && best.busyness < UNIVERSAL_PACKED_LEVEL))
-      if (best && wanted) return [day.id, { park: best.park, score: best.score, reasons: [...best.reasons, sleeping, 'needs a Universal ticket'], busyness: best.busyness }]
-      const why = !best ? [] : best.busyness === null ? ["no crowd level for Universal's parks yet"] : [`${PARK_LABELS[best.park]}, the best of Universal's parks, is packed: ${busyWords(best.busyness, best.source)}`]
+      const go = best !== null && (laid.priorities[best.park] === 'must_do' || (best.busyness !== null && best.busyness < UNIVERSAL_PACKED_LEVEL))
+      if (best && go) return [day.id, { park: best.park, score: best.score, reasons: [...best.reasons, sleeping, 'needs a Universal ticket'], busyness: best.busyness }]
+      const already = parks.length > 0 ? [] : wanted.map((p) => `you have ${PARK_LABELS[p]} on ${shortDate(taken.get(p)!)}`)
+      const why = !best ? already : best.busyness === null ? ["no crowd level for Universal's parks yet"] : [`${PARK_LABELS[best.park]}, the best of Universal's parks, is packed: ${busyWords(best.busyness, best.source)}`]
       return [day.id, { park: 'citywalk', score: null, reasons: [...why, sleeping, 'no ticket needed'], busyness: null }]
     }),
   )
@@ -571,15 +602,15 @@ export type VersusPlan =
   | { kind: 'skipped' }
   | { kind: 'closed' }
 
-export interface ParkOnDay {
-  park: ThemePark
+export interface ParkOnDay<P extends TicketedPark = ThemePark> {
+  park: P
   busyness: number | null
   source: BusynessSource | null
   /** That park's hours that day, or nothing known. */
   hours: ParkHours | null
   /** False when its hours say it is closed that day. */
   open: boolean
-  /** Null on a day the plan does not choose. */
+  /** Null on a day the plan does not choose, and where there is nothing to weigh. */
   versus: VersusPlan | null
 }
 
@@ -588,6 +619,8 @@ export interface ParkDayComparison {
   date: CivilDate
   /** What the day is now. */
   current: TripPark
+  /** Everywhere it goes now, in order: more than one with Park Hopper. */
+  places: TripPark[]
   /** Neither a person nor the plan has said what the day is for. */
   undecided: boolean
   /** locked: held by a Lightning Lane. yours: picked by hand. open: the plan's to choose. off: a travel day and the like, or a day gone. */
@@ -598,16 +631,19 @@ export interface ParkDayComparison {
   proposed: Pick<ParkDayAssignment, 'park' | 'reasons' | 'changes'> | null
   weather: BlendedWeather | null
   parks: ParkOnDay[]
+  /** Universal's parks, the same facts as Disney's. */
+  universal: ParkOnDay<UniversalPark>[]
 }
 
 /**
- * Each day of the trip with all four parks side by side, and for a day the
- * plan may choose, what each other park would cost: the whole trip is
+ * Each day of the trip with every park side by side, Universal's too, and for a
+ * day the plan may choose, what each other Disney park would cost: the whole trip is
  * chosen again with that day held there, so the figure counts what the
  * change pushes onto the other days.
  */
 export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
-  const { priorities, parks, days, uses, locked, scores, scoresOn, weatherOf, hoursOf, plannable, parkCount } = layOut(input)
+  const laid = layOut(input)
+  const { priorities, parks, days, uses, locked, scores, scoresOn, weatherOf, hoursOf, plannable, parkCount } = laid
   const proposals = new Map(planParkDays(input).assignments.map((a) => [a.dayId, a]))
   const choosing = { days: plannable, scores, fixedUses: uses, parks, priorities, parkCount }
   const best = chooseParks(choosing)
@@ -640,6 +676,7 @@ export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
       dayId: day.id,
       date: day.date,
       current: day.park,
+      places: dayParks(day),
       undecided: !lock && needsPark(day),
       state,
       park: lock ? lock.park : index !== undefined ? (best?.parks[index] ?? null) : isThemePark(day.park) ? day.park : null,
@@ -653,6 +690,11 @@ export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
         open: byPark.get(park)!.available,
         versus: index === undefined ? null : versus(day, park),
       })),
+      universal: UNIVERSAL_PARKS.map((park): ParkOnDay<UniversalPark> => {
+        const there = laid.universalOn(day.date).get(park)!
+        const planned = proposals.get(day.id)?.park === park
+        return { park, busyness: there.busyness, source: there.source, hours: hours.find((h) => h.park === park) ?? null, open: there.available, versus: planned ? { kind: 'plan' } : null }
+      }),
     }
   })
 }

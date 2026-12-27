@@ -98,6 +98,25 @@ describe('the days', () => {
     expect(days[3]!.inParks).toEqual([{ park: 'magic_kingdom', tables: [] }])
   })
 
+  it('lists each park of a Park Hopper day, in the order they are visited', () => {
+    const hop = day('2027-01-06', 'magic_kingdom')
+    const [only] = diningDays({
+      trip: { startDate: '2027-01-06' },
+      choices: null,
+      days: [{ ...hop, plan: { ...hop.plan, alsoParks: ['animal_kingdom'] } }],
+      stays: [],
+      reservations: [],
+      tables: diningTables(parseHardestTables(HARDEST).rows, []),
+      undecided: () => false,
+      today: '2026-12-27',
+    })
+    expect(only!.parks).toEqual(['magic_kingdom', 'animal_kingdom'])
+    expect(only!.inParks.map((g) => [g.park, g.tables.map((t) => t.slug)])).toEqual([
+      ['magic_kingdom', []],
+      ['animal_kingdom', ['nomad-lounge']],
+    ])
+  })
+
   it('knows a table already booked, and no other kind of booking', () => {
     expect(days[0]!.booked.map((r) => r.name)).toEqual(['nomad lounge '])
     expect(isBooked(days[0]!, named('nomad-lounge'))).toBe(true)

@@ -1,0 +1,350 @@
+/**
+ * One day on the parks page. Three voices, never mixed: what the person
+ * picked (solid), what Ballast would do here given the picks so far (dashed,
+ * in the first person), and the facts about every park.
+ */
+
+import Link from 'next/link'
+import { Card, Hint, Pill } from '@/components/ui'
+import {
+  busynessStep,
+  crowdWord,
+  dayParksWords,
+  hourWords,
+  isThemePark,
+  PARK_LABELS,
+  shortDate,
+  WEATHER_HORIZON_WORDS,
+  weekdayName,
+  worseWords,
+  type DayAdvice,
+  type ParkDayComparison,
+  type ParkOnDay,
+  type ParkPick,
+  type ParkPriorities,
+  type TicketedPark,
+  type TripHopper,
+  type TripPark,
+  type TripReservation,
+  type TripStay,
+  type VersusPlan,
+} from '@/domain'
+import { bookedLightningLaneAction, letPlanChooseDayAction, pickParkAction, removeReservationAction } from '@/server/actions'
+import { clockWords } from '../../park-calendar'
+import { input, smallButton } from '../../shared'
+
+const fine = 'text-xs text-[var(--color-ink-soft)]'
+const quiet = 'min-h-11 text-sm text-[var(--color-accent)] underline underline-offset-4'
+
+export const dayName = (date: string) => `${weekdayName(date).slice(0, 3)} ${shortDate(date)}`
+
+/** What picking this park would mean, in a few words, with the rest on a tap. */
+function Verdict({ versus, crowdsKnown }: { versus: VersusPlan; crowdsKnown: boolean }) {
+  switch (versus.kind) {
+    case 'plan':
+      return <span className="font-medium text-[var(--color-ahead)]">What I&apos;d do</span>
+    case 'closed':
+      return <>closed that day</>
+    case 'skipped':
+      return <>you said skip</>
+    case 'enough':
+      return <>all your park days are already picked</>
+    case 'repeat':
+      return <>a second day before every park has had one</>
+    case 'other': {
+      if (versus.losesMustDo.length > 0) return <span className="text-[var(--color-behind)]">leaves no day for {versus.losesMustDo.map((p) => PARK_LABELS[p]).join(' or ')}</span>
+      const moves = versus.moves.map((m) => `${dayName(m.date)} becomes ${m.to === 'day_off' ? 'a day off' : PARK_LABELS[m.to]}`).join(', ')
+      return (
+        <Hint detail={`The whole trip comes out ${versus.worseBy} levels of busy worse, counting rain, heat and hours.${moves ? ` ${moves}.` : ''}`}>
+          {worseWords(versus.worseBy)} {crowdsKnown ? 'for the trip' : 'on hours and weather alone'}
+        </Hint>
+      )
+    }
+  }
+}
+
+const ORDER = ['First', 'Then', 'Then', 'Then']
+
+/** One button that changes the day's parks. */
+function PickButton({ tripId, day, park, how, label, children, accent = false }: { tripId: string; day: ParkDayComparison; park: TripPark; how: ParkPick; label: string; children: string; accent?: boolean }) {
+  return (
+    <form action={pickParkAction} className="shrink-0">
+      <input type="hidden" name="trip_id" value={tripId} />
+      <input type="hidden" name="day_id" value={day.dayId} />
+      <input type="hidden" name="park" value={park} />
+      <input type="hidden" name="how" value={how} />
+      <button type="submit" aria-label={label} className={`${smallButton} min-h-11 ${accent ? 'border-[var(--color-accent)] text-[var(--color-accent)]' : ''}`}>
+        {children}
+      </button>
+    </form>
+  )
+}
+
+/** One park on one day: the same row for every park, whoever runs it. */
+function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOnDay<TicketedPark>; day: ParkDayComparison; tripId: string; priorities: ParkPriorities; editable: boolean; canHop: boolean }) {
+  const mine = day.state === 'yours' || day.state === 'locked'
+  const place = day.places.indexOf(on.park)
+  const chosen = mine && place >= 0
+  const several = day.places.length > 1
+  const pickable = editable && day.state !== 'locked' && !chosen && on.open
+  const hoppable = editable && canHop && place < 0 && on.open && isThemePark(on.park)
+  const name = PARK_LABELS[on.park]
+  return (
+    <li className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-2 py-2 ${chosen ? 'bg-[var(--color-accent-soft)]' : ''}`}>
+      <div className="min-w-0 grow basis-44">
+        <p className={`text-sm ${chosen ? 'font-semibold' : ''}`}>
+          {chosen && several ? <span className="mr-1.5 text-xs font-normal text-[var(--color-ink-soft)]">{ORDER[place]}</span> : null}
+          {name}
+          {priorities[on.park] === 'must_do' ? <span className="ml-1.5 text-xs font-normal text-[var(--color-ink-soft)]">must do</span> : null}
+        </p>
+        <p className={fine}>
+          {on.busyness === null ? (
+            'how busy: not known'
+          ) : (
+            <>
+              <span className="inline-block h-3 w-3 rounded-sm align-middle" style={{ background: `var(--color-busy-${busynessStep(on.busyness)})` }} aria-hidden /> busy {on.busyness} ({crowdWord(on.busyness)}
+              {on.source === 'last_year' ? ', from last year' : ''})
+            </>
+          )}
+          {!on.hours ? ' · hours not known' : on.open ? ` · ${hourWords(on.hours.opens)} to ${hourWords(on.hours.closes)}` : ' · closed'}
+        </p>
+        {on.versus && on.versus.kind !== 'closed' ? (
+          <p className={fine}>
+            <Verdict versus={on.versus} crowdsKnown={on.busyness !== null} />
+          </p>
+        ) : null}
+      </div>
+      <div className="ml-auto flex flex-wrap justify-end gap-2">
+        {editable && chosen && several ? (
+          <PickButton tripId={tripId} day={day} park={on.park} how="drop" label={`Take ${name} off ${dayName(day.date)}`}>
+            Take off
+          </PickButton>
+        ) : null}
+        {hoppable ? (
+          <PickButton tripId={tripId} day={day} park={on.park} how="then" label={`Go on to ${name} on ${dayName(day.date)}`} accent>
+            Then here
+          </PickButton>
+        ) : null}
+        {pickable ? (
+          <PickButton tripId={tripId} day={day} park={on.park} how="only" label={`Pick ${name} for ${dayName(day.date)}`}>
+            {hoppable ? 'Instead' : 'Pick'}
+          </PickButton>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
+const groupTitle = 'mt-3 px-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]'
+
+/** A day with no park: a tap each, the one picked marked. */
+function NoPark({ day, tripId }: { day: ParkDayComparison; tripId: string }) {
+  return (
+    <form action={pickParkAction}>
+      <input type="hidden" name="trip_id" value={tripId} />
+      <input type="hidden" name="day_id" value={day.dayId} />
+      <h4 className={groupTitle}>No park</h4>
+      <div className="mt-1 flex flex-wrap gap-2 px-2">
+        {(['disney_springs', 'citywalk', 'water_park', 'rest', 'travel'] as const).map((park) => {
+          const chosen = day.state === 'yours' && day.current === park
+          return (
+            <button key={park} type="submit" name="park" value={park} aria-pressed={chosen} aria-label={`${PARK_LABELS[park]} on ${dayName(day.date)}`} className={`${smallButton} min-h-11 ${chosen ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold' : ''}`}>
+              {PARK_LABELS[park]}
+            </button>
+          )
+        })}
+      </div>
+    </form>
+  )
+}
+
+export function DayCard({
+  day,
+  tripId,
+  priorities,
+  reservations,
+  passName,
+  party,
+  editable,
+  stay,
+  toUniversal,
+  advice,
+  hopper,
+  picked,
+}: {
+  day: ParkDayComparison
+  /** What Ballast says about this day, given the picks so far. */
+  advice: DayAdvice
+  hopper: TripHopper
+  picked: number
+  tripId: string
+  priorities: ParkPriorities
+  stay: TripStay | null
+  /** The trip goes to Universal; otherwise its parks are folded away. */
+  toUniversal: boolean
+  reservations: TripReservation[]
+  passName: string
+  party: number
+  editable: boolean
+}) {
+  const lanes = reservations.filter((r) => r.kind === 'lightning_lane')
+  const others = reservations.filter((r) => r.kind !== 'lightning_lane')
+  const first = day.places[0]
+  // Somewhere to go on from: a Disney park the day already has.
+  const canHop = hopper.who !== 'nobody' && day.state !== 'off' && first !== undefined && isThemePark(first)
+  const settled = day.proposed !== null && !day.undecided && day.proposed.park === day.current
+  const row = (on: ParkOnDay<TicketedPark>) => <ParkRow key={on.park} on={on} day={day} tripId={tripId} priorities={priorities} editable={editable} canHop={canHop} />
+  return (
+    <Card>
+      <div id={`day-${day.dayId}`} className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="font-semibold">
+            {weekdayName(day.date)} <span className="font-normal text-[var(--color-ink-soft)]">{shortDate(day.date)}</span>
+          </h3>
+          <p className={fine}>
+            {day.weather
+              ? `${day.weather.highF}° / ${day.weather.lowF}°${day.weather.precipChance === null ? '' : `, ${day.weather.precipChance}% rain`} (${WEATHER_HORIZON_WORDS[day.weather.horizon]})`
+              : 'No weather yet'}
+          </p>
+          {stay ? <p className={fine}>Sleeping at {stay.name}</p> : null}
+        </div>
+        {day.state === 'locked' ? (
+          <Pill tone="ahead">Lightning Lane booked</Pill>
+        ) : day.state === 'yours' ? (
+          <Pill tone="accent">Your pick</Pill>
+        ) : day.state === 'off' ? (
+          <Pill tone="neutral">{PARK_LABELS[day.current]}</Pill>
+        ) : settled ? (
+          <Pill tone="ahead">Going with my plan</Pill>
+        ) : (
+          <Pill tone="caution">Not picked yet</Pill>
+        )}
+      </div>
+
+      {day.state === 'yours' || day.state === 'locked' ? (
+        <p className="mt-2 rounded-lg bg-[var(--color-accent)] px-3 py-2 font-semibold text-[var(--color-card)]">{dayParksWords(day.places)}</p>
+      ) : null}
+      {day.proposed ? (
+        <div className="mt-2 rounded-lg border border-dashed border-[var(--color-ahead)] px-3 py-2 text-sm">
+          <p className={fine}>{picked > 0 ? "Going by what you've picked so far, here's what I'd do here" : "Here's what I'd do here"}</p>
+          <div className="flex items-center gap-3">
+            <p className="min-w-0 flex-1 font-medium">{PARK_LABELS[day.proposed.park]}</p>
+            {editable && !settled ? (
+              <PickButton tripId={tripId} day={day} park={day.proposed.park} how="only" label={`Yes, ${PARK_LABELS[day.proposed.park]} on ${dayName(day.date)}`}>
+                Yes, do that
+              </PickButton>
+            ) : null}
+          </div>
+          <p className={fine}>{day.proposed.reasons.join(', ')}</p>
+          {!settled && !day.undecided ? <p className="mt-1 text-xs">The day is set to {PARK_LABELS[day.current]} from an earlier plan. You haven&apos;t picked it yourself.</p> : null}
+          {advice.differs ? <p className="mt-1 text-xs">{advice.differs}</p> : null}
+        </div>
+      ) : null}
+      {advice.hop ? (
+        <div className="mt-2 flex items-center gap-3 rounded-lg border border-dashed border-[var(--color-ahead)] px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1">
+            You have Park Hopper, so I&apos;d go on to <span className="font-medium">{PARK_LABELS[advice.hop.park]}</span> after: {advice.hop.why}.
+          </p>
+          {editable ? (
+            <PickButton tripId={tripId} day={day} park={advice.hop.park} how="then" label={`Go on to ${PARK_LABELS[advice.hop.park]} on ${dayName(day.date)}, as suggested`}>
+              Add it
+            </PickButton>
+          ) : null}
+        </div>
+      ) : null}
+
+      <h4 className={groupTitle}>Disney</h4>
+      <ul className="mt-1 space-y-1">{day.parks.map(row)}</ul>
+      {toUniversal ? (
+        <>
+          <h4 className={groupTitle}>Universal</h4>
+          <ul className="mt-1 space-y-1">{day.universal.map(row)}</ul>
+        </>
+      ) : (
+        <details className="mt-2 px-2">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">Universal&apos;s parks</summary>
+          <ul className="space-y-1">{day.universal.map(row)}</ul>
+        </details>
+      )}
+      {editable && day.state !== 'locked' ? <NoPark day={day} tripId={tripId} /> : null}
+
+      {others.length > 0 ? (
+        <p className={`mt-2 ${fine}`}>
+          Also booked: {others.map((r) => `${r.name}${r.park ? ` (${PARK_LABELS[r.park]})` : ''}${r.time ? ` at ${clockWords(r.time)}` : ''}`).join(', ')}.
+        </p>
+      ) : null}
+
+      {(day.state === 'yours' || day.state === 'locked' || settled) && day.places.some(isThemePark) ? (
+        <Link href={`/trips/${tripId}/dining#day-${day.dayId}`} aria-label={`Where to eat on ${dayName(day.date)}`} className={`flex items-center ${quiet}`}>
+          Where to eat this day
+        </Link>
+      ) : null}
+
+      {lanes.map((r) => (
+        <div key={r.id} className="mt-2 flex flex-wrap items-center justify-between gap-x-4">
+          <p className={fine}>
+            {r.name}
+            {r.park ? `, ${PARK_LABELS[r.park]}` : ', no park named, so it holds nothing'}
+            {r.confirmation ? ` · #${r.confirmation}` : ''}
+          </p>
+          {editable ? (
+            <form action={removeReservationAction}>
+              <input type="hidden" name="trip_id" value={tripId} />
+              <input type="hidden" name="reservation_id" value={r.id} />
+              <input type="hidden" name="back" value="parks" />
+              <button type="submit" className={quiet}>
+                Not booked after all
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ))}
+
+      {editable && day.state === 'yours' ? (
+        <form action={letPlanChooseDayAction}>
+          <input type="hidden" name="trip_id" value={tripId} />
+          <input type="hidden" name="day_id" value={day.dayId} />
+          <input type="hidden" name="back" value="parks" />
+          <button type="submit" className={quiet}>
+            Leave this day open again
+          </button>
+        </form>
+      ) : null}
+
+      {editable && day.state !== 'locked' && day.state !== 'off' ? (
+        <details className="mt-2">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">I booked Lightning Lane for this day</summary>
+          <form action={bookedLightningLaneAction} className="mt-2 space-y-2">
+            <input type="hidden" name="trip_id" value={tripId} />
+            <input type="hidden" name="day_id" value={day.dayId} />
+            <input type="hidden" name="date" value={day.date} />
+            <input type="hidden" name="name" value={passName} />
+            <input type="hidden" name="party" value={party} />
+            <div className="grid grid-cols-2 gap-2">
+              <label className={`block ${fine}`}>
+                Which park
+                <select name="park" defaultValue={day.park === null ? '' : day.park} required className={input}>
+                  <option value="" disabled>
+                    Pick a park
+                  </option>
+                  {day.parks.map((p) => (
+                    <option key={p.park} value={p.park}>
+                      {PARK_LABELS[p.park]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={`block ${fine}`}>
+                Confirmation (optional)
+                <input name="confirmation" className={input} />
+              </label>
+            </div>
+            <button type="submit" className={`${smallButton} min-h-11`}>
+              Hold this day at that park
+            </button>
+          </form>
+        </details>
+      ) : null}
+    </Card>
+  )
+}

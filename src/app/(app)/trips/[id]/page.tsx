@@ -83,6 +83,7 @@ import {
   THEME_PARKS,
   laidOutParkDays,
   lockedPark,
+  dayParksWords,
   SETTLE_PARKS_KEY,
   taskHref,
   TRIP_LINE_CATEGORIES,
@@ -1435,7 +1436,7 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
           {weekdayName(day.date)} <span className="font-normal text-[var(--color-ink-soft)]">{shortDate(day.date)}</span>
         </h3>
         <span className="text-sm">
-          {PARK_LABELS[day.park]}
+          {dayParksWords(day.places)}
           {yourPick ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">(your pick)</span> : null}
           {held ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">(Lightning Lane booked)</span> : null}
         </span>
