@@ -97,8 +97,11 @@ export function waitAge(postedAt: string, now: Date, timezone: string): WaitAge 
   return compareDates(todayIn(timezone, posted), todayIn(timezone, now)) >= 0 ? 'old' : 'missing'
 }
 
-/** A ride's wait to sort by: open rides shortest first, then open with no figure, then closed. */
-const order = (w: LatestWait) => (!w.isOpen ? 10_000 : (w.waitMinutes ?? 9_999))
+/**
+ * A ride's wait to sort by: open rides shortest first, then open at 0 minutes, then open with no figure, then closed.
+ * The feed gives shows, films and the castle an open 0 all day, so a 0 first would put them above every ride.
+ */
+const order = (w: LatestWait) => (!w.isOpen ? 10_002 : w.waitMinutes === null ? 10_001 : w.waitMinutes === 0 ? 10_000 : w.waitMinutes)
 
 /** The rides as the page lists them at this moment: current ones shortest wait first, old and missing ones apart, by name. */
 export function waitBoard(latest: readonly LatestWait[], now: Date, timezone: string): WaitBoard {

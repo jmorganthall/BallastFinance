@@ -173,7 +173,7 @@ export default async function InParkPage({
               <p className={`mt-4 ${soft}`}>Looking up waits is switched off on this machine.</p>
             )}
             <p className="mt-3 text-xs text-[var(--color-ink-soft)]">
-              Shortest first. Times are the park&apos;s.{' '}
+              Shortest first; shows and anything else at 0 minutes come after the rides. Times are the park&apos;s.{' '}
               <a href={QUEUE_TIMES_ATTRIBUTION.url} className="underline" target="_blank" rel="noopener noreferrer">
                 {QUEUE_TIMES_ATTRIBUTION.text}
               </a>

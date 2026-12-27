@@ -62,6 +62,16 @@ describe('the list of waits', () => {
     expect(board).toMatchObject({ old: [], missing: [], notice: '' })
   })
 
+  it('puts what the feed lists at 0 minutes, shows and the castle, below the rides with a wait', () => {
+    const board = waitBoard([wait('Cinderella Castle', 0, minutesAgo(4)), wait('Tron', 85, minutesAgo(4)), wait('Closed one', null, minutesAgo(4), false), wait('Pirates', 5, minutesAgo(4))], NOW, TZ)
+    expect(board.current.map((r) => [r.rideName, r.words])).toEqual([
+      ['Pirates', '5 min'],
+      ['Tron', '85 min'],
+      ['Cinderella Castle', '0 min'],
+      ['Closed one', 'Closed'],
+    ])
+  })
+
   it('keeps an old wait apart and says what it was, never what it is', () => {
     const board = waitBoard([wait('Tron', 85, minutesAgo(90)), wait('Dumbo', 10, minutesAgo(2)), wait('Peter Pan', null, minutesAgo(60), false)], NOW, TZ)
     expect(board.current.map((r) => r.rideName)).toEqual(['Dumbo'])
