@@ -295,6 +295,13 @@
       "when": 1798334404187,
       "tag": "0041_universal_priorities",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798334464187,
+      "tag": "0042_trip_park_hopper",
+      "breakpoints": true
     }
   ]
 }

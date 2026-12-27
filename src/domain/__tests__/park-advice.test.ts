@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { inParkChoice } from '../in-park'
-import { checkHops, dayWithPick, hopsWithoutHopper, parkAdvice, tripHopper, type TripHopper } from '../park-advice'
+import { checkHops, dayWithPick, hopsWithoutHopper, parkAdvice, mayAddParks, tripHopper, type TripHopper } from '../park-advice'
 import { compareParkDays, planParkDays, type ParkDayPlanInput, type ThemePark } from '../park-day-plan'
 import { dayParks, type CrowdLevel, type TripDay, type TripPark, type TripReservation } from '../trip-plan'
 
@@ -14,8 +14,8 @@ const DAYS = [day(1, 'travel'), day(2), day(3), day(4), day(5), day(6, 'travel')
 // Each day is quietest at one park: Magic Kingdom on the 2nd, EPCOT on the 3rd, and so on.
 const crowdLevels = [2, 3, 4, 5].flatMap((n) => PARKS.map((park, i): CrowdLevel => ({ destination: 'wdw', date: `2027-02-0${n}`, park, level: i === n - 2 ? 2 : 6, source: 'typed', fetchedOn: TODAY })))
 const input = (days: TripDay[], over: Partial<ParkDayPlanInput> = {}): ParkDayPlanInput => ({ days, busyness: { crowdLevels }, weather: [], hours: [], today: TODAY, ...over })
-const EVERYONE: TripHopper = { who: 'everyone', names: [] }
-const NOBODY: TripHopper = { who: 'nobody', names: [] }
+const EVERYONE: TripHopper = { who: 'everyone', names: [], said: false }
+const NOBODY: TripHopper = { who: 'nobody', names: [], said: true }
 const adviceFor = (over: ParkDayPlanInput, hopper = NOBODY) => parkAdvice(over, planParkDays(over), compareParkDays(over), hopper)
 const swap = (...days: TripDay[]) => DAYS.map((d) => days.find((x) => x.id === d.id) ?? d)
 
@@ -97,13 +97,25 @@ describe('whether the trip has Park Hopper', () => {
     { personId: 'c', name: 'Cy', band: 'infant', driver: false },
   ] as const
   const people = [{ id: 'a', parkHopper: true }, { id: 'b', parkHopper: false }]
-  const ask = (parkHopper: 'everyone' | 'nobody' | 'per_person', unitAmountCents = 0) =>
-    tripHopper({ travelers, people, addOns: { parkHopper }, lines: [{ label: 'Park Hopper add-on, each person', quantity: 2, unitAmountCents }] })
+  const ask = (parkHopper: 'everyone' | 'nobody' | 'per_person', unitAmountCents = 0, said: boolean | null = null) =>
+    tripHopper({ said, travelers, people, addOns: { parkHopper }, lines: [{ label: 'Park Hopper add-on, each person', quantity: 2, unitAmountCents }] })
 
   it("is the usual choice for the people going, or everyone's once its price is typed on the trip", () => {
-    expect(ask('nobody')).toEqual({ who: 'nobody', names: [] })
-    expect(ask('everyone')).toEqual({ who: 'everyone', names: [] })
-    expect(ask('per_person')).toEqual({ who: 'some', names: ['Ann'] })
-    expect(ask('nobody', 10_500)).toEqual({ who: 'everyone', names: [] })
+    expect(ask('nobody')).toEqual({ who: 'nobody', names: [], said: false })
+    expect(ask('everyone')).toEqual({ who: 'everyone', names: [], said: false })
+    expect(ask('per_person')).toEqual({ who: 'some', names: ['Ann'], said: false })
+    expect(ask('nobody', 10_500)).toEqual({ who: 'everyone', names: [], said: false })
+  })
+
+  it('goes by what was said for this trip over the usual choice and the price', () => {
+    expect(ask('nobody', 0, true)).toEqual({ who: 'everyone', names: [], said: true })
+    expect(ask('per_person', 0, true)).toEqual({ who: 'some', names: ['Ann'], said: true })
+    expect(ask('everyone', 10_500, false)).toEqual({ who: 'nobody', names: [], said: true })
+  })
+
+  it('lets a day take another park unless somebody said no', () => {
+    expect(mayAddParks(ask('nobody'))).toBe(true)
+    expect(mayAddParks(ask('everyone'))).toBe(true)
+    expect(mayAddParks(ask('everyone', 0, false))).toBe(false)
   })
 })

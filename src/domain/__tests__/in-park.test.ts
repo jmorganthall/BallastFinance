@@ -123,6 +123,7 @@ const trip: Trip = {
   retiredAt: null,
   lockedOn: null,
   parkDaysWanted: null,
+  parkHopper: null,
 }
 
 const day = (date: string, park: TripPark): TripDay => ({ id: date, tripId: 'trip', date, park, plan: { notes: '', ropeDrop: false, parkChosen: true }, sort: 0 })

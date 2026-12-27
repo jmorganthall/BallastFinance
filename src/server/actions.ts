@@ -1972,6 +1972,14 @@ export async function pickParkAction(formData: FormData): Promise<void> {
   backToParks(tripId, done.message, `#day-${dayId}`)
 }
 
+/** "Do you have Park Hopper?" on the parks page, for this trip. */
+export async function setTripParkHopperAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const tripId = String(formData.get('trip_id'))
+  const done = await tripRefusalOf(() => engine.setTripParkHopper(tripId, formData.get('park_hopper') === 'yes'))
+  backToParks(tripId, done.message, '#park-hopper')
+}
+
 /** "It's booked" on the parks page: the day's Lightning Lane as an ordinary reservation, which holds the day at that park. */
 export async function bookedLightningLaneAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
