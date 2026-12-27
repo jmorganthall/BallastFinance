@@ -34,6 +34,7 @@ import {
   monthOf,
   shiftMonth,
   parseOpenMeteoDaily,
+  parseOpenMeteoRainRuns,
   parseOpenMeteoSeasonal,
   parseParkyCrowds,
   parseQueueTimesParks,
@@ -57,6 +58,9 @@ import {
 import { userAgent } from '@/server/trip-fetch'
 
 export const OPEN_METEO_FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
+export const OPEN_METEO_ENSEMBLE_URL = 'https://ensemble-api.open-meteo.com/v1/ensemble'
+/** The American and the European forecast, 82 runs between them, read together for the chance of rain. */
+export const RAIN_MODELS = 'gfs05,ecmwf_ifs025'
 export const OPEN_METEO_SEASONAL_URL = 'https://seasonal-api.open-meteo.com/v1/seasonal'
 export const OPEN_METEO_ARCHIVE_URL = 'https://archive-api.open-meteo.com/v1/archive'
 export const THEMEPARKS_API_URL = 'https://api.themeparks.wiki/v1'
@@ -92,12 +96,26 @@ export function openMeteoForecastUrl(destination: TripDestination): string {
   const q = new URLSearchParams({
     latitude: at.latitude.toFixed(4),
     longitude: at.longitude.toFixed(4),
-    daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code',
+    daily: 'temperature_2m_max,temperature_2m_min,weather_code',
     temperature_unit: 'fahrenheit',
     timezone: at.timezone,
     forecast_days: String(FORECAST_DAYS),
   })
   return `${OPEN_METEO_FORECAST_URL}?${q}`
+}
+
+export function openMeteoRainUrl(destination: TripDestination): string {
+  const at = DESTINATIONS[destination]
+  const q = new URLSearchParams({
+    latitude: at.latitude.toFixed(4),
+    longitude: at.longitude.toFixed(4),
+    daily: 'precipitation_sum',
+    precipitation_unit: 'inch',
+    timezone: at.timezone,
+    forecast_days: String(FORECAST_DAYS),
+    models: RAIN_MODELS,
+  })
+  return `${OPEN_METEO_ENSEMBLE_URL}?${q}`
 }
 
 export function openMeteoSeasonalUrl(destination: TripDestination): string {
@@ -128,6 +146,11 @@ export function openMeteoArchiveUrl(destination: TripDestination, from: CivilDat
 
 export async function fetchForecast(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedWeatherDay>> {
   return parseOpenMeteoDaily(await getJson(openMeteoForecastUrl(destination), fetchImpl, 'The weather service'))
+}
+
+/** Each day's chance of rain, over the whole day. */
+export async function fetchRainChance(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<ReturnType<typeof parseOpenMeteoRainRuns>> {
+  return parseOpenMeteoRainRuns(await getJson(openMeteoRainUrl(destination), fetchImpl, 'The rain service'))
 }
 
 export async function fetchSubseasonal(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedWeatherDay>> {

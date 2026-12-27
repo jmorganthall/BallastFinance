@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 /**
  * Ballast's own park data (PRD §16, D28-D29): the parsers on fixtures
  * written from each service's documented shape (none is reachable from the
@@ -28,6 +29,8 @@ import {
   normalsForDates,
   normalsFromArchive,
   parseOpenMeteoDaily,
+  parseOpenMeteoRainRuns,
+  withRainChance,
   parseOpenMeteoSeasonal,
   parseQueueTimesParks,
   parseQueueTimesWaits,
@@ -60,7 +63,27 @@ const weather = (date: string, horizon: ParkWeather['horizon'], highF: number, l
 const crowd = (date: string, park: CrowdLevel['park'], level: number, source = 'thrill_data', fetchedOn = TODAY): CrowdLevel => ({ destination: 'wdw', date, park, level, source, fetchedOn })
 
 describe('the weather', () => {
-  it('reads the Open-Meteo daily block to whole degrees and a whole percent, skipping a day with a null', () => {
+  it('says the chance of rain over the whole day: the share of forecast runs with measurable rain', () => {
+    // Open-Meteo's real answer for the trip, December 27, 2026: 31 American and 51 European runs.
+    const json: unknown = JSON.parse(readFileSync(new URL('./fixtures/open-meteo-rain-2026-12-27.json', import.meta.url), 'utf8'))
+    const read = parseOpenMeteoRainRuns(json)
+    expect(read.reason).toBeNull()
+    // The same day's wettest single hour was 18%, which is what Ballast used to say.
+    expect(read.rows.find((r) => r.date === '2027-01-05')).toEqual({ date: '2027-01-05', precipChance: 50 })
+    expect(read.rows.find((r) => r.date === '2027-01-02')).toEqual({ date: '2027-01-02', precipChance: 2 })
+  })
+
+  it('counts a trace as dry, leaves out a date with too few runs, and lays the rest on the forecast', () => {
+    const daily = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_sum_member${i}`, [i < 3 ? 0.01 : 0.009, i < 9 ? 1 : null]]))
+    const read = parseOpenMeteoRainRuns({ daily: { time: ['2026-09-27', '2026-09-28'], ...daily } })
+    expect(read.rows).toEqual([{ date: '2026-09-27', precipChance: 30 }])
+    const day = { highF: 90, lowF: 74, precipChance: null }
+    expect(withRainChance([{ date: '2026-09-27', ...day }, { date: '2026-09-28', ...day }], read.rows).map((d) => d.precipChance)).toEqual([30, null])
+    expect(parseOpenMeteoRainRuns({ error: true, reason: 'busy' }).reason).toBe('The rain service refused: busy.')
+    expect(parseOpenMeteoRainRuns('<html>').rows).toEqual([])
+  })
+
+  it('reads the Open-Meteo daily block to whole degrees, skipping a day with a null, and never its wettest-hour chance of rain', () => {
     const json = {
       latitude: 28.375,
       daily_units: { temperature_2m_max: '°F' },
@@ -74,7 +97,7 @@ describe('the weather', () => {
     }
     expect(parseOpenMeteoDaily(json)).toEqual({
       rows: [
-        { date: '2026-09-27', highF: 91, lowF: 75, precipChance: 45 },
+        { date: '2026-09-27', highF: 91, lowF: 75, precipChance: null },
         // A low above the high is clamped to the high, not refused.
         { date: '2026-09-29', highF: 89, lowF: 89, precipChance: null },
       ],

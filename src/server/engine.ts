@@ -407,6 +407,7 @@ import {
   normalsForDates,
   normalsFromArchive,
   OPEN_METEO_SOURCE,
+  withRainChance,
   OUTLOOK_SOURCE,
   PARKY_SOURCE,
   CROWD_PARKS,
@@ -547,6 +548,7 @@ import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, politely
 import {
   fetchArchive,
   fetchForecast,
+  fetchRainChance,
   fetchCrowdMonth,
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
@@ -765,6 +767,8 @@ export interface SourceArrived {
 export interface ParkDataArrived {
   /** The daily forecast alone. */
   weather: SourceArrived
+  /** The forecast is there and no day ahead says its chance of rain: that read failed, or an update took a wrong one off. */
+  rainOwed: boolean
   hours: SourceArrived
   /** Parky's forecast, all seven parks. */
   forecast: SourceArrived
@@ -6871,7 +6875,12 @@ export class Engine {
       try {
         const got = await fetchForecast(destination, fetchImpl)
         if (got.reason) note(`Forecast: ${got.reason}`)
-        else keptWeather('forecast', await this.recordParkWeather(got.rows, { destination, horizon: 'forecast', source: OPEN_METEO_SOURCE, fetchedOn: today }))
+        else {
+          // The chance of rain is its own read; without it the days are kept and say nothing about rain.
+          const rain = await fetchRainChance(destination, fetchImpl).catch((error: unknown) => ({ rows: [], reason: error instanceof Error ? error.message : String(error) }))
+          if (rain.reason) note(`Chance of rain: ${rain.reason}`)
+          keptWeather('forecast', await this.recordParkWeather(withRainChance(got.rows, rain.rows), { destination, horizon: 'forecast', source: OPEN_METEO_SOURCE, fetchedOn: today }))
+        }
       } catch (error) {
         note(`Forecast: ${(error as Error).message}`)
       }
@@ -6978,7 +6987,11 @@ export class Engine {
     const h = parkHoursTable
     const [[weather], [hours], forecast, outlook, calendar, [waits], [past]] = await Promise.all([
       this.db
-        .select({ reaches: sql<string | null>`max(${w.date})::text`, fetchedOn: sql<string | null>`max(${w.fetchedOn})::text` })
+        .select({
+          reaches: sql<string | null>`max(${w.date})::text`,
+          fetchedOn: sql<string | null>`max(${w.fetchedOn})::text`,
+          rainOwed: sql<boolean>`count(*) filter (where ${w.date} >= ${this.today()}) > 0 and count(${w.precipChance}) filter (where ${w.date} >= ${this.today()}) = 0`,
+        })
         .from(w)
         .where(and(eq(w.destination, destination), eq(w.horizon, 'forecast'))),
       this.db
@@ -6998,6 +7011,7 @@ export class Engine {
     return {
       calendarProblem: tried?.problem ? tried : null,
       weather: { reaches: weather?.reaches ?? null, fetchedOn: weather?.fetchedOn ?? null },
+      rainOwed: weather?.rainOwed ?? false,
       hours: { reaches: hours?.reaches ?? null, fetchedOn: hours?.fetchedOn ?? null },
       forecast,
       outlook,

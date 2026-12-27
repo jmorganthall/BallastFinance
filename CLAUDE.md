@@ -719,6 +719,16 @@ principles, and they are non-negotiable.
   server-rendered with `?month=` and `?day=` links and colours busyness
   with the green-to-red scale `--color-busy-1..5` in `globals.css` (below);
   the number is printed too.
+- **The chance of rain is the whole day's** (reported by the household on Dec
+  27, 2026: 18% here beside AccuWeather's 65%). Open-Meteo's own daily figure,
+  `precipitation_probability_max`, is the day's wettest single hour, so it is
+  never read. `parseOpenMeteoRainRuns` counts the share of 82 forecast runs
+  (`RAIN_MODELS`, the American and European ensembles) with at least 0.01
+  inch at any time that day, night included, which is what a forecast's
+  "chance of rain" means; `RAIN_THRESHOLD_PERCENT` reads that. If that read
+  fails the day says nothing about rain. Highs and lows are still one
+  forecast (Open-Meteo's default), which past a week can sit 12 degrees from
+  another service.
 - **A trip's day card shows the day's weather** (asked for by the household
   on Dec 26, 2026; not yet in the PRD). `DayView.weather` is `blendWeather`
   for the date, from the same one read of `park_weather` the park plan uses;
