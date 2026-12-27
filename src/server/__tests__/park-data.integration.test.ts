@@ -138,6 +138,9 @@ describeDb('park data', () => {
       if (url.endsWith('/mk/schedule')) return json({ schedule: [{ date: '2026-10-20', type: 'OPERATING', openingTime: '2026-10-20T09:00:00-04:00', closingTime: '2026-10-20T22:00:00-04:00' }, { date: '2025-01-01', type: 'OPERATING', openingTime: '2025-01-01T09:00:00-05:00', closingTime: '2025-01-01T22:00:00-05:00' }] })
       if (url.endsWith('/ep/schedule')) return new Response('down', { status: 503 })
       if (url === 'https://queue-times.com/parks.json') return json([{ id: 2, name: 'Walt Disney Attractions', parks: [{ id: 6, name: 'Disney Magic Kingdom' }, { id: 5, name: 'Epcot' }, { id: 7, name: 'Disney Hollywood Studios' }, { id: 8, name: 'Animal Kingdom' }] }])
+      const parky = /^https:\/\/api\.parkypass\.com\/v1\/parks\/([a-z-]+)\/crowds\?days=30$/.exec(url)
+      if (parky?.[1] === 'epcot') return json({ error: { code: 'rate_limited' } }, 429)
+      if (parky) return json({ days: [{ date: '2026-09-28', crowd_level: 3 }, { date: '2026-09-29', crowd_level: 8 }] })
       if (url === 'https://queue-times.com/parks/8/calendar/2026/09') return new Response('busy', { status: 503 })
       const calendar = /queue-times\.com\/parks\/(\d)\/calendar\/(2026\/(?:09|10))$/.exec(url)
       if (calendar) return new Response(`<a class="calendar-day" href="/parks/${calendar[1]}/calendar/${calendar[2]}/20"><span class='calendar-day-percent'>${calendar[1]}0<small>%</small></span></a>`)
@@ -151,13 +154,13 @@ describeDb('park data', () => {
     const done = await engine.refreshParkData({ fetchImpl: fake })
     expect(done.weather).toBeGreaterThan(4) // 2 forecast + 2 subseasonal + the typical rows laid over 18 months
     expect(done.hours).toBe(1)
-    expect(done.outlook).toBe(6) // September and October for three parks
-    expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503', ...['Universal Studios', 'Islands of Adventure', 'Epic Universe'].map((name) => `${name} hours: The park service answered 404`)].sort())
+    expect(done.outlook).toBe(18) // Parky's two days for six parks, then Queue-Times' September and October for three
+    expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd forecast, EPCOT: Parky answered 429', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503', ...['Universal Studios', 'Islands of Adventure', 'Epic Universe'].map((name) => `${name} hours: The park service answered 404`)].sort())
     expect(await engine.themeParkIds()).toEqual([{ park: 'magic_kingdom', id: 'mk', name: 'Magic Kingdom Park' }, { park: 'epcot', id: 'ep', name: 'EPCOT' }])
     const normals = (await engine.parkWeather({ from: '2026-10-25', to: '2027-11-30' })).filter((r) => r.horizon === 'normal')
     expect(normals.map((r) => `${r.date} ${r.highF}/${r.lowF}`)).toEqual(['2026-10-25 82/64', '2026-11-30 76/55', '2027-10-25 82/64', '2027-11-30 76/55'])
     expect((await engine.crowdLevels('wdw', '2026-10-20', '2026-10-20')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['magic_kingdom 6 queue_times', 'epcot 5 queue_times', 'hollywood_studios 7 queue_times'])
-    expect(await engine.parkDataArrived()).toMatchObject({ weather: { reaches: '2026-10-01', fetchedOn: TODAY }, hours: { fetchedOn: TODAY }, outlook: { reaches: '2026-10-20', fetchedOn: TODAY } })
+    expect(await engine.parkDataArrived()).toMatchObject({ weather: { reaches: '2026-10-01', fetchedOn: TODAY }, hours: { fetchedOn: TODAY }, outlook: { reaches: '2026-10-20', fetchedOn: TODAY }, forecast: { reaches: '2026-09-29', fetchedOn: TODAY } })
     // Each page the refresh read is kept raw under its host first (D64 (1)); a 503 is not.
     const raw = await db.select().from(schema.sourcePulls).where(or(eq(schema.sourcePulls.source, 'queue-times.com'), eq(schema.sourcePulls.source, 'api.open-meteo.com')))
     expect(raw.some((r) => r.url === 'https://queue-times.com/parks/6/calendar/2026/10' && r.how === 'fetched')).toBe(true)
@@ -171,7 +174,7 @@ describeDb('park data', () => {
     // Only the parts asked for run.
     asked.length = 0
     await engine.refreshParkData({ fetchImpl: fake, parts: ['outlook'] })
-    expect(asked.every((u) => /queue-times\.com\/parks\/\d\/calendar\//.test(u))).toBe(true)
+    expect(asked.every((u) => /queue-times\.com\/parks\/\d\/calendar\/|api\.parkypass\.com/.test(u))).toBe(true)
   })
 
   it('how busy from the crowd calendars: the first source that reads every month is held, nothing kept until a person says so', async () => {

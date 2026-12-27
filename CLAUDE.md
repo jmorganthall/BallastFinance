@@ -44,7 +44,7 @@ principles, and they are non-negotiable.
 | --- | --- |
 | `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `in-park.ts` is a trip's day in the park: which day and park, and whether each wait, the hours and the weather are current, old or missing. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing.  `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
 | `src/db/` | Drizzle schema and the connection. Facts only |
-| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
+| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
 | `src/app/` | Screens. They render; they do not calculate |
 | `drizzle/` | Migrations. `0001` is the append-only enforcement — read it before touching events |
 | `scripts/` | Bootstrap, seed, backup, quickstart, and the Disney demo for checking against the spreadsheet |
@@ -699,9 +699,8 @@ principles, and they are non-negotiable.
   (`Engine.parkDataArrived`) says how far each source reaches. **Queue-Times' data must appear with "Powered by Queue-Times.com"
   linking to https://queue-times.com/en-US** wherever it is shown. **No
   request sets `origin` or `referer`.** Busyness is derived, never stored:
-  `busynessFor` (typed → outlook → the household's own wait history ranked
-  1–10 across the year, documented at the top of `park-data.ts` → a
-  crowd-calendar level → the same weekday last year → nothing), and `pickLevel`/`weekComparison`/
+  `busynessFor` (a typed level, else that day's one source, below; the order
+  is at the top of `park-data.ts`), and `weekComparison`/
   `dayPlan`/`bestWeeks`/the calendar all read through it. One exception to
   "no arithmetic in SQL", stated in `Engine.waitHistory`: the per-park,
   per-day mean wait is summed in SQL because a row per ride per five
@@ -1206,6 +1205,21 @@ principles, and they are non-negotiable.
   Universal hotel. `plan.restPlanned` marks a rest day the plan set, so it is
   decided but still the plan's to move. A night at a Universal hotel
   is one of Universal's parks: see the next entry.
+- **On any one day every park's crowd level comes from one source** (asked
+  for by the household on Dec 27, 2026; not yet in the PRD). A forecast for
+  Disney's parks beside last year's level for Universal's is two scales, and
+  no comparison. `busynessFor` gives each date the source that answers for
+  the most of the seven `CROWD_PARKS`, ties to the higher in the order: Parky,
+  Queue-Times' forecast, our own waits, a crowd calendar, last year. A park
+  that source does not know stays blank; only a typed level sits over it. In
+  practice that is Parky for 30 days and last year for all seven after that,
+  so Queue-Times' own forecast (Disney only) shows only until the past year
+  has been read. **Parky** (`fetchParkyCrowds`, source `parky`, no key, seven
+  requests a night against a limit of 30 a minute) asks for one visible link
+  on every page showing its levels or anything worked out from them: it is in
+  `trips/layout.tsx`, so a crowd level shown outside Trips needs its own. Its
+  terms bar reading its web pages, only the API is allowed, and the API stops
+  at 30 days.
 - **Past what anyone forecasts, a park goes by the same weekday last year**
   (asked for by the household on Dec 27, 2026; not yet in the PRD).
   Queue-Times forecasts Disney's parks about three months out and does not
@@ -1214,8 +1228,8 @@ principles, and they are non-negotiable.
   a second: about 90 pages the first night, then only a month just ended or
   the one running, once a week. They are ordinary `queue_times` rows; one
   fetched after its date is what happened (`measuredLevels`), one before is
-  the outlook. `sameDayLastYear` in `park-data.ts` is the last tier of
-  `busynessFor`, source `last_year`, and every screen that shows it says "last
+  the outlook. `sameDayLastYear` in `park-data.ts` is the last source
+  `busynessFor` turns to, source `last_year`, and every screen that shows it says "last
   year" and never calls it a forecast. `sameDayBack` goes 52 weeks back, but
   follows Easter; a day in a park's first year (`PARK_OPENED`, Epic Universe)
   is read off the resort's other parks. Checked against 2026: 12 to 18 points

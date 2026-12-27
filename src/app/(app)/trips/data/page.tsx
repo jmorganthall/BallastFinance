@@ -141,7 +141,8 @@ export default async function TripsDataPage({
         <ul className="space-y-1 text-sm">
           <Arrived what="Forecast" from="Open-Meteo" got={arrived.weather} />
           <Arrived what="Park hours" from="ThemeParks.wiki" got={arrived.hours} />
-          <Arrived what="How busy each park will be" from="Queue-Times" got={arrived.outlook} />
+          <Arrived what="How busy each park will be, Disney and Universal" from="Parky" got={arrived.forecast} />
+          <Arrived what="How busy Disney's parks will be, kept in reserve" from="Queue-Times" got={arrived.outlook} />
           <li>
             <span className="font-medium">How busy each park turned out to be</span> from Queue-Times, for last year&apos;s levels:{' '}
             {arrived.past.from && arrived.past.to ? (
@@ -174,7 +175,7 @@ export default async function TripsDataPage({
           <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
             {QUEUE_TIMES_ATTRIBUTION.text}
           </a>
-          . Past those days, a day goes by how busy each park was on the same weekday last year (around Easter, the same day around last Easter), and so does a Universal park, because Queue-Times does not forecast those. Past them the calendar also shows typical weather and no park hours.
+          . On any one day every park&apos;s number comes from the same place, so the parks can be compared: Parky&apos;s forecast for the next 30 days, then how busy each park was on the same weekday last year (around Easter, the same day around last Easter). Past the posted days the calendar also shows typical weather and no park hours.
         </p>
       </Card>
 

@@ -10,6 +10,12 @@ import { describe, expect, it } from 'vitest'
 import {
   blendWeather,
   busynessFor,
+  CROWD_PARKS,
+  THEME_PARKS,
+  type TripPark,
+  measuredLevels,
+  parseParkyCrowds,
+  type BusynessSources,
   busynessStep,
   calendarMonth,
   yearStrip,
@@ -373,6 +379,40 @@ describe('how busy, in order', () => {
     expect(busynessFor({ date, park: 'other', crowdLevels: [], waitHistory })).toMatchObject({ level: 10, source: 'wait_history', detail: '1 of 4 parks' })
   })
 
+  describe('every park on a day is read from one source', () => {
+    const all = (source: string, level: number, parks: readonly TripPark[] = CROWD_PARKS, on = date) => parks.map((p) => crowd(on, p, level, source))
+    const lastYear = measuredLevels(CROWD_PARKS.map((p) => crowd('2026-06-21', p, 6, 'queue_times', '2026-07-01')))
+    const said = (sources: BusynessSources, on = date) => CROWD_PARKS.map((park) => busynessFor({ ...sources, date: on, park })).map((b) => b && `${b.detail} ${b.source} ${b.level}`)
+
+    it('Parky for all seven, whatever else knows some of them', () => {
+      const sources = { crowdLevels: [...all('queue_times', 9, THEME_PARKS), ...all('parky', 4), ...all('thrill_data', 2)], waitHistory, measured: lastYear }
+      expect(said(sources)).toEqual(CROWD_PARKS.map(() => 'parky outlook 4'))
+      expect(busynessFor({ ...sources, date, park: 'other' })).toMatchObject({ level: 4, source: 'outlook' })
+    })
+
+    it("past Parky's days, last year for all seven and never a forecast for Disney's beside last year for Universal's", () => {
+      expect(said({ crowdLevels: all('queue_times', 9, THEME_PARKS), measured: lastYear })).toEqual(CROWD_PARKS.map(() => 'queue_times last_year 6'))
+      // Parky without one of the parks gives the day up rather than have that park filled from elsewhere.
+      expect(said({ crowdLevels: all('parky', 4, CROWD_PARKS.slice(1)), measured: lastYear })).toEqual(CROWD_PARKS.map(() => 'queue_times last_year 6'))
+    })
+
+    it('with nothing that knows them all, the source that knows most, and the rest stay blank', () => {
+      expect(said({ crowdLevels: [...all('queue_times', 9, THEME_PARKS), ...all('thrill_data', 2, ['epic_universe'])] })).toEqual([...THEME_PARKS.map(() => 'queue_times outlook 9'), null, null, null])
+    })
+
+    it('a level a person typed wins for its own park, and changes nothing at the others', () => {
+      expect(said({ crowdLevels: [...all('parky', 4), crowd(date, 'epcot', 1, 'typed')] })).toEqual(CROWD_PARKS.map((p) => (p === 'epcot' ? 'typed typed 1' : 'parky outlook 4')))
+    })
+  })
+
+  it("reads Parky's forecast as its API answered on 2026-12-27, and leaves out a day without a level", () => {
+    const day = (date: string, crowd_level: unknown) => ({ date, crowd_level, level_low: 2, level_high: 8, drivers: [{ label: 'Longer park hours', effect: 0.212 }], notes: [], generated_at: '2026-12-26T09:58:23.242Z' })
+    const answer = { schema_version: 1, park_id: 'universal-orlando-resort-epic-universe', days: [day('2027-01-04', 8), day('2027-01-05', 6), day('2027-01-06', null), day('2027-01-07', 11), day('2027-01-08', 6.5)], missing_dates: [], data_status: 'available' }
+    expect(parseParkyCrowds(answer, 'epic_universe')).toEqual({ rows: [{ date: '2027-01-04', park: 'epic_universe', level: 8 }, { date: '2027-01-05', park: 'epic_universe', level: 6 }], reason: null })
+    expect(parseParkyCrowds({ days: [] }, 'epcot')).toEqual({ rows: [], reason: 'Parky had no days for this park.' })
+    expect(parseParkyCrowds({ error: 'rate_limited' }, 'epcot').reason).toMatch(/list of days/)
+  })
+
   it('maps a level to one of five colour steps', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(busynessStep)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
     expect(busynessStep(6.4)).toBe(3)
@@ -496,7 +536,7 @@ describe('the calendar', () => {
     expect(strip[0]!.days.slice(13, 17).map((d) => d.start)).toEqual([null, 1, 5, null])
   })
 
-  it("a tapped day carries each park's own figure from its own best tier, beside the resort's one figure (D54)", () => {
+  it("a tapped day carries each park's own figure, a typed level over the day's one source, beside the resort's one figure (D54)", () => {
     const date = '2026-11-26'
     const month = calendarMonth({
       month: '2026-11',
@@ -508,7 +548,7 @@ describe('the calendar', () => {
           crowd(date, 'magic_kingdom', 9, 'thrill_data'),
           crowd(date, 'epcot', 5, 'thrill_data'),
           crowd(date, 'epcot', 3, 'typed'),
-          crowd(date, 'animal_kingdom', 7, 'queue_times'),
+          crowd(date, 'animal_kingdom', 7, 'thrill_data'),
         ],
       },
       daysOff: [],
@@ -521,7 +561,7 @@ describe('the calendar', () => {
       { park: 'magic_kingdom', busyness: { level: 9, source: 'crowd_level', detail: 'thrill_data', fetchedOn: TODAY } },
       { park: 'epcot', busyness: { level: 3, source: 'typed', detail: 'typed', fetchedOn: TODAY } },
       { park: 'hollywood_studios', busyness: null },
-      { park: 'animal_kingdom', busyness: { level: 7, source: 'outlook', detail: 'queue_times', fetchedOn: TODAY } },
+      { park: 'animal_kingdom', busyness: { level: 7, source: 'crowd_level', detail: 'thrill_data', fetchedOn: TODAY } },
     ])
     // The cell's one figure is still busynessFor for the resort: here the mean of the three parks known.
     expect(cell.busyness).toMatchObject({ level: 6.3, detail: '3 of 4 parks' })
