@@ -118,7 +118,7 @@ describe('the fuel line reads the vehicle', () => {
     expect(fuelLine(trip, van({ cityMpg: null, highwayMpg: null }))).toMatchObject({
       unitAmountCents: 0,
       source: 'typed',
-      note: 'Add miles per gallon to Minivan under What could we buy? to fill this in',
+      note: 'Add miles per gallon to Minivan on the Vehicles page to fill this in',
     })
   })
 

@@ -38,6 +38,7 @@ export const MORE_ITEMS: readonly NavItem[] = [
   { href: '/recurring', label: 'Recurring', icon: 'recurring' },
   { href: '/balances', label: 'Balances over time', icon: 'history' },
   { href: '/trips', label: 'Trips', icon: 'trips' },
+  { href: '/vehicles', label: 'Vehicles', icon: 'car' },
   { href: '/debts/equity', label: 'What could we buy?', icon: 'house' },
   { href: '/settings', label: 'Settings', icon: 'settings' },
 ]
@@ -59,6 +60,8 @@ const ICONS = {
   history: 'M3 3v18h18M7 15l4-4 3 3 6-7',
   // A suitcase.
   trips: 'M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 7h16v12H4zM8 7v12M16 7v12',
+  // A car from the side.
+  car: 'M3 16v-4l2-1 2-5h9l3 5 2 1v4h-2M9 16h6M5 16H3M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 11h14',
   // A house.
   house: 'M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6',
   // Three dots.

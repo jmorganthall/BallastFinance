@@ -585,7 +585,7 @@ principles, and they are non-negotiable.
   `docs/superpowers/specs/2026-11-28-trip-car-from-vehicle-design.md`;
   migration 0034). Miles per gallon lives on the vehicle, city and highway
   apart (`assets.city_mpg` / `highway_mpg`, null on a home, 1 to 200), typed
-  under What could we buy?. A trip stores `vehicle_id` and `car_seats`; the
+  on the Vehicles page. A trip stores `vehicle_id` and `car_seats`; the
   drive is priced at the vehicle's highway figure, or its city figure when
   only that is stated (`tripFuelEconomy`). A better figure on the vehicle
   reprices every open trip that drives it, in the same transaction. A trip
@@ -593,6 +593,18 @@ principles, and they are non-negotiable.
   `car_typed_mpg` until a vehicle is picked; removing a vehicle copies the
   figure it priced at onto its trips, so no fuel figure moves. A vehicle a
   trip drives cannot become a home.
+- **Vehicles have their own page, `/vehicles`** (asked for by the household on
+  Dec 27, 2026; not yet in the PRD). Each car with its loan and its trips, both
+  picked there: `vehiclesView` in `src/domain/vehicles.ts` through
+  `Engine.vehicles()`, over the links that already existed (`debts.asset_id`,
+  `trips.vehicle_id`) and with `assetEquity`'s figures, so nothing new is
+  stored and no figure differs from What could we buy?. A car loan's page
+  ("The vehicle") and a trip ("Pick its car") open it with `?loan=` or
+  `?trip=`. Vehicles are added and changed only here; What could we buy? adds
+  and changes homes and still shows both. A trip's car can be picked while it
+  is being worked out and not over (`canPickCar`); picked from here it keeps
+  the seats it had (`Engine.setTripVehicle`). A home or vehicle form lands
+  back on its page through `back` (`backFrom` in `actions.ts`).
 - **A trip is planned here, not only priced** (PRD §16, D22–D24, rev 37).
   `trip_days`, `trip_reservations` and `trip_tasks` are the module's own
   planning facts (migration 0012); every edit is a `trip_changed` event with
@@ -1296,7 +1308,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1380 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1462 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
