@@ -15,7 +15,6 @@ import {
   headCount,
   isUniversalPark,
   LIGHTNING_LANE_OTHER_DAYS,
-  LIGHTNING_LANE_PASS_NAMES,
   mustDoSentence,
   PARK_LABELS,
   PARK_PRIORITIES,
@@ -131,7 +130,6 @@ export default async function SettleParksPage({ params, searchParams }: { params
   const today = engine.today()
   const editable = !trip.retiredAt
   const days = view.comparison.filter((d) => d.date >= today)
-  const passName = window ? LIGHTNING_LANE_PASS_NAMES[window.pass] : 'Lightning Lane'
 
   return (
     <StayPut>
@@ -310,7 +308,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
               tripId={trip.id}
               priorities={priorities}
               reservations={view.reservations.filter((r) => r.date === d.date)}
-              passName={passName}
+              pass={window ? window.pass : 'multi_pass'}
               party={headCount(trip.travelers).guests}
               editable={editable}
               stay={stayOnNight(view.stays, d.date)}

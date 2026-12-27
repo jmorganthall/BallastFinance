@@ -433,7 +433,8 @@ import {
   compareParkDays,
   settleStatus,
   planGaps,
-  lockedPark,
+  lanedParks,
+  parksWithLanes,
   TRIP_PARKS,
   checkHops,
   dayParks,
@@ -4874,10 +4875,10 @@ export class Engine {
     // Going to a second park says the trip has Park Hopper, when nobody had said.
     if (hopper?.who === 'nobody') await this.sayParkHopper(tx, tripId, true)
     if (dayParks(after).join() !== dayParks(before).join()) {
-      // A Lightning Lane holds its day at its park: with one in each of two parks, either will do.
-      const reservations = await this.reservationsOf(tx, tripId)
-      const lock = lockedPark(after, reservations)
-      if (lock && !dayParks(after).includes(lock)) {
+      // A Lightning Lane holds its park on the day, each of them when there are several.
+      const lost = lanedParks(before.date, await this.reservationsOf(tx, tripId)).filter((p) => !dayParks(after).includes(p))
+      const lock = lost.find((p) => dayParks(before).includes(p))
+      if (lock) {
         throw new EngineError(`A Lightning Lane is booked at ${PARK_LABELS[lock]} on ${shortDate(before.date)}. Change or remove that reservation first.`)
       }
     }
@@ -5057,6 +5058,7 @@ export class Engine {
   }
 
   async addReservation(tripId: Id, input: Omit<TripReservation, 'id' | 'tripId'>): Promise<TripReservation> {
+    const hopper = input.kind === 'lightning_lane' ? await this.tripHopper(tripId) : null
     return this.db.transaction(async (tx) => {
       await this.tripForPlanning(tx, tripId)
       const r = tidyReservation(input)
@@ -5066,12 +5068,13 @@ export class Engine {
       if (!row) throw new EngineError('Could not add the reservation')
       const added = toReservation(row)
       await this.recordTripChange(tx, { trip_id: tripId, reservation_id: added.id, before: null, after: reservationEventShape(added) })
-      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId))
+      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId), { hopper })
       return added
     })
   }
 
   async updateReservation(tripId: Id, reservationId: Id, patch: Partial<Omit<TripReservation, 'id' | 'tripId'>>): Promise<void> {
+    const hopper = await this.tripHopper(tripId)
     await this.db.transaction(async (tx) => {
       await this.tripForPlanning(tx, tripId)
       const before = await this.reservationInTrip(tx, tripId, reservationId)
@@ -5081,7 +5084,7 @@ export class Engine {
       const { id: _id, tripId: _tripId, ...columns } = after
       await tx.update(tripReservationsTable).set(columns).where(eq(tripReservationsTable.id, reservationId))
       await this.recordTripChange(tx, { trip_id: tripId, reservation_id: reservationId, before: reservationEventShape(before), after: reservationEventShape(after) })
-      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId))
+      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId), { hopper, left: before.kind === 'lightning_lane' && before.park !== after.park ? { date: before.date, park: before.park } : null })
     })
   }
 
@@ -7402,19 +7405,24 @@ export class Engine {
   }
 
   /**
-   * A day with a Lightning Lane is at that Lightning Lane's park: each day
-   * that says otherwise is set to it, logged like any change of park.
-   * Returns the days changed.
+   * A day goes to every park it has a Lightning Lane at: each day missing
+   * one gets it, logged like any change of park. One in each of two parks
+   * says the trip has Park Hopper, when nobody had said. Returns the days
+   * changed.
    */
-  private async followLightningLanes(tx: Conn, trip: Trip): Promise<number> {
+  private async followLightningLanes(tx: Conn, trip: Trip, booked: { hopper: TripHopper | null; left?: { date: CivilDate; park: TripPark | null } | null } = { hopper: null }): Promise<number> {
     const reservations = await this.reservationsOf(tx, trip.id)
     let changed = 0
     for (const before of await this.daysOf(tx, trip.id)) {
-      const park = lockedPark(before, reservations)
-      if (!park || dayParks(before).includes(park)) continue
-      const after: TripDay = { ...before, park }
-      await tx.update(tripDaysTable).set({ park }).where(eq(tripDaysTable.id, before.id))
+      const keep = before.plan.parkChosen && trip.parkHopper !== false
+      const parks = parksWithLanes(before, lanedParks(before.date, reservations), keep, booked.left?.date === before.date ? booked.left.park : null)
+      const [park, ...alsoParks] = parks ?? []
+      if (!park) continue
+      const { alsoParks: _hops, restPlanned: _rest, ...plan } = before.plan
+      const after: TripDay = { ...before, park, plan: { ...plan, ...(alsoParks.length > 0 ? { alsoParks } : {}) } }
+      await tx.update(tripDaysTable).set({ park, plan: after.plan }).where(eq(tripDaysTable.id, before.id))
       await this.recordTripChange(tx, { trip_id: trip.id, day_id: before.id, before: dayEventShape(before), after: dayEventShape(after) })
+      if (alsoParks.length > 0 && booked.hopper?.who === 'nobody' && !booked.hopper.said) await this.sayParkHopper(tx, trip.id, true)
       changed += 1
     }
     if (changed > 0) {

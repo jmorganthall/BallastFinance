@@ -1204,8 +1204,12 @@ principles, and they are non-negotiable.
   reservation that names a theme park locks its day (`lockedPark`):
   `followLightningLanes` sets the day to that park when the reservation is
   written or the dates move, and `updateTripDay` refuses another park until
-  the reservation changes; with one in each of two parks the day's own
-  stands. `lightningLaneWindow` is the one answer to when booking opens: 7
+  the reservation changes. A day can hold several, each its own reservation
+  with its own park, pass (`LIGHTNING_LANE_PURCHASES`: Multi, Single or
+  Premier, kept in the name) and cost: every park with one is on the day
+  (`lanedParks`, `parksWithLanes`), the day stays held while any is left, and
+  two parks say the trip has Park Hopper. No mix is refused: a person records
+  what they bought. `lightningLaneWindow` is the one answer to when booking opens: 7
   days before check-in at the first Disney hotel of a locked-in trip, else 7
   days before the trip's first day at a Disney resort or on rented DVC
   points, else 3 days before the first park day (checked Dec 27, 2026). The
@@ -1489,7 +1493,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1533 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1535 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

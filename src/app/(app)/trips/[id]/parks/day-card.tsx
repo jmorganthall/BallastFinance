@@ -11,14 +11,17 @@ import {
   busynessStep,
   crowdWord,
   dayParksWords,
+  formatCents,
   hourWords,
   isDayOff,
   isThemePark,
   isUniversalPark,
+  LIGHTNING_LANE_PURCHASES,
   mayAddParks,
   ownWeather,
   PARK_LABELS,
   shortDate,
+  shortPassName,
   USUAL_CROWD_STEP,
   USUAL_PLACES,
   usualCrowd,
@@ -27,6 +30,7 @@ import {
   worseWords,
   type DayAdvice,
   type HopAdvice,
+  type LightningLanePurchase,
   type ParkDayComparison,
   type ParkOnDay,
   type ParkPick,
@@ -119,7 +123,7 @@ function BusySquare({ step }: { step: number }) {
 }
 
 /** One park on one day: the same row for every park, whoever runs it. */
-function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOnDay<TicketedPark>; day: ParkDayComparison; tripId: string; priorities: ParkPriorities; editable: boolean; canHop: boolean }) {
+function ParkRow({ on, lanes, day, tripId, priorities, editable, canHop }: { on: ParkOnDay<TicketedPark>; lanes: TripReservation[]; day: ParkDayComparison; tripId: string; priorities: ParkPriorities; editable: boolean; canHop: boolean }) {
   const mine = day.state === 'yours' || day.state === 'locked'
   const place = day.places.indexOf(on.park)
   const chosen = mine && place >= 0
@@ -147,6 +151,7 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
           {!on.hours ? ' · hours not known' : on.open ? ` · ${hourWords(on.hours.opens)} to ${hourWords(on.hours.closes)}` : ' · closed'}
           <OpenWeather on={on} />
         </p>
+        {lanes.length > 0 ? <p className="text-xs font-medium text-[var(--color-accent)]">Lightning Lane: {lanes.map((r) => shortPassName(r.name)).join(' and ')}</p> : null}
         {on.versus && on.versus.kind !== 'closed' && on.versus.kind !== 'enough' ? (
           <p className={fine}>
             <Verdict versus={on.versus} crowdsKnown={on.busyness !== null} />
@@ -154,7 +159,7 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
         ) : null}
       </div>
       <div className="ml-auto flex flex-wrap justify-end gap-2">
-        {editable && chosen && several && day.held !== 'locked' ? (
+        {editable && chosen && several && lanes.length === 0 && day.held !== 'locked' ? (
           <PickButton tripId={tripId} day={day} park={on.park} how="drop" label={`Take ${name} off ${dayName(day.date)}`}>
             <Icon name="remove" />
           </PickButton>
@@ -247,7 +252,7 @@ export function DayCard({
   tripId,
   priorities,
   reservations,
-  passName,
+  pass,
   party,
   editable,
   stay,
@@ -267,18 +272,21 @@ export function DayCard({
   /** The trip goes to Universal; otherwise its parks are folded away. */
   toUniversal: boolean
   reservations: TripReservation[]
-  passName: string
+  /** The pass the trip is priced with, offered first. */
+  pass: LightningLanePurchase
   party: number
   editable: boolean
 }) {
   const lanes = reservations.filter((r) => r.kind === 'lightning_lane')
   const others = reservations.filter((r) => r.kind !== 'lightning_lane')
+  // Offered first: the day's park that has none yet.
+  const laneNext = [...[...day.places, day.park].filter((p) => p !== null && isThemePark(p) && !lanes.some((r) => r.park === p)), ''][0]
   const first = day.places[0]
   // Somewhere to go on from: a Disney park the day already has.
   const canHop = mayAddParks(hopper) && day.state !== 'off' && first !== undefined && isThemePark(first)
   const mine = day.state === 'yours' || day.state === 'locked'
   const settled = day.proposed !== null && !day.undecided && day.proposed.park === day.current
-  const row = (on: ParkOnDay<TicketedPark>) => <ParkRow key={on.park} on={on} day={day} tripId={tripId} priorities={priorities} editable={editable} canHop={canHop} />
+  const row = (on: ParkOnDay<TicketedPark>) => <ParkRow key={on.park} on={on} lanes={lanes.filter((r) => r.park === on.park)} day={day} tripId={tripId} priorities={priorities} editable={editable} canHop={canHop} />
   return (
     <Card>
       <div id={`day-${day.dayId}`} className="flex items-start justify-between gap-4">
@@ -418,37 +426,47 @@ export function DayCard({
       ) : null}
 
       {lanes.map((r) => (
-        <div key={r.id} className="mt-2 flex flex-wrap items-center justify-between gap-x-4">
-          <p className={fine}>
-            {r.name}
+        <div key={r.id} className="mt-1 flex items-center justify-between gap-x-4">
+          <p className={`min-w-0 ${fine}`}>
+            {shortPassName(r.name)}
             {r.park ? `, ${PARK_LABELS[r.park]}` : ', no park named, so it holds nothing'}
+            {r.perPersonCents === null ? '' : ` · ${formatCents(r.perPersonCents)} a person`}
             {r.confirmation ? ` · #${r.confirmation}` : ''}
           </p>
           {editable ? (
-            <StayForm action={removeReservationHereAction}>
+            <StayForm action={removeReservationHereAction} className="shrink-0">
               <input type="hidden" name="trip_id" value={tripId} />
               <input type="hidden" name="reservation_id" value={r.id} />
-              <button type="submit" className={quiet}>
-                Not booked after all
+              <button type="submit" aria-label={`Remove ${r.name}`} className={quiet}>
+                Remove
               </button>
             </StayForm>
           ) : null}
         </div>
       ))}
 
-      {editable && day.state !== 'locked' && day.state !== 'off' ? (
+      {editable && day.state !== 'off' ? (
         <details className="mt-2">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">I booked Lightning Lane for this day</summary>
-          <StayForm action={bookedLightningLaneAction} className="mt-2 space-y-2">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">{lanes.length > 0 ? 'Add another Lightning Lane' : 'I booked Lightning Lane for this day'}</summary>
+          <StayForm key={lanes.length} action={bookedLightningLaneAction} className="group mt-2 space-y-2">
             <input type="hidden" name="trip_id" value={tripId} />
             <input type="hidden" name="day_id" value={day.dayId} />
             <input type="hidden" name="date" value={day.date} />
-            <input type="hidden" name="name" value={passName} />
             <input type="hidden" name="party" value={party} />
             <div className="grid grid-cols-2 gap-2">
               <label className={`block ${fine}`}>
+                Which pass
+                <select name="pass" defaultValue={pass} className={input}>
+                  {(['multi_pass', 'single_pass', 'premier'] as const).map((p) => (
+                    <option key={p} value={p}>
+                      {shortPassName(LIGHTNING_LANE_PURCHASES[p])}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={`block ${fine}`}>
                 Which park
-                <select name="park" defaultValue={day.park === null ? '' : day.park} required className={input}>
+                <select name="park" defaultValue={laneNext || ''} required className={input}>
                   <option value="" disabled>
                     Pick a park
                   </option>
@@ -459,13 +477,21 @@ export function DayCard({
                   ))}
                 </select>
               </label>
+              <label className={`col-span-2 hidden group-has-[option[value^=single]:checked]:block ${fine}`}>
+                Which ride (optional)
+                <input name="ride" className={input} />
+              </label>
+              <label className={`block ${fine}`}>
+                Cost per person (optional)
+                <input name="per_person" inputMode="decimal" className={input} />
+              </label>
               <label className={`block ${fine}`}>
                 Confirmation (optional)
                 <input name="confirmation" className={input} />
               </label>
             </div>
             <button type="submit" className={`${smallButton} min-h-11`}>
-              Hold this day at that park
+              Add it
             </button>
           </StayForm>
         </details>

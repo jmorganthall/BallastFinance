@@ -364,6 +364,19 @@ export const SETTLE_PARKS_KEY = 'settle_parks'
 
 export const LIGHTNING_LANE_PASS_NAMES = { multi_pass: 'Lightning Lane Multi Pass', premier: 'Lightning Lane Premier Pass' } as const
 
+/** What can be bought for a day. A day can hold several, each at its own park: Disney sells a Multi Pass at one and a Premier Pass at another (checked Dec 27, 2026). No mix is refused, because a person records what they bought. */
+export const LIGHTNING_LANE_PURCHASES = { ...LIGHTNING_LANE_PASS_NAMES, single_pass: 'Lightning Lane Single Pass' } as const
+export type LightningLanePurchase = keyof typeof LIGHTNING_LANE_PURCHASES
+
+/** The name a purchase is kept under: the pass, and for a Single Pass its ride. */
+export function purchaseName(pass: LightningLanePurchase, ride: string): string {
+  const name = LIGHTNING_LANE_PURCHASES[pass]
+  return pass === 'single_pass' && ride.trim() ? `${name}: ${ride.trim()}` : name
+}
+
+/** The same said beside a park, where "Lightning Lane" is already known. */
+export const shortPassName = (name: string): string => name.replace(/^Lightning Lane (?=\S)/, '')
+
 export interface LightningLaneWindow {
   opensOn: CivilDate
   /** 7 for a stay at a Disney resort (rented DVC points are one), 3 for everyone else. */
