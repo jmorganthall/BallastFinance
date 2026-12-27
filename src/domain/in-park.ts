@@ -27,7 +27,7 @@
 import { compareDates, todayIn, type CivilDate } from './dates'
 import { blendWeather, splitWeather, type BlendedWeather, type ParkHours, type ParkWeather } from './park-data'
 import { DESTINATIONS, tripStage, type Trip } from './trip'
-import { sortReservations, THEME_PARKS, type TripDay, type TripPark, type TripReservation } from './trip-plan'
+import { dayParks, sortReservations, THEME_PARKS, type TripDay, type TripPark, type TripReservation } from './trip-plan'
 
 export const WAIT_CURRENT_MINUTES = 15
 /** How far ahead of us a feed's clock may run before its posting is not taken as current. */
@@ -140,7 +140,8 @@ function boardNotice(groups: Record<WaitAge, LatestWait[]>): string {
 /** A day of the trip as the page's day picker lists it. */
 export interface InParkDay {
   date: CivilDate
-  park: TripPark
+  /** In order: more than one with Park Hopper. */
+  parks: TripPark[]
 }
 
 export interface InParkView {
@@ -151,8 +152,8 @@ export interface InParkView {
   today: CivilDate
   /** The day shown is today: anything else is a preview. */
   isToday: boolean
-  /** What the trip's day says it is: a park, a rest day, a travel day. */
-  planned: TripPark
+  /** What the trip's day says it is, in order: a park or, with Park Hopper, more; a rest day; a travel day. */
+  planned: TripPark[]
   /** The theme park shown; null means: the day has none and nobody has chosen one. */
   park: TripPark | null
   hours: ParkHours | null
@@ -177,13 +178,14 @@ export function inParkChoice(args: {
   today: CivilDate
   askedDate?: string
   askedPark?: string
-}): { date: CivilDate; planned: TripPark; park: TripPark | null } {
+}): { date: CivilDate; planned: TripPark[]; park: TripPark | null } {
   const within = (d: CivilDate) => compareDates(args.trip.startDate, d) <= 0 && compareDates(d, args.trip.endDate) <= 0
   const asked = args.askedDate && /^\d{4}-\d{2}-\d{2}$/.test(args.askedDate) && within(args.askedDate) ? args.askedDate : null
   const firstPark = args.days.find((d) => THEME_PARKS.includes(d.park))?.date ?? args.trip.startDate
   const date = asked ?? (within(args.today) ? args.today : firstPark)
-  const planned = args.days.find((d) => d.date === date)?.park ?? 'rest'
-  const park = THEME_PARKS.find((p) => p === args.askedPark) ?? (THEME_PARKS.includes(planned) ? planned : null)
+  const day = args.days.find((d) => d.date === date)
+  const planned: TripPark[] = day ? dayParks(day) : ['rest']
+  const park = THEME_PARKS.find((p) => p === args.askedPark) ?? planned.find((p) => THEME_PARKS.includes(p)) ?? null
   return { date, planned, park }
 }
 
@@ -220,6 +222,6 @@ export function inParkView(args: {
     // What is typical for a date does not go out of date; a forecast or an outlook does.
     weatherOld: weather !== null && weather.horizon !== 'normal' && isOld(weather.fetchedOn, today),
     reservations: sortReservations(args.reservations.filter((r) => r.date === date)),
-    days: days.map((d) => ({ date: d.date, park: d.park })),
+    days: days.map((d) => ({ date: d.date, parks: dayParks(d) })),
   }
 }
