@@ -17,6 +17,7 @@ const PATHS = {
   swap: 'M4 8h15l-4-4M20 16H5l4 4',
   check: 'm5 12.5 4.5 4.5L19 7.5',
   remove: 'M6 6l12 12M18 6 6 18',
+  consider: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18ZM12 7.5v5.5M12 16.5v.01',
 } as const
 
 export function Icon({ name, className = 'h-5 w-5' }: { name: keyof typeof PATHS; className?: string }) {
@@ -24,6 +25,18 @@ export function Icon({ name, className = 'h-5 w-5' }: { name: keyof typeof PATHS
     <svg aria-hidden="true" viewBox="0 0 24 24" className={`shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d={PATHS[name]} />
     </svg>
+  )
+}
+
+/** Beside a day of the list: a green check where the pick is what Ballast would do, amber where it is worth another look. */
+export function DaySign({ day }: { day: OnMyOwnDay }) {
+  if (day.sign === null) return null
+  const same = day.sign === 'same'
+  const words = same ? `You picked the same: ${day.yours}` : 'Not what I picked. Worth another look'
+  return (
+    <span role="img" aria-label={words} title={words} className={same ? 'text-[var(--color-ahead)]' : 'text-[var(--color-caution)]'}>
+      <Icon name={same ? 'check' : 'consider'} className="h-6 w-6" />
+    </span>
   )
 }
 

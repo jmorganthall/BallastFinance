@@ -32,7 +32,7 @@ import { applyParkDayPlanHereAction, saveParkPrioritiesAction, setTripParkHopper
 import { requireEngine } from '@/server/session'
 import { input, primaryButton, sectionTitle, smallButton } from '../../shared'
 import { DayCard, HopLine } from './day-card'
-import { DayControls, Icon, SwapLine } from './day-controls'
+import { DayControls, DaySign, SwapLine } from './day-controls'
 import { dayName } from './day-name'
 
 export const dynamic = 'force-dynamic'
@@ -234,29 +234,28 @@ export default async function SettleParksPage({ params, searchParams }: { params
             <p className={fine}>The whole trip on my own, before any of your picks. It stays put while you pick.</p>
             <ul className="mt-2 divide-y divide-[var(--color-line)] text-sm">
               {advice.onMyOwn.map((a) => (
-                <li key={a.dayId} className="flex flex-wrap gap-x-4 gap-y-1 py-2">
-                  <span className="w-20 shrink-0 text-[var(--color-ink-soft)]">{dayName(a.date)}</span>
-                  <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-4 gap-y-1">
-                    <span className="min-w-0 grow basis-48">
+                <li key={a.dayId} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-2 sm:grid-cols-[1.5rem_5rem_minmax(0,1fr)_auto]">
+                  <DaySign day={a} />
+                  <div className="col-start-2 sm:contents">
+                    <span className="block text-[var(--color-ink-soft)] sm:col-start-2">{dayName(a.date)}</span>
+                    <span className="block sm:col-start-3">
                       <span className="font-medium">{PARK_LABELS[a.park]}</span>
-                      <span className={`block ${fine}`}>{a.reasons.join(', ')}</span>
-                      {a.hop ? (
-                        <span className="mt-1 block text-xs">
-                          <HopLine hop={a.hop} />
-                        </span>
-                      ) : null}
+                      {a.yours && a.sign !== 'same' ? <span className="mt-1 block w-fit rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs font-medium">You: {a.yours}</span> : null}
                     </span>
-                  </span>
-                  {a.yours ? (
-                    <span className="flex w-full items-center justify-between gap-3">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs font-medium">
-                        <Icon name="check" className="h-4 w-4" />
-                        <span className="sr-only">You picked </span>
-                        {a.yours}
-                      </span>
-                      {a.date >= today ? <DayControls tripId={trip.id} day={a} held={a.held} editable={editable} /> : null}
-                    </span>
+                  </div>
+                  {a.yours && a.date >= today ? (
+                    <div className="col-start-3 row-start-1 sm:col-start-4 sm:row-span-2">
+                      <DayControls tripId={trip.id} day={a} held={a.held} editable={editable} />
+                    </div>
                   ) : null}
+                  <div className="col-span-2 col-start-2 sm:col-span-1 sm:col-start-3">
+                    <span className={`block ${fine}`}>{a.reasons.join(', ')}</span>
+                    {a.hop ? (
+                      <span className="mt-1 block text-xs">
+                        <HopLine hop={a.hop} />
+                      </span>
+                    ) : null}
+                  </div>
                 </li>
               ))}
             </ul>

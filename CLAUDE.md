@@ -1257,6 +1257,12 @@ principles, and they are non-negotiable.
   booking, a hotel at the other resort) is "Worth a look", the catch said.
   `swapDayParks` and `moveDayPark` write both days in one transaction. The
   icons are `parks/day-controls.tsx`, each named for a screen reader.
+- **One icon at the far left says how a day's pick compares** (asked for by
+  the household on Dec 27, 2026; not yet in the PRD). In "If I was planning
+  this trip" (`OnMyOwnDay.sign`): a green check where they picked the park
+  Ballast would, a hop besides or not, and nothing more is said; an amber
+  mark and "You: <pick>" where it differs and can still be changed; the pick
+  alone where the day is held or gone; nothing before a pick.
 - **A tap on the parks page saves without moving the page** (asked for by the
   household on Dec 27, 2026; not yet in the PRD). Its forms are `StayForm`
   inside `StayPut` (`src/components/stay-put.tsx`): the action answers with
