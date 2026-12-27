@@ -21,8 +21,8 @@
  * WHAT IS BOOKED. A Lightning Lane reservation that names a theme park ties
  * the family to that park that day, so the day is locked to it: kept and
  * planned around like a hand pick, whoever set the day (lockedPark). With
- * reservations in two parks on one day (a hop) the day's own park stands
- * when it is one of them, else the first booked that day.
+ * reservations in several parks on one day (a hop) the day goes to each of
+ * them (parksWithLanes) and counts as one park day.
  *
  * HOW MUCH EACH PARK MATTERS (ParkPriorities, per trip). "Skip" is never
  * proposed. "Must do" decides whether a park gets a day, never which: the
@@ -170,9 +170,29 @@ export function validateParkPriorities(priorities: ParkPriorities): void {
 
 // ---------------------------------------------------------------- what a Lightning Lane locks
 
+/** The Disney parks a day has a Lightning Lane at, each once: it can have one at several. */
+export function lanedParks(date: CivilDate, reservations: readonly TripReservation[]): ThemePark[] {
+  return [...new Set(sortReservations(reservations.filter((r) => r.kind === 'lightning_lane' && r.date === date)).flatMap((r) => (r.park && isThemePark(r.park) ? [r.park] : [])))]
+}
+
+/**
+ * Where a day goes once every park it has a Lightning Lane at is on it, or
+ * null when they all are. Parks already there stay when they are the
+ * person's own pick (`keep`) or another Lightning Lane is among them; else
+ * the booking says where the day is. `left` is a park a changed booking has
+ * just moved away from: it goes unless another booking is there.
+ */
+export function parksWithLanes(day: Pick<TripDay, 'park' | 'plan'>, laned: readonly ThemePark[], keep: boolean, left: TripPark | null = null): ThemePark[] | null {
+  const now = dayParks(day)
+  if (laned.every((p) => now.includes(p))) return null
+  const stays = keep || now.some((p) => laned.some((l) => l === p))
+  const kept = stays ? now.filter(isThemePark).filter((p) => p !== left || laned.includes(p)) : []
+  return [...kept, ...laned.filter((p) => !kept.includes(p))]
+}
+
 /** The park a day is locked to by its Lightning Lane, or null when none is booked that names a theme park. */
 export function lockedPark(day: Pick<TripDay, 'date' | 'park'> & { plan?: TripDay['plan'] }, reservations: readonly TripReservation[]): ThemePark | null {
-  const parks = sortReservations(reservations.filter((r) => r.kind === 'lightning_lane' && r.date === day.date)).flatMap((r) => (r.park && isThemePark(r.park) ? [r.park] : []))
+  const parks = lanedParks(day.date, reservations)
   return parks.find((p) => dayParks(day).includes(p)) ?? parks[0] ?? null
 }
 

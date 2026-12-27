@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../dates'
 import type { ParkHours, ParkWeather } from '../park-data'
-import { compareParkDays, DEFAULT_PARK_PRIORITIES, lockedPark, parkPrioritiesFrom, parkPrioritiesFromFields, planParkDays, worseWords, type ParkDayPlanInput, type ThemePark } from '../park-day-plan'
+import { compareParkDays, DEFAULT_PARK_PRIORITIES, lanedParks, lockedPark, parksWithLanes, parkPrioritiesFrom, parkPrioritiesFromFields, planParkDays, worseWords, type ParkDayPlanInput, type ThemePark } from '../park-day-plan'
 import { dataAlarm, mustDoSentence, planGaps, settleStatus } from '../park-settle'
 import type { VariantChoices } from '../trip'
 import { bookingTimeline, lightningLaneWindow, SETTLE_PARKS_KEY, taskHref, type CrowdLevel, type TripDay, type TripPark, type TripReservation } from '../trip-plan'
@@ -75,6 +75,14 @@ describe('a booked Lightning Lane holds its day', () => {
     expect(lockedPark(day(D[0], 'magic_kingdom'), hop)).toBe('magic_kingdom')
     expect(lockedPark(day(D[0]), [...hop].reverse())).toBe('epcot')
     expect(lockedPark(day(D[0]), [lane(D[0], null), lane(D[1], 'epcot'), lane(D[0], 'epcot', { kind: 'dining' })])).toBeNull()
+    // Every park with one is on the day; a pick stays only when kept, and a park the booking left goes.
+    expect(lanedParks(D[0], [...hop, lane(D[0], 'epcot')]).sort()).toEqual(['epcot', 'magic_kingdom'])
+    const studios = day(D[0], 'hollywood_studios')
+    expect(parksWithLanes(studios, ['hollywood_studios'], false)).toBeNull()
+    expect(parksWithLanes(studios, ['epcot', 'magic_kingdom'], false)).toEqual(['epcot', 'magic_kingdom'])
+    expect(parksWithLanes(studios, ['epcot'], true)).toEqual(['hollywood_studios', 'epcot'])
+    expect(parksWithLanes(studios, ['epcot'], true, 'hollywood_studios')).toEqual(['epcot'])
+    expect(parksWithLanes(day(D[0]), ['epcot'], true)).toEqual(['epcot'])
   })
 })
 

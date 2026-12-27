@@ -2031,25 +2031,30 @@ export async function setTripParkHopperAction(formData: FormData): Promise<strin
   return stayHere(done)
 }
 
-/** "It's booked" on the parks page: the day's Lightning Lane as an ordinary reservation, which holds the day at that park. */
+/** "It's booked" on the parks page: one Lightning Lane bought for the day, as an ordinary reservation that holds the day at its park. A day can have several. */
 export async function bookedLightningLaneAction(formData: FormData): Promise<string | null> {
   const { engine } = await requireEngine()
-  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const { parseAmountOrNull, purchaseName, THEME_PARKS, TripPlanError } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
   const date = String(formData.get('date') ?? '')
   const done = await tripRefusalOf(async () => {
     assertCivilDate(date)
     const park = THEME_PARKS.find((p) => p === formData.get('park'))
     if (!park) throw new TripPlanError('Pick the park the Lightning Lane is for.')
+    const pass = (['multi_pass', 'single_pass', 'premier'] as const).find((p) => p === formData.get('pass'))
+    if (!pass) throw new TripPlanError('Say which Lightning Lane it is: Multi Pass, Single Pass or Premier Pass.')
+    const typed = String(formData.get('per_person') ?? '').trim()
+    const perPersonCents = typed === '' ? null : parseAmountOrNull(typed)
+    if (typed !== '' && perPersonCents === null) throw new TripPlanError('Enter the cost per person as an amount, like 35.')
     await engine.addReservation(tripId, {
       date,
       time: null,
       kind: 'lightning_lane',
-      name: String(formData.get('name') ?? '') || 'Lightning Lane',
+      name: purchaseName(pass, String(formData.get('ride') ?? '')),
       park,
       confirmation: String(formData.get('confirmation') ?? '').trim() || null,
       party: Number(formData.get('party') ?? '1'),
-      perPersonCents: null,
+      perPersonCents,
       lineId: null,
       note: null,
     })
