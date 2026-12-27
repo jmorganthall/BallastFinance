@@ -420,6 +420,8 @@ import {
   normalsFromArchive,
   OPEN_METEO_SOURCE,
   OUTLOOK_SOURCE,
+  PARKY_SOURCE,
+  CROWD_PARKS,
   PARK_LABELS,
   THEMEPARKS_SOURCE,
   validateMonth,
@@ -438,13 +440,22 @@ import {
   settleStatus,
   planGaps,
   lockedPark,
+  TRIP_PARKS,
+  checkHops,
+  dayParks,
+  dayWithPick,
+  hopsWithoutHopper,
+  parkAdvice,
+  tripHopper,
+  type ParkPick,
+  type TripHopper,
   lightningLaneWindow,
   bookedStays,
   checkStays,
   movedEnds,
   parkDaysAsked,
   resolveResort,
-  universalDays,
+  goesToUniversal,
   UNIVERSAL_PARKS,
   UNIVERSAL_PARK_IDS,
   isUniversalPark,
@@ -552,6 +563,7 @@ import {
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
   fetchCrowdOutlook,
+  fetchParkyCrowds,
   fetchSubseasonal,
   fetchThemeParksChildren,
   fetchThemeParksHours,
@@ -767,7 +779,9 @@ export interface ParkDataArrived {
   /** The daily forecast alone. */
   weather: SourceArrived
   hours: SourceArrived
-  /** Queue-Times' forecast, park by park. */
+  /** Parky's forecast, all seven parks. */
+  forecast: SourceArrived
+  /** Queue-Times' forecast, Disney's parks. */
   outlook: SourceArrived
   /** Thrill Data's year, for the months past the outlook. */
   calendar: SourceArrived
@@ -4820,6 +4834,8 @@ export class Engine {
   }
 
   async updateTripDay(tripId: Id, dayId: Id, patch: Partial<{ park: TripPark; plan: Partial<TripDay['plan']> }>): Promise<void> {
+    // Asked only when a park is added: taking one off a day is always allowed.
+    const hopper = patch.plan?.alsoParks && patch.plan.alsoParks.length > 0 ? await this.tripHopper(tripId) : null
     await this.db.transaction(async (tx) => {
       await this.tripForPlanning(tx, tripId)
       const before = await this.dayInTrip(tx, tripId, dayId)
@@ -4831,15 +4847,18 @@ export class Engine {
           ropeDrop: patch.plan?.ropeDrop ?? before.plan.ropeDrop,
           parkChosen: patch.plan?.parkChosen ?? before.plan.parkChosen,
           // The plan's own rest day stands until the day is changed or handed back to the plan.
+          // A day handed back to the plan, or made something but a Disney park, goes on nowhere after it.
+          ...hopsAfter(before, patch),
           ...((patch.plan?.restPlanned ?? (before.plan.restPlanned && patch.park === undefined && patch.plan?.parkChosen === undefined)) ? { restPlanned: true } : {}),
         },
       }
       validateDayInputs(after)
-      if (after.park !== before.park) {
+      if (hopper) checkHops(after, hopper)
+      if (dayParks(after).join() !== dayParks(before).join()) {
         // A Lightning Lane holds its day at its park: with one in each of two parks, either will do.
         const reservations = await this.reservationsOf(tx, tripId)
         const lock = lockedPark(after, reservations)
-        if (lock && lock !== after.park) {
+        if (lock && !dayParks(after).includes(lock)) {
           throw new EngineError(`A Lightning Lane is booked at ${PARK_LABELS[lock]} on ${shortDate(before.date)}. Change or remove that reservation first.`)
         }
       }
@@ -4849,6 +4868,19 @@ export class Engine {
       await this.followLaidOutParkDays(tx, trip)
       await this.refreshTimeline(tx, trip, 'known')
     })
+  }
+
+  /** A tap on the parks page: this park and nothing else, this one after what the day has, or this one off the day. */
+  async pickDayPark(tripId: Id, dayId: Id, park: TripPark, how: ParkPick): Promise<void> {
+    const day = await this.dayInTrip(this.db, tripId, dayId)
+    await this.updateTripDay(tripId, dayId, dayWithPick(day, park, how))
+  }
+
+  /** Whether this trip has Park Hopper: priced on the trip, or what the household usually buys for the people going. */
+  async tripHopper(tripId: Id): Promise<TripHopper> {
+    const trip = await this.tripInHousehold(this.db, tripId)
+    const [people, addOns, variants] = await Promise.all([this.people(), this.tripAddOns(), this.variantsWithLines(tripId)])
+    return tripHopper({ travelers: trip.travelers, people, addOns, lines: planningVariant(trip, variants)?.lines ?? [] })
   }
 
   /**
@@ -4894,18 +4926,22 @@ export class Engine {
     const facts = await this.parkDayFacts(trip, days, busyness, weather)
     const { today, priorities = await this.parkPriorities(tripId), reservations = [], stays = [] } = facts
     const window = lightningLaneWindow(trip, planningVariant(trip, variants)?.choices ?? null, days, stays)
+    const hopper = await this.tripHopper(tripId)
+    const comparison = compareParkDays(facts)
+    const plan = planParkDays(facts)
     return {
       trip,
-      comparison: compareParkDays(facts),
-      plan: planParkDays(facts),
+      comparison,
+      plan,
+      advice: parkAdvice(facts, plan, comparison, hopper),
       priorities,
       reservations: [...reservations],
       window,
       status: settleStatus({ days, reservations, priorities, window, today }),
-      gaps: planGaps(facts),
+      gaps: [...hopsWithoutHopper(days, hopper), ...planGaps(facts)],
       stays: [...stays],
       parkDays: facts.parkDays ?? null,
-      universal: universalDays(days, stays, busyness, facts.hours),
+      universal: goesToUniversal(days, stays, reservations),
     }
   }
 
@@ -6781,7 +6817,7 @@ export class Engine {
       // The whole wait history, whatever the dates: read once for a page, however many months it draws.
       this.readOnce(this.alreadyRead.waits, destination, () => this.waitSources(destination)),
     ])
-    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE), measured, ...waits })
+    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === PARKY_SOURCE || l.source === OUTLOOK_SOURCE), measured, ...waits })
   }
 
   /** What each park measured over the past year, for the dates nothing forecasts. */
@@ -6943,6 +6979,19 @@ export class Engine {
 
     if (parts.includes('outlook')) {
       const before = done.notes.length
+      let forecast = 0
+      for (const park of CROWD_PARKS) {
+        try {
+          const got = await fetchParkyCrowds(park, fetchImpl)
+          if (got.reason) note(`Crowd forecast, ${PARK_LABELS[park]}: ${got.reason}`)
+          else forecast += await this.recordCrowdLevels(got.rows, { destination, source: PARKY_SOURCE, fetchedOn: today })
+        } catch (error) {
+          note(`Crowd forecast, ${PARK_LABELS[park]}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      done.outlook += forecast
+      await this.noteTry('forecast', forecast > 0, problemsSince(before))
+      const beforeOutlook = done.notes.length
       try {
         for (const park of await this.waitParks(fetchImpl, done.notes)) {
           try {
@@ -6956,7 +7005,7 @@ export class Engine {
       } catch (error) {
         note(`Crowd outlook: ${(error as Error).message}`)
       }
-      await this.noteTry('outlook', done.outlook > 0, problemsSince(before))
+      await this.noteTry('outlook', done.outlook > forecast, problemsSince(beforeOutlook))
     }
     return done
   }
@@ -6977,7 +7026,7 @@ export class Engine {
     }
     const w = parkWeatherTable
     const h = parkHoursTable
-    const [[weather], [hours], outlook, calendar, [waits], [past]] = await Promise.all([
+    const [[weather], [hours], forecast, outlook, calendar, [waits], [past]] = await Promise.all([
       this.db
         .select({ reaches: sql<string | null>`max(${w.date})::text`, fetchedOn: sql<string | null>`max(${w.fetchedOn})::text` })
         .from(w)
@@ -6986,6 +7035,7 @@ export class Engine {
         .select({ reaches: sql<string | null>`max(${h.date})::text`, fetchedOn: sql<string | null>`max(${h.fetchedOn})::text` })
         .from(h)
         .where(eq(h.destination, destination)),
+      newest(PARKY_SOURCE),
       newest(OUTLOOK_SOURCE),
       newest('thrill_data'),
       this.db.select({ latest: sql<string | null>`max(${waitObservationsTable.observedAt})`, postings: count() }).from(waitObservationsTable),
@@ -6999,6 +7049,7 @@ export class Engine {
       calendarProblem: tried?.problem ? tried : null,
       weather: { reaches: weather?.reaches ?? null, fetchedOn: weather?.fetchedOn ?? null },
       hours: { reaches: hours?.reaches ?? null, fetchedOn: hours?.fetchedOn ?? null },
+      forecast,
       outlook,
       past: { from: past?.from ?? null, to: past?.to ?? null, parks: past?.parks ?? 0 },
       calendar,
@@ -7017,10 +7068,11 @@ export class Engine {
       const [row] = await this.db.select({ reaches: sql<string | null>`max(${reaches})::text`, arrivedOn: sql<string | null>`max(${arrivedOn})::text` }).from(table)
       return { reaches: row?.reaches ?? null, arrivedOn: row?.arrivedOn ?? null }
     }
-    const [arrived, triedWeather, triedHours, triedOutlook, triedRates, triedPoints, rates, points, ratesOn, pointsOn, dvcOn, dvcRun, [dvcAnswer], crowdTry] = await Promise.all([
+    const [arrived, triedWeather, triedHours, triedForecast, triedOutlook, triedRates, triedPoints, rates, points, ratesOn, pointsOn, dvcOn, dvcRun, [dvcAnswer], crowdTry] = await Promise.all([
       this.parkDataArrived(),
       this.sourceTry('weather'),
       this.sourceTry('hours'),
+      this.sourceTry('forecast'),
       this.sourceTry('outlook'),
       this.sourceTry('rates'),
       this.sourceTry('points'),
@@ -7044,6 +7096,7 @@ export class Engine {
     return [
       row('weather', arrived.weather.reaches, { on: parks, arrivedOn: arrived.weather.fetchedOn, tried: triedWeather }),
       row('hours', arrived.hours.reaches, { on: parks, arrivedOn: arrived.hours.fetchedOn, tried: triedHours }),
+      row('forecast', arrived.forecast.reaches, { on: parks, arrivedOn: arrived.forecast.fetchedOn, tried: triedForecast }),
       row('outlook', arrived.outlook.reaches, { on: parks, arrivedOn: arrived.outlook.fetchedOn, tried: triedOutlook }),
       row('past', arrived.past.to, { on: parks, arrivedOn: arrived.past.to, tried: null }),
       row('calendar', arrived.calendar.reaches, {
@@ -7361,7 +7414,7 @@ export class Engine {
     let changed = 0
     for (const before of await this.daysOf(tx, trip.id)) {
       const park = lockedPark(before, reservations)
-      if (!park || park === before.park) continue
+      if (!park || dayParks(before).includes(park)) continue
       const after: TripDay = { ...before, park }
       await tx.update(tripDaysTable).set({ park }).where(eq(tripDaysTable.id, before.id))
       await this.recordTripChange(tx, { trip_id: trip.id, day_id: before.id, before: dayEventShape(before), after: dayEventShape(after) })
@@ -8600,14 +8653,24 @@ function tidyReservation(r: Omit<TripReservation, 'id' | 'tripId'>): Omit<TripRe
   }
 }
 
+/** What a day goes on to once changed: what was asked for, else what it had, while that still makes sense. */
+function hopsAfter(before: TripDay, patch: Partial<{ park: TripPark; plan: Partial<TripDay['plan']> }>): Pick<TripDay['plan'], 'alsoParks'> {
+  const park = patch.park ?? before.park
+  const kept = patch.plan?.parkChosen === false || !isThemePark(park) ? [] : (before.plan.alsoParks ?? []).filter((p) => p !== park)
+  const also = patch.plan?.alsoParks ?? kept
+  return also.length > 0 ? { alsoParks: also } : {}
+}
+
 function toTripDay(r: typeof tripDaysTable.$inferSelect): TripDay {
   const plan = (r.plan as Partial<TripDay['plan']> | null) ?? {}
+  const listed: unknown = plan.alsoParks
+  const also = Array.isArray(listed) ? TRIP_PARKS.filter((p) => listed.includes(p)).sort((a, b) => listed.indexOf(a) - listed.indexOf(b)) : []
   return {
     id: r.id,
     tripId: r.tripId,
     date: r.date as CivilDate,
     park: r.park,
-    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.restPlanned === true ? { restPlanned: true } : {}) },
+    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.restPlanned === true ? { restPlanned: true } : {}), ...(also.length > 0 ? { alsoParks: also } : {}) },
     sort: r.sort,
   }
 }

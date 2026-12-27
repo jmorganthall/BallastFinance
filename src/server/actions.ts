@@ -1944,7 +1944,8 @@ export async function pickParkAction(formData: FormData): Promise<void> {
   const done = await tripRefusalOf(async () => {
     const park = TRIP_PARKS.find((p) => p === formData.get('park'))
     if (!park) throw new TripPlanError('Pick a park, or what the day is instead.')
-    await engine.updateTripDay(tripId, dayId, { park, plan: { parkChosen: true } })
+    const how = (['only', 'then', 'drop'] as const).find((h) => h === formData.get('how')) ?? 'only'
+    await engine.pickDayPark(tripId, dayId, park, how)
   })
   backToParks(tripId, done.message, `#day-${dayId}`)
 }

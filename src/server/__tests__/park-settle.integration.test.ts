@@ -10,7 +10,7 @@ import { and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
-import { DEFAULT_PARK_PRIORITIES, SETTLE_PARKS_KEY } from '@/domain'
+import { dayParks, DEFAULT_PARK_PRIORITIES, SETTLE_PARKS_KEY } from '@/domain'
 import { Engine, EngineError } from '@/server/engine'
 
 const url = process.env.DATABASE_URL
@@ -106,5 +106,31 @@ describeDb('settling the parks', () => {
     await expect(other.parkPriorities(tripId)).rejects.toThrow(EngineError)
     await expect(other.setParkPriorities(tripId, DEFAULT_PARK_PRIORITIES)).rejects.toThrow(EngineError)
     await db.delete(schema.households).where(eq(schema.households.id, neighbour!.id))
+  })
+
+  it('with Park Hopper a day holds more than one park; without it the second is refused, and handing the day back clears it', async () => {
+    const trip = await engine.createTrip({ name: 'Hopping', startDate: '2027-04-07', endDate: '2027-04-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
+    const day = async () => (await engine.listTripDays(trip.id)).find((d) => d.date === '2027-04-08')!
+    const { id } = await day()
+    await engine.pickDayPark(trip.id, id, 'epcot', 'only')
+    await expect(engine.pickDayPark(trip.id, id, 'magic_kingdom', 'then')).rejects.toThrow(/needs Park Hopper/)
+    await engine.setTripAddOns({ ...(await engine.tripAddOns()), parkHopper: 'everyone' })
+    await engine.pickDayPark(trip.id, id, 'magic_kingdom', 'then')
+    expect(dayParks(await day())).toEqual(['epcot', 'magic_kingdom'])
+    // Notes keep both parks; a Lightning Lane at the second is happy where it is.
+    await engine.updateTripDay(trip.id, id, { plan: { notes: 'Fireworks' } })
+    const booked = await engine.addReservation(trip.id, lane('2027-04-08', 'magic_kingdom'))
+    expect(dayParks(await day())).toEqual(['epcot', 'magic_kingdom'])
+    await expect(engine.pickDayPark(trip.id, id, 'magic_kingdom', 'drop')).rejects.toThrow(/Lightning Lane is booked at Magic Kingdom/)
+    const view = (await engine.parkSettleView(trip.id))!
+    expect(view.advice).toMatchObject({ picked: 1, hopper: { who: 'everyone' } })
+    expect(view.advice.onMyOwn.find((a) => a.dayId === id)?.yours).toBe('EPCOT, then Magic Kingdom')
+    await engine.setTripAddOns({ ...(await engine.tripAddOns()), parkHopper: 'nobody' })
+    expect((await engine.parkSettleView(trip.id))!.gaps[0]).toMatch(/no longer has Park Hopper/)
+    // A booking holds the day; once it is gone the day can be handed back.
+    await expect(engine.updateTripDay(trip.id, id, { plan: { parkChosen: false } })).rejects.toThrow(/Lightning Lane is booked/)
+    await engine.removeReservation(trip.id, booked.id)
+    await engine.updateTripDay(trip.id, id, { plan: { parkChosen: false } })
+    expect((await day()).plan.alsoParks).toBeUndefined()
   })
 })

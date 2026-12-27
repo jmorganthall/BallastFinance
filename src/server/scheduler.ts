@@ -240,7 +240,7 @@ async function catchUpParkData(): Promise<void> {
   }
   if (parkDataFetchEnabled()) {
     const on = (cronValue: string) => cronValue.trim().toLowerCase() !== 'off'
-    if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today)) await each('weather and outlook', refreshParkWeather)
+    if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today || have.forecast.fetchedOn !== today)) await each('weather and outlook', refreshParkWeather)
     if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await each('hours', refreshParkHours)
     if (on(WAIT_POLL_CRON)) await each('waits', pollWaits)
   }

@@ -104,6 +104,8 @@ export interface DayPlanNotes {
   parkChosen: boolean
   /** A rest day the park plan set: settled, and still the plan's to move. Absent means no. */
   restPlanned?: boolean
+  /** With Park Hopper: the parks gone on to after the day's first, in order. Absent means none. Read through dayParks. */
+  alsoParks?: readonly TripPark[]
 }
 
 export interface TripDay {
@@ -114,6 +116,14 @@ export interface TripDay {
   plan: DayPlanNotes
   sort: number
 }
+
+/** Everywhere a day goes, in order: its park, then any it goes on to with Park Hopper. */
+export function dayParks(day: Pick<TripDay, 'park'> & { plan?: Pick<DayPlanNotes, 'alsoParks'> }): TripPark[] {
+  return [day.park, ...(day.plan?.alsoParks ?? [])]
+}
+
+/** "Magic Kingdom, then EPCOT". */
+export const dayParksWords = (parks: readonly TripPark[]): string => parks.map((p) => PARK_LABELS[p]).join(', then ')
 
 export type ReservationKind = 'dining' | 'lightning_lane' | 'experience' | 'flight' | 'lodging' | 'transport' | 'other'
 
@@ -216,6 +226,8 @@ export function validateDayInputs(day: Pick<TripDay, 'park' | 'plan'>): void {
   if (typeof day.plan.notes !== 'string' || typeof day.plan.ropeDrop !== 'boolean' || typeof day.plan.parkChosen !== 'boolean') {
     throw new TripPlanError('The day plan is notes, a rope-drop choice and whether you picked the park yourself.')
   }
+  const parks = dayParks(day)
+  if (!parks.every((p) => TRIP_PARKS.includes(p)) || new Set(parks).size !== parks.length) throw new TripPlanError('Each park goes on a day once.')
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -701,6 +713,8 @@ export interface DayView {
   date: CivilDate
   day: TripDay | null
   park: TripPark
+  /** Everywhere the day goes, in order (dayParks). */
+  places: TripPark[]
   /** How busy the day's park is, or the resort as a whole on a day with no park, with where the figure came from (D28). */
   level: Busyness | null
   /** The resort as a whole, to the nearest whole level, for a day whose own park has no figure. */
@@ -755,6 +769,7 @@ export function dayPlan(
       date,
       day,
       park,
+      places: day ? dayParks(day) : [park],
       level: own,
       resortLevel: whole === null ? null : Math.round(whole),
       quietest,

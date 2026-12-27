@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { crowdReadProblem, dataHeadline, nextTry, sourceHealth, type SourceFacts } from '../data-health'
+import { crowdReadProblem, dataHeadline, nextTry, sourceHealth, type SourceFacts, type SourceState } from '../data-health'
 
 const TODAY = '2026-12-27'
 const facts = (over: Partial<SourceFacts> = {}): SourceFacts => ({ on: true, arrivedOn: TODAY, tried: null, everyDays: 1, ...over })
@@ -34,10 +34,13 @@ describe('how a source is doing', () => {
   })
 
   it('the headline counts only what is switched on', () => {
-    expect(dataHeadline([{ name: 'Weather', state: 'current' }, { name: 'Points', state: 'off' }])).toMatchObject({ ok: true, title: 'Everything is up to date' })
-    const some = dataHeadline([{ name: 'Weather', state: 'current' }, { name: 'Crowds', state: 'failed' }])
+    const row = (key: 'weather' | 'forecast' | 'points' | 'calendar', state: SourceState) => ({ key, health: { state, goodOn: null, problem: null, triedOn: null } })
+    expect(dataHeadline([row('weather', 'current'), row('points', 'off')])).toMatchObject({ ok: true, title: 'Everything is up to date' })
+    const some = dataHeadline([row('weather', 'current'), row('forecast', 'failed')])
     expect(some).toMatchObject({ ok: false, title: '1 of 2 sources are up to date' })
-    expect(some.detail).toContain('Crowds (not answering)')
+    expect(some.detail).toContain('Crowds for the next 30 days (not answering)')
+    // A backup changes no figure, so it is no alarm.
+    expect(dataHeadline([row('weather', 'current'), row('calendar', 'failed')]).ok).toBe(true)
   })
 })
 

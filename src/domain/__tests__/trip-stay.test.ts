@@ -5,10 +5,11 @@
 
 import { describe, expect, it } from 'vitest'
 import type { ParkHours, ParkWeather } from '../park-data'
-import { compareParkDays, DEFAULT_PARK_PRIORITIES, planParkDays, type ParkPriorities, type ThemePark } from '../park-day-plan'
-import { parkDaysAsked, settledDays, universalDays } from '../park-settle'
+import { planOnMyOwn } from '../park-advice'
+import { compareParkDays, DEFAULT_PARK_PRIORITIES, planParkDays, ticketedPark, type ParkPriorities, type ThemePark } from '../park-day-plan'
+import { goesToUniversal, parkDaysAsked, settledDays } from '../park-settle'
 import type { VariantChoices } from '../trip'
-import { laidOutParkDays, lightningLaneWindow, movedEnds, UNIVERSAL_PARKS, type CrowdLevel, type TripDay, type TripPark } from '../trip-plan'
+import { laidOutParkDays, lightningLaneWindow, movedEnds, UNIVERSAL_PARKS, type CrowdLevel, type TripDay, type TripPark, type TripReservation } from '../trip-plan'
 import { checkStays, nightsWithoutAStay, stayOnNight, type TripStay } from '../trip-stay'
 
 const TODAY = '2026-12-27'
@@ -128,9 +129,35 @@ describe('planning the days around the stays and the park days wanted', () => {
     expect(parkDaysAsked({ lockedOn: null, parkDaysWanted: 6 }, { parkDaysMax: 4 })).toBe(6)
   })
 
-  it("Universal's parks are offered around its night, never with a Disney crowd level", () => {
-    const got = universalDays(DAYS, STAYS, { crowdLevels: [...crowdLevels, level(3, 'other', 9), level(3, 'epic_universe', 7)] })
-    expect(got.map((d) => d.date)).toEqual(['2027-01-02', '2027-01-03'])
-    expect(got[1]!.parks.map((p) => p.busyness)).toEqual([null, null, 7])
+  it("every day has Universal's parks beside Disney's, never with a Disney crowd level", () => {
+    const got = compareParkDays({ ...base, busyness: { crowdLevels: [...crowdLevels, level(3, 'other', 9), level(3, 'epic_universe', 7)] } })
+    expect(got.every((d) => d.parks.length === 4 && d.universal.length === 3)).toBe(true)
+    expect(got[2]!.universal.map((p) => p.busyness)).toEqual([null, null, 7])
+    expect(goesToUniversal(DAYS, STAYS, [])).toBe(true)
+    expect(goesToUniversal(DAYS, STAYS.slice(2), [])).toBe(false)
+  })
+})
+
+describe('Universal tickets already booked', () => {
+  const booked = (n: number, over: Partial<TripReservation> = {}): TripReservation => ({ id: 'r', tripId: 't', date: `2027-01-0${n}`, time: null, kind: 'experience', name: 'Epic Universe tickets + Express Pass', park: 'other', confirmation: null, party: 2, perPersonCents: null, lineId: null, note: null, ...over })
+  const levels = { crowdLevels: [...crowdLevels, level(2, 'epic_universe', 3), level(3, 'epic_universe', 8)] }
+  const only: ParkPriorities = { ...DEFAULT_PARK_PRIORITIES, universal_studios: 'skip', islands_of_adventure: 'skip' }
+
+  it('names the park by where it is or by its name, and a table is not a ticket', () => {
+    expect(ticketedPark('2027-01-03', [booked(3)])).toBe('epic_universe')
+    expect(ticketedPark('2027-01-03', [booked(3, { name: 'Two-day ticket', park: 'universal_studios' })])).toBe('universal_studios')
+    expect(ticketedPark('2027-01-03', [booked(3, { kind: 'dining' })])).toBeNull()
+    expect(ticketedPark('2027-01-02', [booked(3)])).toBeNull()
+  })
+
+  it('that day goes there, and no other day is offered the same park, picked or not', () => {
+    for (const third of [day(3), day(3, 'epic_universe', { parkChosen: true })]) {
+      const input = { ...base, days: DAYS.map((d) => (d.id === 'd3' ? third : d)), busyness: levels, priorities: only, reservations: [booked(3)] }
+      const plan = planParkDays(input)
+      expect(plan.assignments.find((a) => a.dayId === 'd2')).toMatchObject({ park: 'citywalk', reasons: ['you have Epic Universe on Jan 3', 'you sleep at Stella Nova', 'no ticket needed'] })
+      if (!third.plan.parkChosen) expect(plan.assignments.find((a) => a.dayId === 'd3')).toMatchObject({ park: 'epic_universe' })
+      // Bought tickets are not a pick, so the plan on its own keeps them.
+      expect(byDay(planOnMyOwn(input))).toMatchObject({ 2: 'citywalk', 3: 'epic_universe' })
+    }
   })
 })

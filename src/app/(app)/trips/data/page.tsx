@@ -136,7 +136,7 @@ export default async function TripsDataPage({
   ])
   const run = crowdRun()
   const running = run !== null && run.finishedAt === null
-  const headline = dataHeadline(sources.map((s) => ({ name: DATA_SOURCES[s.key].name, state: s.health.state })))
+  const headline = dataHeadline(sources)
   const moved = swingSummary(swings)
   const stayChoices = stays.includes(stayKey(shape.stay)) ? stays : [...stays, stayKey(shape.stay)]
   const row = (key: DataSourceKey) => {
@@ -225,12 +225,12 @@ export default async function TripsDataPage({
         <ul className="divide-y divide-[var(--color-line)]">
           <Source {...row('weather')} />
           <Source {...row('hours')} />
-          <Source {...row('outlook')}>
-            <p>{queueTimes}. It does not forecast Universal&apos;s parks, so those go by the same weekday last year.</p>
+          <Source {...row('forecast')}>
+            <p>Every Disney and Universal park. On any one day every park&apos;s number comes from the same place, so the parks can be compared.</p>
           </Source>
-          <Source {...row('past')}>
+          <Source {...row('past')} reach={arrived.past.from && arrived.past.to ? `Days kept ${humanDate(arrived.past.from)} to ${humanDate(arrived.past.to)}` : null}>
             <p>
-              How busy each park turned out to be, at {arrived.past.parks} of 7 parks. Days no one forecasts go by the same weekday here. {queueTimes}.
+              How busy each park turned out to be, at {arrived.past.parks} of 7 parks. Past the 30 days, a day goes by the same weekday here (around Easter, the same day around last Easter). {queueTimes}.
             </p>
             {run !== null && !running ? (
               <ul className="text-[var(--color-ink-soft)]">
@@ -240,7 +240,6 @@ export default async function TripsDataPage({
               </ul>
             ) : null}
           </Source>
-          <Source {...row('calendar')} />
           <Source {...row('waits')} reach={arrived.waits.latest ? `Newest ${moment(arrived.waits.latest)}` : null}>
             <p>
               {arrived.waits.postings.toLocaleString('en-US')} kept, to learn how busy a day usually is. {queueTimes}.
@@ -295,6 +294,19 @@ export default async function TripsDataPage({
           <Source {...row('dvc')}>
             <DvcDetail engine={engine} householdId={viewer.householdId} />
           </Source>
+        </ul>
+      </Card>
+
+      <h2 id="backups" className={sectionTitle}>
+        Backups
+      </h2>
+      <p className="mb-2 text-sm text-[var(--color-ink-soft)]">Used for a day only when neither crowd source above has it, so one of these not answering changes nothing you see.</p>
+      <Card className="overflow-hidden !p-0">
+        <ul className="divide-y divide-[var(--color-line)]">
+          <Source {...row('outlook')}>
+            <p>{queueTimes}.</p>
+          </Source>
+          <Source {...row('calendar')} />
         </ul>
       </Card>
       <p className="mt-3 text-xs text-[var(--color-ink-soft)]">

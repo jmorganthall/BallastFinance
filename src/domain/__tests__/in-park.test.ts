@@ -130,17 +130,17 @@ const days = [day('2027-01-11', 'travel'), day('2027-01-12', 'epcot'), day('2027
 
 describe('which day and park', () => {
   it("is today and its park while the trip is on, and outside it a preview of the first park day", () => {
-    expect(inParkChoice({ trip, days, today: '2027-01-13' })).toEqual({ date: '2027-01-13', planned: 'magic_kingdom', park: 'magic_kingdom' })
+    expect(inParkChoice({ trip, days, today: '2027-01-13' })).toEqual({ date: '2027-01-13', planned: ['magic_kingdom'], park: 'magic_kingdom' })
     for (const today of ['2026-12-26', '2027-02-01']) expect(inParkChoice({ trip, days, today }).date).toBe('2027-01-12')
   })
 
   it('takes a day of the trip and a theme park that were asked for, and nothing else', () => {
-    expect(inParkChoice({ trip, days, today: '2027-01-12', askedDate: '2027-01-13', askedPark: 'animal_kingdom' })).toEqual({ date: '2027-01-13', planned: 'magic_kingdom', park: 'animal_kingdom' })
-    expect(inParkChoice({ trip, days, today: '2027-01-12', askedDate: '2027-03-01', askedPark: 'travel' })).toEqual({ date: '2027-01-12', planned: 'epcot', park: 'epcot' })
+    expect(inParkChoice({ trip, days, today: '2027-01-12', askedDate: '2027-01-13', askedPark: 'animal_kingdom' })).toEqual({ date: '2027-01-13', planned: ['magic_kingdom'], park: 'animal_kingdom' })
+    expect(inParkChoice({ trip, days, today: '2027-01-12', askedDate: '2027-03-01', askedPark: 'travel' })).toEqual({ date: '2027-01-12', planned: ['epcot'], park: 'epcot' })
   })
 
   it('has no park on a travel day until one is picked', () => {
-    expect(inParkChoice({ trip, days, today: '2027-01-11' })).toEqual({ date: '2027-01-11', planned: 'travel', park: null })
+    expect(inParkChoice({ trip, days, today: '2027-01-11' })).toEqual({ date: '2027-01-11', planned: ['travel'], park: null })
   })
 
   it("the trip is on by the parks' clock, not the household's, and never once put away", () => {

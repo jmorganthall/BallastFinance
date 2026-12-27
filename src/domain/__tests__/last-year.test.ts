@@ -35,13 +35,14 @@ describe('the same weekday last year', () => {
     expect(sameDayLastYear(measured, '2027-09-10', 'epic_universe')?.level).toBe(3)
   })
 
-  it('stands in only where nothing else knows, and never lends a park of one resort to the other', () => {
+  it('stands in when it knows more of the parks than anything else, and never lends a park of one resort to the other', () => {
     const measured = measuredLevels([row('2026-03-13', 'epcot', 9), row('2026-03-13', 'universal_studios', 4)])
     const on = (park: TripPark, crowdLevels: CrowdLevel[] = []) => busynessFor({ date: '2027-03-12', park, crowdLevels, measured })
     expect(on('epcot')).toMatchObject({ level: 9, source: 'last_year' })
-    expect(on('epcot', [row('2027-03-12', 'epcot', 3)])).toMatchObject({ level: 3, source: 'outlook' })
+    expect(on('epcot', [row('2027-03-12', 'epcot', 3)])).toMatchObject({ level: 9, source: 'last_year' })
+    expect(on('epcot', [row('2027-03-12', 'epcot', 3, { source: 'typed' })])).toMatchObject({ level: 3, source: 'typed' })
     expect(on('other')).toMatchObject({ level: 9, source: 'last_year' })
-    expect(on('other', [row('2027-03-12', 'other', 2, { source: 'thrill_data' })])).toMatchObject({ level: 2, source: 'crowd_level' })
+    expect(on('other', [row('2027-03-12', 'other', 2, { source: 'thrill_data' })])).toMatchObject({ level: 9, source: 'last_year' })
     expect(on('universal_studios')?.level).toBe(4)
     expect(on('epic_universe')?.level).toBe(4)
     expect(on('magic_kingdom')).toBeNull()

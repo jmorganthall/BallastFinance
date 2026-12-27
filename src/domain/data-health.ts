@@ -22,7 +22,7 @@ export interface SourceTry {
 }
 
 /** The sources whose tries are kept; the DVC pull and the crowd calendar keep their own. */
-export type TriedSource = 'weather' | 'hours' | 'outlook' | 'rates' | 'points'
+export type TriedSource = 'weather' | 'hours' | 'forecast' | 'outlook' | 'rates' | 'points'
 
 /** The try to keep after asking today; a failed one remembers the last day that worked. */
 export function nextTry(before: SourceTry | null, on: CivilDate, answered: boolean, problem: string | null): SourceTry {
@@ -82,8 +82,9 @@ export function inTrouble(state: SourceState): boolean {
   return state !== 'current' && state !== 'off'
 }
 
-/** The page's one-line answer: is the data fresh, and is anything broken? */
-export function dataHeadline(sources: readonly { name: string; state: SourceState }[]): { ok: boolean; title: string; detail: string } {
+/** The page's one-line answer: is the data fresh, and is anything broken? A backup does not count. */
+export function dataHeadline(rows: readonly Pick<DataSourceRow, 'key' | 'health'>[]): { ok: boolean; title: string; detail: string } {
+  const sources = rows.filter((r) => !BACKUP_SOURCES.includes(r.key)).map((r) => ({ name: DATA_SOURCES[r.key].name, state: r.health.state }))
   const on = sources.filter((s) => s.state !== 'off')
   const trouble = on.filter((s) => inTrouble(s.state))
   if (on.length === 0) return { ok: true, title: 'Nothing is being collected', detail: 'Every source below is switched off.' }
@@ -120,20 +121,28 @@ export function crowdReadProblem(read: readonly ParsedCrowdLevel[], kept: readon
 
 // ---------------------------------------------------------------- the sources, as Data collection lists them
 
-export type DataSourceKey = 'weather' | 'hours' | 'outlook' | 'past' | 'calendar' | 'waits' | 'rates' | 'points' | 'dvc'
+export type DataSourceKey = 'weather' | 'hours' | 'forecast' | 'outlook' | 'past' | 'calendar' | 'waits' | 'rates' | 'points' | 'dvc'
 
 /** What each source is for, how often it is asked, and what Ballast goes by while it is not answering. */
 export const DATA_SOURCES: Record<DataSourceKey, { name: string; from: string; everyDays: number; when: string; meanwhile: string }> = {
   weather: { name: 'Weather', from: 'Open-Meteo', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, a day shows the last forecast with its date, then what is typical.' },
   hours: { name: 'Park hours', from: 'ThemeParks.wiki', everyDays: 1, when: 'every night, as far ahead as they are posted', meanwhile: 'Until it answers, the hours already saved stay.' },
-  outlook: { name: 'Crowds for the next few months', from: 'Queue-Times', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, the levels already saved stay, and other days go by the same weekday last year.' },
-  past: { name: "Last year's crowds", from: 'Queue-Times', everyDays: 7, when: 'every night, for whatever is new', meanwhile: 'Until it answers, the days already saved stay.' },
-  calendar: { name: 'Crowds further out', from: 'Thrill Data', everyDays: 7, when: 'every Sunday, for the next twelve months', meanwhile: 'Until it answers, those days go by the last levels saved, or the same weekday last year.' },
+  forecast: { name: 'Crowds for the next 30 days', from: 'Parky', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, the last forecast stays, and the days past it go by the same weekday last year.' },
+  past: { name: 'Crowds after that, from last year', from: 'Queue-Times', everyDays: 7, when: 'every night, for whatever is new', meanwhile: 'Until it answers, the days already saved stay.' },
   waits: { name: 'Ride waits', from: 'Queue-Times', everyDays: 1, when: 'every half hour while parks are open, every five minutes during a trip', meanwhile: 'Until it answers, In the park marks every wait as old.' },
   rates: { name: 'Hotel prices', from: 'resortings.com', everyDays: 7, when: 'every Monday', meanwhile: 'Until it answers, the prices already saved stay.' },
   points: { name: 'Points charts', from: 'Disney', everyDays: 31, when: 'the first of each month', meanwhile: 'Until it answers, the charts already saved stay.' },
   dvc: { name: 'DVC rental rooms', from: 'the DVC rental calendar', everyDays: 7, when: 'every Monday', meanwhile: 'Until it answers, Find goes by the rooms already saved.' },
+  outlook: { name: "Disney's parks, about three months out", from: 'Queue-Times', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, the levels already saved stay.' },
+  calendar: { name: "Disney's crowds, twelve months out", from: 'Thrill Data', everyDays: 7, when: 'every Sunday', meanwhile: 'Until it answers, the levels already saved stay.' },
 }
+
+/**
+ * Crowd sources a day turns to only when the forecast and last year have
+ * nothing for it (the order is at the top of park-data.ts). One not
+ * answering changes no figure, so it never makes the page's headline.
+ */
+export const BACKUP_SOURCES: readonly DataSourceKey[] = ['outlook', 'calendar']
 
 /** One line of Data collection: a source, how it is doing and how far it reaches. */
 export interface DataSourceRow {
