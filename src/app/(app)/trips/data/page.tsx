@@ -113,7 +113,7 @@ export default async function TripsDataPage({
             <span className="font-medium">Every night:</span> the weather and its outlook, each park&apos;s crowd outlook about three months out, and the four parks&apos; hours as far ahead as Disney posts them.
           </li>
           <li>
-            <span className="font-medium">Every Sunday:</span> the crowd calendars, park by park, for the next twelve months, kept as they arrive.
+            <span className="font-medium">Every Sunday:</span> Thrill Data&apos;s crowd calendar for the next twelve months, kept as it arrives.
           </li>
           <li>
             <span className="font-medium">Every Monday:</span> Disney&apos;s rates from resortings.com, while that read is on below. A rate that moved
@@ -156,7 +156,7 @@ export default async function TripsDataPage({
           <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
             {QUEUE_TIMES_ATTRIBUTION.text}
           </a>
-          . Past the last day a source has posted, a day shows what is typical for its weather, and no park hours.
+          . Past those days, the calendar shows typical weather for the date and no park hours.
         </p>
       </Card>
 
