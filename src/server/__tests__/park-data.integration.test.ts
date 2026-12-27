@@ -174,7 +174,7 @@ describeDb('park data', () => {
     expect(asked.every((u) => /queue-times\.com\/parks\/\d\/calendar\//.test(u))).toBe(true)
   })
 
-  it('how busy from the crowd calendars: the first source that reads every month is held, nothing kept until a person says so', async () => {
+  it('how busy from the crowd calendars: the first source that reads every month is saved, and what a person typed is left alone', async () => {
     const source = (key: CrowdSource['key'], label: string, levels: number | null): CrowdSource => ({
       key,
       label,
@@ -185,22 +185,58 @@ describeDb('park data', () => {
     const fake = (async () => new Response('<html></html>')) as unknown as typeof fetch
     const months = ['2026-10', '2026-11']
 
-    // The first source reads nothing; the second reads both months and is held, not kept.
+    // The first source reads nothing; the second reads both months and is saved beside what a person typed.
+    await engine.recordCrowdLevels([{ date: '2026-10-14', park: 'epcot', level: 9 }], { destination: 'wdw', source: 'typed', fetchedOn: TODAY })
     const held = await engine.checkCrowds({ destination: 'wdw', months }, { fetchImpl: fake, sources: [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', 3)] })
     expect(held).toEqual({ ok: true, count: 2 })
-    expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'undercover_tourist', label: 'Undercover Tourist', months, notes: ['Thrill Data: Nothing on the page read as a crowd calendar.', 'Undercover Tourist: 2 park-days read.'] })
-    expect(await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).toEqual([])
-    expect(await engine.keepCrowdPull()).toBe(2)
-    expect((await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['epcot 3 undercover_tourist'])
+    expect((await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).map((l) => `${l.park} ${l.level} ${l.source}`).sort()).toEqual(['epcot 3 undercover_tourist', 'epcot 9 typed'])
 
-    // Neither reads: each says why, and nothing is held.
+    // Neither reads: each says why, and what is saved stays.
     const nothing = [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', null)]
     expect(await engine.checkCrowds({ destination: 'wdw', months }, { fetchImpl: fake, sources: nothing })).toEqual({
       ok: false,
       notes: ['Thrill Data: Nothing on the page read as a crowd calendar.', 'Undercover Tourist: Nothing on the page read as a crowd calendar.'],
     })
-    expect(await engine.pendingCrowdPull()).toBeNull()
-    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
+    expect(await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).toHaveLength(2)
+    await db.delete(schema.crowdLevels).where(or(eq(schema.crowdLevels.source, 'undercover_tourist'), eq(schema.crowdLevels.source, 'typed')))
+  })
+
+  it('a crowd read never replaces a newer one, and one that reads every day the same is refused', async () => {
+    const days = Array.from({ length: 20 }, (_, i) => `2030-03-${String(i + 1).padStart(2, '0')}`)
+    const as = (level: (i: number) => number) => days.map((date, i) => ({ date, park: 'epcot' as const, level: level(i) }))
+    const meta = { destination: 'wdw' as const, source: 'thrill_data' }
+    const saved = async () => (await engine.crowdLevels('wdw', days[0]!, days[19]!)).map((l) => l.level)
+    await engine.recordCrowdLevels(as((i) => (i % 5) + 1), { ...meta, fetchedOn: TODAY })
+    const good = await saved()
+    await engine.recordCrowdLevels(as((i) => (i % 3) + 7), { ...meta, fetchedOn: '2026-01-01' })
+    expect(await saved()).toEqual(good)
+    await expect(engine.recordCrowdLevels(as(() => 1), { ...meta, fetchedOn: TODAY })).rejects.toThrow(/same level/)
+    expect(await saved()).toEqual(good)
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
+  })
+
+  it('what was waiting to be kept is saved once at start, never over a newer read', async () => {
+    await engine.recordCrowdLevels([{ date: '2030-01-02', park: 'epcot', level: 8 }], { destination: 'wdw', source: 'thrill_data', fetchedOn: TODAY })
+    await engine.putSetting('trip_crowd_pull', {
+      source: 'thrill_data', label: 'Thrill Data', destination: 'wdw', months: ['2030-01'], fetchedOn: '2026-01-31', notes: [],
+      levels: [{ date: '2030-01-01', park: 'epcot', level: 4 }, { date: '2030-01-02', park: 'epcot', level: 2 }],
+    })
+    expect((await engine.settleWaitingData()).notes).toEqual([])
+    expect((await engine.crowdLevels('wdw', '2030-01-01', '2030-01-02')).map((l) => l.level)).toEqual([4, 8])
+    expect(await engine.settleWaitingData()).toEqual({ crowds: 0, rates: 0, nights: 0, notes: [] })
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
+  })
+
+  it('Data collection says a source is not answering, and since when, only while its newest try failed', async () => {
+    const outlook = async () => (await engine.dataSources()).find((s) => s.key === 'outlook')!.health
+    const page = (async (url: string) =>
+      String(url).includes('/calendar/') ? new Response(`<a class="calendar-day" href="/parks/5/calendar/2026/10/21"><span class='calendar-day-percent'>40<small>%</small></span></a>`) : new Response('no', { status: 503 })) as unknown as typeof fetch
+    await engine.refreshParkData({ fetchImpl: page, parts: ['outlook'] })
+    expect(await outlook()).toMatchObject({ state: 'current', goodOn: TODAY })
+    const next = new Engine({ householdId, actorUserId: null, db, today: '2026-09-30' })
+    await next.refreshParkData({ fetchImpl: (async () => new Response('no', { status: 503 })) as unknown as typeof fetch, parts: ['outlook'] })
+    expect((await next.dataSources()).find((s) => s.key === 'outlook')!.health).toMatchObject({ state: 'failed', goodOn: TODAY, triedOn: '2026-09-30', problem: expect.stringMatching(/503/) })
+    await db.delete(schema.settings).where(eq(schema.settings.key, 'data_try_outlook'))
   })
 
   it('a crowd calendar that refuses is said on Data collection until it answers', async () => {
@@ -212,7 +248,7 @@ describeDb('park data', () => {
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
   })
 
-  it('the weekly crowd run keeps each month as it comes, stops at the first month no source has, and leaves a held pull alone (D70 proposed)', async () => {
+  it('the weekly crowd run keeps each month as it comes, stops at the first month no source has (D70 proposed)', async () => {
     const published = new Set([TODAY.slice(0, 7), shiftMonth(TODAY.slice(0, 7), 1)])
     const source: CrowdSource = {
       key: 'undercover_tourist',
@@ -221,8 +257,6 @@ describeDb('park data', () => {
       parse: (_text, month) => (published.has(month) ? { levels: [{ date: `${month}-28`, park: 'hollywood_studios', level: 4 }], reason: null } : { levels: [], reason: 'Not published yet.' }),
     }
     const fake = (async () => new Response('<html></html>')) as unknown as typeof fetch
-    const held = { source: 'manual', label: 'Held', destination: 'wdw' as const, months: ['2030-01'], fetchedOn: TODAY, levels: [], notes: [] }
-    await engine.stashCrowdPull(held)
 
     const done = await engine.pullAndKeepCrowds({ fetchImpl: fake, sources: [source], months: 12, pauseMs: 0 })
     expect(done.months).toEqual([...published])
@@ -230,8 +264,6 @@ describeDb('park data', () => {
     expect([...done.notes].sort()).toEqual([`${shiftMonth(TODAY.slice(0, 7), 2)}: Undercover Tourist: Not published yet.`])
     const first = `${TODAY.slice(0, 7)}-28`
     expect((await engine.crowdLevels('wdw', first, first)).filter((l) => l.source === 'undercover_tourist').map((l) => `${l.park} ${l.level}`)).toEqual(['hollywood_studios 4'])
-    expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'manual' })
-    await engine.stashCrowdPull(null)
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
   })
 

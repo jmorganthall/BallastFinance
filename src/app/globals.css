@@ -178,3 +178,16 @@ input[type='date']::-webkit-date-and-time-value {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* A folded part's chevron turns down when it is open. */
+.fold-chevron {
+  transition: rotate 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+details[open] > summary > .fold-chevron {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-chevron {
+    transition: none;
+  }
+}

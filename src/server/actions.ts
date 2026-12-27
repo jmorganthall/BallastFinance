@@ -25,7 +25,7 @@ import {
 } from '@/domain'
 import type { Engine } from '@/server/engine'
 import { checkForUpdatesNow, runningBuild } from '@/server/version'
-import { crowdRun, runCrowds } from '@/server/crowd-run'
+import { runCrowds } from '@/server/crowd-run'
 import { startDvcPull } from '@/server/dvc-pull-runner'
 import {
   callWatchtower,
@@ -1555,44 +1555,35 @@ export async function setLodgingPullAction(formData: FormData): Promise<void> {
 export async function pullLodgingPageAction(): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(() => engine.pullLodgingPage())
-  const message = done.message ?? (done.value?.unchanged ? 'resortings.com has the same prices as last time, so there is nothing new to keep.' : null)
-  backToTrips(message, 'saved=1', '#night-cost')
-}
-
-export async function keepLodgingPullAction(): Promise<void> {
-  const { engine } = await requireEngine()
-  const done = await tripRefusalOf(() => engine.keepLodgingPull())
   backToTrips(done.message, 'saved=1', '#night-cost')
 }
 
-export async function discardLodgingPullAction(): Promise<void> {
+/** The one question a rates read can leave (D70): use the prices that moved more than a fifth, or keep the old ones. */
+export async function useMovedRatesAction(): Promise<void> {
   const { engine } = await requireEngine()
-  await engine.stashLodgingPull(null)
-  backToTrips(null, 'saved=1', '#night-cost')
+  const done = await tripRefusalOf(() => engine.useMovedRates())
+  backToTrips(done.message, 'saved=1', '#data')
 }
 
-// -- Disney's points charts (D66, proposed): read monthly when switched on, held, then kept
+export async function declineMovedRatesAction(): Promise<void> {
+  const { engine } = await requireEngine()
+  const done = await tripRefusalOf(() => engine.declineMovedRates())
+  backToTrips(done.message, 'saved=1', '#data')
+}
+
+// -- Disney's points charts (D66, proposed): read monthly when switched on, and saved
 
 export async function setPointsPullAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   await engine.setPointsPullOn(formData.get('on') === 'on')
-  backToTrips(null, 'saved=1', '#night-cost')
+  backToTrips(null, 'saved=1', '#points')
 }
 
 export async function pullPointChartsAction(): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(() => engine.pullPointCharts())
-  const failed = done.value && done.value.failed.length > 0 ? ` ${done.value.failed.length} could not be read: ${done.value.failed.slice(0, 3).join('; ')}.` : ''
-  const message =
-    done.message ??
-    (done.value && done.value.read === 0
-      ? done.value.reread > 0
-        ? `Disney's points charts are the same as last time. The ${done.value.reread} waiting to be kept were read again.${failed}`
-        : `Disney's points charts are the same as last time, so there is nothing new to keep.${failed}`
-      : failed.trim() === ''
-        ? null
-        : failed.trim())
-  backToTrips(message, 'saved=1', '#night-cost')
+  // What could not be read is on the row itself, from the try the engine keeps.
+  backToTrips(done.message, 'saved=1', '#points')
 }
 
 /** The weekly DVC pull's switch on Data collection (D72, proposed): off until the household turns it on. */
@@ -1641,19 +1632,6 @@ export async function pullDvcNowAction(): Promise<void> {
   backToTrips(message, 'saved=1', '#dvc-api')
 }
 
-export async function keepPointsPullAction(): Promise<void> {
-  const { engine } = await requireEngine()
-  const done = await tripRefusalOf(() => engine.keepPointsPull())
-  const message = done.message ?? (done.value && done.value.leftOut > 0 ? `${done.value.leftOut} ${done.value.leftOut === 1 ? 'chart or resort was' : 'charts or resorts were'} left out: a check failed or no resort matched.` : null)
-  backToTrips(message, 'saved=1', '#night-cost')
-}
-
-export async function discardPointsPullAction(): Promise<void> {
-  const { engine } = await requireEngine()
-  await engine.stashPointsPull(null)
-  backToTrips(null, 'saved=1', '#night-cost')
-}
-
 export async function typeLodgingQuoteAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parseAmountToCents } = await import('@/domain')
@@ -1670,13 +1648,13 @@ export async function typeLodgingQuoteAction(formData: FormData): Promise<void> 
       note: String(formData.get('note') ?? ''),
     })
   })
-  backToTrips(done.message, 'saved=1', '#night-cost')
+  backToTrips(done.message, 'saved=1', '#quotes')
 }
 
 export async function removeLodgingQuoteAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const done = await tripRefusalOf(() => engine.removeLodgingQuote(String(formData.get('quote_id') ?? '')))
-  backToTrips(done.message, 'saved=1', '#night-cost')
+  backToTrips(done.message, 'saved=1', '#quotes')
 }
 
 /** The drive from home with no trip (D55): looked up and shown on Trips before it is kept. */
@@ -2013,9 +1991,9 @@ export async function typeCrowdLevelAction(formData: FormData): Promise<void> {
 }
 
 /**
- * "Check how busy": pull the crowd calendar for the trip's months and hold
- * what came back for the person to look at. Nothing is a crowd level until
- * they keep it. Every source's failure is a line on the screen.
+ * "Check how busy": read the crowd calendar for the trip's months and save
+ * what came back; a level a person typed still shows over it. Every source's
+ * failure is a line on the screen.
  */
 export async function checkCrowdsAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
@@ -2029,29 +2007,7 @@ export async function checkCrowdsAction(formData: FormData): Promise<void> {
   if (!trip) backToTrip(tripId, 'No such trip.')
   const outcome = await engine.checkCrowds({ destination: trip.destination, months: monthsOf(trip) })
   if (!outcome.ok) backToTrip(tripId, `No crowd calendar could be read. ${outcome.notes.join(' ')} Type how busy each day is instead.`)
-  backToTrip(tripId, null, 'crowds=1')
-}
-
-/** A crowd pull is kept or put aside from a trip, or from the calendar on /trips when no trip is named. */
-export async function keepCrowdPullAction(formData: FormData): Promise<void> {
-  const { engine } = await requireEngine()
-  const tripId = String(formData.get('trip_id') ?? '')
-  const done = await tripRefusalOf(() => engine.keepCrowdPull())
-  if (!tripId) backToTrips(done.message, monthQuery(formData), '#calendar')
-  backToTrip(tripId, done.message)
-}
-
-export async function discardCrowdPullAction(formData: FormData): Promise<void> {
-  const { engine } = await requireEngine()
-  const tripId = String(formData.get('trip_id') ?? '')
-  await engine.stashCrowdPull(null)
-  if (!tripId) backToTrips(null, monthQuery(formData), '#calendar')
-  backToTrip(tripId, null)
-}
-
-function monthQuery(formData: FormData): string {
-  const month = String(formData.get('month') ?? '')
-  return /^\d{4}-\d{2}$/.test(month) ? `month=${month}` : 'saved=1'
+  backToTrip(tripId, null, 'saved=1')
 }
 
 function reservationFields(formData: FormData) {
@@ -2180,10 +2136,12 @@ export async function rebuildTimelineAction(formData: FormData): Promise<void> {
 
 /** Which Trips page each section lives on (D69): the anchor names the section, and the page is the tab that holds it. */
 const TRIPS_PAGE_OF: Record<string, string> = {
+  '#data': '/trips/data',
   '#night-cost': '/trips/data',
+  '#points': '/trips/data',
+  '#quotes': '/trips/data',
   '#dvc-api': '/trips/data',
   '#park-data': '/trips/data',
-  '#arrived': '/trips/data',
   '#school': '/trips/settings',
   '#home': '/trips/settings',
   '#figures': '/trips/settings',
@@ -2197,7 +2155,9 @@ function backToTrips(message: string | null, query: string = 'saved=1', anchor: 
   afterWrite()
   const landing = anchor === '#calendar' ? '#park-data' : anchor
   const page = TRIPS_PAGE_OF[landing] ?? '/trips'
-  redirect(message ? `${page}?error=${encodeURIComponent(message)}${landing}` : `${page}?${query}${landing}`)
+  // Data collection keeps each source folded; `at` says which one to come back to open.
+  const at = page === '/trips/data' ? `&at=${landing.slice(1)}` : ''
+  redirect(message ? `${page}?error=${encodeURIComponent(message)}${at}${landing}` : `${page}?${query}${at}${landing}`)
 }
 
 export async function addSchoolDayOffAction(formData: FormData): Promise<void> {
@@ -2408,18 +2368,6 @@ export async function checkWaitsAction(formData: FormData): Promise<void> {
   redirect(`/trips/${encodeURIComponent(String(formData.get('trip_id') ?? ''))}/today?${query}#waits`)
 }
 
-/** "Read them now" on Data collection: the past year's crowds and Thrill Data, in the background; the page follows along. */
-export async function readCrowdsNowAction(): Promise<void> {
-  const { engine } = await requireEngine()
-  const { parkDataFetchEnabled } = await import('@/server/park-fetch')
-  const { tripFetchEnabled } = await import('@/server/trip-fetch')
-  const wanted = { past: parkDataFetchEnabled(), calendar: tripFetchEnabled() }
-  if (!wanted.past && !wanted.calendar) backToTrips('Looking things up is switched off on this machine (PARK_DATA_FETCH=off, TRIP_FETCH=off).', '', '#arrived')
-  // A press while one is going starts nothing: the page already shows it.
-  if (crowdRun()?.finishedAt !== null) void runCrowds(engine, wanted).catch((error) => console.error('[crowds] failed:', error))
-  backToTrips(null, '', '#arrived')
-}
-
 export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parkDataFetchEnabled } = await import('@/server/park-fetch')
@@ -2427,7 +2375,7 @@ export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const { shiftMonth } = await import('@/domain')
   const tripId = String(formData.get('trip_id') ?? '')
   const month = String(formData.get('month') ?? '')
-  const back = (message: string | null, query: string) => (tripId ? backToTrip(tripId, message, query) : backToTrips(message, query, '#calendar'))
+  const back = (message: string | null, query: string) => (tripId ? backToTrip(tripId, message, query) : backToTrips(message, query, '#data'))
   const query = new URLSearchParams()
   if (/^\d{4}-\d{2}$/.test(month)) query.set('month', month)
   if (!parkDataFetchEnabled()) back('Looking up park data is switched off on this machine (PARK_DATA_FETCH=off).', query.toString())
@@ -2435,19 +2383,28 @@ export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const w = done.weatherByHorizon
   const typical = done.typicalKept ? 'typical days kept from this month' : `${w.normal} typical days`
   const stored = `Stored ${w.forecast} forecast days, ${w.subseasonal} seasonal-outlook days and ${typical}; ${done.hours} park-days of hours; ${done.outlook} park-days of crowd outlook.`
-  // How busy (D42): the crowd calendars for the month shown and the next, held for a person to keep.
   const notes = [...done.notes]
-  let crowdsHeld = false
-  if (tripFetchEnabled()) {
-    const shown = /^\d{4}-\d{2}$/.test(month) ? month : engine.today().slice(0, 7)
-    const crowds = await engine.checkCrowds({ destination: 'wdw', months: [shown, shiftMonth(shown, 1)] })
-    if (crowds.ok) {
-      crowdsHeld = true
-      notes.push(`How busy past the outlook: ${crowds.count} park-days read, waiting for you to keep them.`)
-    } else notes.push(`How busy past the outlook: no crowd calendar could be read. ${crowds.notes.join(' ')}`)
-  } else notes.push('How busy: looking things up is switched off on this machine (TRIP_FETCH=off).')
-  if (done.weather + done.hours + done.outlook === 0 && !crowdsHeld) back(`Nothing could be fetched. ${notes.join(' ')}`, query.toString())
-  query.set('refreshed', notes.length > 0 ? `${stored} ${notes.join(' ')}` : stored)
+  let crowds = 0
+  if (tripId) {
+    // How busy past the outlook (D42): the crowd calendars for the month shown and the next.
+    if (tripFetchEnabled()) {
+      const shown = /^\d{4}-\d{2}$/.test(month) ? month : engine.today().slice(0, 7)
+      const read = await engine.checkCrowds({ destination: 'wdw', months: [shown, shiftMonth(shown, 1)] })
+      if (read.ok) crowds = read.count
+      else notes.push(`How busy past the outlook: no crowd calendar could be read. ${read.notes.join(' ')}`)
+    } else notes.push('How busy: looking things up is switched off on this machine (TRIP_FETCH=off).')
+  } else {
+    // Data collection's "Check now" is every source: the quick ones here, the past year's crowds and Thrill Data in the
+    // background, where a read already going is left to finish. Each row then says how its own went.
+    const { checkWaits } = await import('@/server/wait-check')
+    await checkWaits(engine)
+    if (tripFetchEnabled() && (await engine.lodgingPullOn())) await tripRefusalOf(() => engine.pullLodgingPage())
+    void runCrowds(engine, { past: true, calendar: tripFetchEnabled() }).catch((error) => console.error('[crowds] failed:', error))
+    query.set('refreshed', 'yes')
+    back(null, query.toString())
+  }
+  if (done.weather + done.hours + done.outlook + crowds === 0) back(`Nothing could be fetched. ${notes.join(' ')}`, query.toString())
+  query.set('refreshed', [stored, ...notes].join(' '))
   back(null, query.toString())
 }
 

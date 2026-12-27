@@ -614,7 +614,7 @@ principles, and they are non-negotiable.
   to-do a person edited (`generated = false`) or ticked. `crowd_levels` is
   household-independent reference data (1 quiet – 10 packed, per date and
   park, with source and fetched-on), still written only through the engine;
-  a pull is held in a setting and shown before it is kept, a typed level
+  a read saves itself (D70), a typed level
   always shows over a fetched one, and one older than 30 days is flagged.
   TouringPlans is subscriber-only and never fetched. Home is an **address**
   (D24): saving geocodes it once through Nominatim (one request a second,
@@ -671,7 +671,8 @@ principles, and they are non-negotiable.
   `year_days`. `dvc_listings` is household-independent
   reference data like `crowd_levels`: what a broker had on a date, shown
   beside the lodging line and never the line itself, never in money math.
-  Both pulls are held in a setting and shown before they are kept.
+  The school and listings pulls are held in a setting and shown before
+  they are kept.
 - **Ballast collects its own park data, and the calendar comes first**
   (PRD §16, D28–D29, rev 41). `park_weather` (per date and horizon:
   forecast / subseasonal / normal), `park_hours` (per park and date, "HH:MM"
@@ -695,8 +696,8 @@ principles, and they are non-negotiable.
   by month until one is empty) and that early entry arrives as a
   `TICKETED_EVENT`. Check a new adapter live before trusting a fixture.
   At start `catchUpParkData` (scheduler.ts) fetches whatever today's jobs
-  have not, and "What has arrived" on Data collection
-  (`Engine.parkDataArrived`) says how far each source reaches. **Queue-Times' data must appear with "Powered by Queue-Times.com"
+  have not, and Data collection (`Engine.dataSources`) says how far each
+  source reaches. **Queue-Times' data must appear with "Powered by Queue-Times.com"
   linking to https://queue-times.com/en-US** wherever it is shown. **No
   request sets `origin` or `referer`.** Busyness is derived, never stored:
   `busynessFor` (typed → outlook → the household's own wait history ranked
@@ -711,8 +712,8 @@ principles, and they are non-negotiable.
   `/resort/wdw/<year>`, one `cal-cell lN` per day for the whole resort, read as park `other` at level 2N − 1; it answered a cloud address with a
   Cloudflare check on 2026-12-27, which Ballast does not try to pass)
   for the month shown and the next,
-  through `Engine.checkCrowds`, and holds what came back on `/trips/data` for a
-  person to keep (D42); it is the same hold "Check how busy" uses on a trip. Jobs
+  through `Engine.checkCrowds`, and saves what came back, as "Check
+  how busy" on a trip does. Jobs
   (`PARK_WEATHER_CRON`, `PARK_HOURS_CRON`, `WAIT_POLL_CRON`, all off with
   `PARK_DATA_FETCH=off`, each off with its cron set to `off`) run once
   through the first household's engine, not per household. The calendar
@@ -765,8 +766,7 @@ principles, and they are non-negotiable.
   Data's own site, "crowd-calendar" in the path, the asked year preferred)
   and read by `parseThrillDataCrowd(text, month, park)`, which never falls
   back to the general reader for a park page. No park address is guessed;
-  a resort page with no such links, or a park page that fails, is a note
-  in the held pull. `pullCrowdCalendar` reads each address once a pull.
+  a resort page with no such links, or a park page that fails, is a note with the read. `pullCrowdCalendar` reads each address once a pull.
   Trips not put away (`tripStage` in `src/domain/trip.ts`: `working`,
   `plan` once sent to Plans, `put_away`) come in through
   `Engine.calendarTrips` as `CalendarCell.trips` (plans first, with
@@ -1001,22 +1001,37 @@ principles, and they are non-negotiable.
   and `/trips/window` for one set of dates), Calendar, Our trips, New trip (`/trips/new`, the
   form "Make this a trip" and a tapped day open), Preferences (who goes,
   how we like to go, weeks we cannot go), Settings (home, school calendar,
-  usual figures) and Data collection (park data and its held pulls, night
-  cost, sources). Server actions land back on the tab that holds the form
+  usual figures) and Data collection (how each source is
+  doing, and the prices we were quoted). Server actions land back on the tab that holds the form
   through `TRIPS_PAGE_OF` in `actions.ts`, keyed by the section's anchor.
 - **Trip data runs itself; only a big price move waits** (D70 proposed).
   Overnight: weather, outlook and hours. Weekly (`CROWD_CALENDAR_CRON`,
   Sunday 4 AM): `Engine.pullAndKeepCrowds` reads the crowd calendars for
   the next twelve months a month at a time and keeps them with no hold,
   stopping at the first month no source has. Weekly resortings.com
-  (`pullAndKeepLodging`) keeps itself unless `rateSwings` finds a rate
-  more than `RATE_SWING_LIMIT` (a fifth) from the kept one; then the pull
-  waits on Data collection with the swings listed. Monthly points charts
-  keep themselves. Raw pages are always kept (D64 (1)), so any of it can be
+  (`pullLodgingPage`) and the monthly points charts save themselves too.
+  Raw pages are always kept (D64 (1)), so any of it can be
   read again. `WAIT_POLL_CRON` reads the waits every half
   hour from 7 AM to 11 PM to build the history behind how busy a day
   usually is. D70 also said waits are never shown live; the in-park page
   below reverses that, for that page only.
+- **Data collection asks one question a source at most, and nothing waits
+  to be kept** (Josh, Dec 27, 2026: confirming hundreds of data points is
+  "very nonsensical"). The only question is resortings.com's: `settleRates`
+  saves every rate but those that moved more than `RATE_SWING_LIMIT` (a
+  fifth) from the kept one, which wait together in `trip_lodging_pull` for
+  "Use the new ones" (`useMovedRates`) or "Keep the old ones"
+  (`declineMovedRates`, kept in `trip_lodging_declined` so the same figure is
+  not asked about again). Three protections, never to be dropped: what a
+  person typed is a source of its own and wins; an older read never replaces
+  a newer one; and an empty, unreadable or broken read (`crowdReadProblem`: a
+  page gone flat) changes nothing. `settleWaitingData`, at start, saves what
+  was waiting from before this. The page is one folded row a source from
+  `Engine.dataSources`, judged by `sourceHealth` in
+  `src/domain/data-health.ts` (up to date, late, not answering, nothing yet,
+  off) on what arrived and the last try (`data_try_<source>`), with
+  `dataHeadline` over them. "Check now" asks every source but the points
+  charts and the DVC calendar, which have their own buttons.
 - **The in-park page shows waits, and never an old one as current** (asked
   for by the household on Dec 26, 2026; not yet in the PRD). `/trips/[id]/today`
   is one day of a trip on a phone: the park, its hours, the weather, what is
@@ -1052,8 +1067,7 @@ principles, and they are non-negotiable.
   lower level more than 25% away. The rates are resortings.com's
   prices-by-month page (Disney's own average a night for a four-night
   midweek stay, dated by the month the page says Disney published them),
-  pasted and read by `parseResortingsPrices`, held in setting
-  `trip_lodging_pull` and shown before kept, credited with a link wherever
+  pasted and read by `parseResortingsPrices`, saved (`settleRates`), credited with a link wherever
   they show. With the weekly read switched on on the trip screen (setting
   `resortings_weekly_pull`, off by default; `Engine.lodgingPullOn`) the same
   page is also fetched (D64 (7), proposed): `Engine.pullLodgingPage`, weekly
@@ -1061,7 +1075,7 @@ principles, and they are non-negotiable.
   by "Read it now". `TRIP_FETCH=off` still stops it on a machine that
   should not reach the internet. It is landed raw, read by the same parser and
   held the same way; a page whose every rate is already kept at the same
-  figure and date is not held again. resortings.com's terms (Nov 10, 2026)
+  figure and date changes nothing. resortings.com's terms (Nov 10, 2026)
   bar extracting its price data into a dataset without its written license;
   the household owns that license and turning the switch on. Its robots.txt
   allows the page. Its by-week page is a later step; dvcrequest.com's
@@ -1076,8 +1090,8 @@ principles, and they are non-negotiable.
   lands raw as base64 (`application/pdf`, migration 0033), is read with
   positions (`src/server/pdf-items.ts`, unpdf) by `parseDvcChart` /
   `parseCollectionChart` (`src/domain/point-charts.ts`, with their weekly
-  and coverage checks; a failed check cannot be kept), held in setting
-  `points_chart_pull` and shown before kept; kept charts become
+  and coverage checks; a failed check cannot be kept), saved at once; one that failed a check waits in setting
+  `points_chart_pull` and is read again; saved charts become
   `resort_night_points` (per resort and night, points per column, the
   chart's name and pull). A night at levels 3-5 is shaped: figure ×
   points ÷ the Sun–Thu mean of its month (or its week), column 0; a tier
@@ -1363,7 +1377,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1494 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1503 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

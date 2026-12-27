@@ -12,7 +12,6 @@ import {
   candidateWeeks,
   comingUpTasks,
   crowdFreshness,
-  crowdPullSummary,
   crowdWord,
   CROWD_SOURCES,
   cutDays,
@@ -293,21 +292,6 @@ describe('how busy', () => {
     expect(crowdFreshness({ fetchedOn: '2026-08-26' }, TODAY)).toEqual({ ageDays: 30, stale: false })
     expect(crowdFreshness({ fetchedOn: '2026-08-25' }, TODAY)).toEqual({ ageDays: 31, stale: true })
     expect([1, 3, 4, 6, 7, 8, 9, 10].map(crowdWord)).toEqual(['quiet', 'quiet', 'moderate', 'moderate', 'busy', 'busy', 'packed', 'packed'])
-  })
-
-  it('a pull is summarised park by park', () => {
-    const summary = crowdPullSummary([
-      { date: '2027-06-13', park: 'epcot', level: 4 },
-      { date: '2027-06-12', park: 'epcot', level: 7 },
-      { date: '2027-06-12', park: 'magic_kingdom', level: 8 },
-      { date: '2027-06-12', park: 'other', level: 5 },
-    ])
-    expect(summary).toEqual([
-      { park: 'magic_kingdom', label: 'Magic Kingdom', days: 1, from: '2027-06-12', to: '2027-06-12', lowest: 8, highest: 8 },
-      { park: 'epcot', label: 'EPCOT', days: 2, from: '2027-06-12', to: '2027-06-13', lowest: 4, highest: 7 },
-      // A resort-wide figure (Thrill Data's) is the whole resort, not "somewhere else".
-      { park: 'other', label: 'Whole resort', days: 1, from: '2027-06-12', to: '2027-06-12', lowest: 5, highest: 5 },
-    ])
   })
 
   it('refuses a level off the scale', () => {

@@ -229,16 +229,6 @@ describeDb('planning a trip', () => {
     await expect(engine.recordCrowdLevels([{ date: '2027-06-14', park: 'epcot', level: 11 }], { destination: 'wdw', source: 'typed', fetchedOn: TODAY })).rejects.toThrow()
   })
 
-  it('a pull is held for a look, then kept or dropped', async () => {
-    await engine.stashCrowdPull({ source: 'undercover_tourist', label: 'Undercover Tourist', destination: 'wdw', months: ['2027-06'], levels: [{ date: '2027-06-15', park: 'epcot', level: 5 }], fetchedOn: TODAY, notes: [] })
-    expect((await engine.tripPlanView(tripId))!.pendingPull?.levels).toHaveLength(1)
-    expect(await engine.crowdLevels('wdw', '2027-06-15', '2027-06-15')).toEqual([])
-    expect(await engine.keepCrowdPull()).toBe(1)
-    expect(await engine.pendingCrowdPull()).toBeNull()
-    expect(await engine.crowdLevels('wdw', '2027-06-15', '2027-06-15')).toMatchObject([{ park: 'epcot', level: 5, source: 'undercover_tourist' }])
-    await expect(engine.keepCrowdPull()).rejects.toThrow(EngineError)
-  })
-
   it('"use this week" moves the days and the unconfirmed reservations, and leaves a confirmed booking on its date', async () => {
     await engine.setBlackoutDates([{ from: '2027-06-20', to: '2027-06-26', label: 'Camp' }])
     let plan = (await engine.tripPlanView(tripId))!
