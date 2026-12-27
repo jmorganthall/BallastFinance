@@ -1226,7 +1226,10 @@ principles, and they are non-negotiable.
   clears the later parks. With Park Hopper both kinds of advice answer "Park
   hop?" on every day at a Disney park (`recommendHops`): must dos get the days
   and a would-like park with none is fitted in by a hop, each on its best day;
-  else a park open 90 minutes or more later or two levels quieter; else it says
+  else a park open 90 minutes or more later, or that opens that much sooner,
+  or is two levels quieter. The park that closes first is the one to start at
+  (`HopAdvice.when`, `ParkPick` `first`), so the hop can come before the park
+  picked: Animal Kingdom at 8 am, then EPCOT. Else it says
   to stay put, or that it is too soon to say. "Yes, do both" takes a day's
   park and its hop in one press (`dayWithBoth`). Taking Park Hopper off changes no day:
   `hopsWithoutHopper` says so under "What this plan is missing".
@@ -1238,6 +1241,22 @@ principles, and they are non-negotiable.
   `ticketedPark` reads a dated Universal ticket off an experience or other
   reservation that names the park: that day is planned there, and a Universal
   park with a pick or a ticket on one day is never proposed for another.
+- **A day can be locked in, undone, or swapped with another** (asked for by the
+  household on Dec 27, 2026; not yet in the PRD). `trip_days.plan.locked`
+  (plan JSON, absent means no) is the lock icon on a day: its parks cannot
+  change and it cannot be undone until it is unlocked (`changeTripDay`
+  refuses), and no swap, move or hop is suggested for it. A booked Lightning
+  Lane shows the same closed lock and is undone by its booking;
+  `ParkDayComparison.held` says which. A dated Universal ticket does not hold
+  a day, only the lock does. The undo icon is `clearTripDay`: back to
+  unselected, not to the park an earlier plan set. `swapsAmong` in
+  `park-advice.ts` compares every pair of picked, unlocked days, rest days and
+  Universal days too, each day costed as the average of its parks'
+  `scoreParkDay`: `worth` when better by `BETTER_DAY_LEVELS` with nothing
+  booked against it; that much quieter with a catch (rain, an early close, a
+  booking, a hotel at the other resort) is "Worth a look", the catch said.
+  `swapDayParks` and `moveDayPark` write both days in one transaction. The
+  icons are `parks/day-controls.tsx`, each named for a screen reader.
 - **Locking a trip in is how a person says "this is what we're doing"** (asked
   for by the household on Dec 26, 2026; not yet in the PRD).
   `/trips/[id]/lock` takes the dates and every hotel; `Engine.lockInTrip`
@@ -1431,7 +1450,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1525 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1530 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

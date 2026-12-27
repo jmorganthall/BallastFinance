@@ -102,6 +102,8 @@ export interface DayPlanNotes {
   ropeDrop: boolean
   /** A person picked this day's park (or rest, or travel) by hand: the park plan keeps it and plans around it (D32). */
   parkChosen: boolean
+  /** A person locked the day in: it keeps its parks until they unlock it, and nothing is suggested in its place. Absent means no. */
+  locked?: boolean
   /** A rest day the park plan set: settled, and still the plan's to move. Absent means no. */
   restPlanned?: boolean
   /** With Park Hopper: the parks gone on to after the day's first, in order. Absent means none. Read through dayParks. */
