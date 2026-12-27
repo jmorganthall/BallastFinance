@@ -1249,6 +1249,12 @@ function backToTrip(tripId: string, message: string | null, query: string = 'sav
   redirect(message ? `/trips/${tripId}?error=${encodeURIComponent(message)}` : `/trips/${tripId}?${query}`)
 }
 
+/** Back to the trip's "settle your parks" page. */
+function backToParks(tripId: string, message: string | null, anchor: string = ''): never {
+  afterWrite()
+  redirect(`/trips/${tripId}/parks?${message ? `error=${encodeURIComponent(message)}` : `saved=1${anchor}`}`)
+}
+
 /** An engine or domain refusal becomes a message on the page; anything else is a real fault. */
 async function tripRefusalOf<T>(run: () => Promise<T>): Promise<{ value: T; message: null } | { value: null; message: string }> {
   const { TripDataError, TripPlanError, MoneyError, DateError } = await import('@/domain')
@@ -1826,6 +1832,7 @@ export async function letPlanChooseDayAction(formData: FormData): Promise<void> 
   const tripId = String(formData.get('trip_id'))
   const dayId = String(formData.get('day_id'))
   const done = await tripRefusalOf(() => engine.updateTripDay(tripId, dayId, { plan: { parkChosen: false } }))
+  if (formData.get('back') === 'parks') backToParks(tripId, done.message, `#day-${dayId}`)
   backToTrip(tripId, done.message, `saved=1#day-${dayId}`)
 }
 
@@ -1844,7 +1851,57 @@ export async function applyParkDayPlanAction(formData: FormData): Promise<void> 
     if (dayId && park && isThemePark(park as TripPark)) shown.push({ dayId, park: park as ThemePark })
   }
   const done = await tripRefusalOf(() => engine.applyParkDayPlan(tripId, shown))
+  if (formData.get('back') === 'parks') backToParks(tripId, done.message)
   backToTrip(tripId, done.message, 'saved=1#days')
+}
+
+/** How much each park matters on this trip: must do, would like, or skip. */
+export async function saveParkPrioritiesAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { parkPrioritiesFromFields } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const done = await tripRefusalOf(() => engine.setParkPriorities(tripId, parkPrioritiesFromFields((park) => String(formData.get(`priority_${park}`) ?? ''))))
+  backToParks(tripId, done.message, '#days')
+}
+
+/** A park picked for a day on the parks page: the person's pick, kept and planned around. */
+export async function pickParkAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const dayId = String(formData.get('day_id'))
+  const done = await tripRefusalOf(async () => {
+    const park = THEME_PARKS.find((p) => p === formData.get('park'))
+    if (!park) throw new TripPlanError('Pick one of the four parks.')
+    await engine.updateTripDay(tripId, dayId, { park, plan: { parkChosen: true } })
+  })
+  backToParks(tripId, done.message, `#day-${dayId}`)
+}
+
+/** "It's booked" on the parks page: the day's Lightning Lane as an ordinary reservation, which holds the day at that park. */
+export async function bookedLightningLaneAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const date = String(formData.get('date') ?? '')
+  const done = await tripRefusalOf(async () => {
+    assertCivilDate(date)
+    const park = THEME_PARKS.find((p) => p === formData.get('park'))
+    if (!park) throw new TripPlanError('Pick the park the Lightning Lane is for.')
+    await engine.addReservation(tripId, {
+      date,
+      time: null,
+      kind: 'lightning_lane',
+      name: String(formData.get('name') ?? '') || 'Lightning Lane',
+      park,
+      confirmation: String(formData.get('confirmation') ?? '').trim() || null,
+      party: Number(formData.get('party') ?? '1'),
+      perPersonCents: null,
+      lineId: null,
+      note: null,
+    })
+  })
+  backToParks(tripId, done.message, `#day-${String(formData.get('day_id'))}`)
 }
 
 export async function typeCrowdLevelAction(formData: FormData): Promise<void> {
@@ -1967,6 +2024,7 @@ export async function removeReservationAction(formData: FormData): Promise<void>
   const { engine } = await requireEngine()
   const tripId = String(formData.get('trip_id'))
   const done = await tripRefusalOf(() => engine.removeReservation(tripId, String(formData.get('reservation_id'))))
+  if (formData.get('back') === 'parks') backToParks(tripId, done.message)
   backToTrip(tripId, done.message, 'saved=1#reservations')
 }
 

@@ -117,6 +117,7 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
         'settings',
         'trip_days',
         'trip_lines',
+        'trip_park_priorities',
         'trip_people',
         'trip_reservations',
         'trip_tasks',

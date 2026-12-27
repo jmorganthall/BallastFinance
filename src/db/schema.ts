@@ -702,6 +702,27 @@ export const tripDays = pgTable(
 )
 
 /**
+ * How much each theme park matters to the family on this trip: a must do,
+ * one they would like, or one to skip. A park with no row is one they would
+ * like. The park plan reads it; what the plan proposes is never stored.
+ */
+export const tripParkPriorities = pgTable(
+  'trip_park_priorities',
+  {
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    park: tripParkEnum('park').notNull(),
+    priority: text('priority').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tripId, t.park] }),
+    check('trip_park_priorities_park', sql`${t.park} in ('magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom')`),
+    check('trip_park_priorities_priority', sql`${t.priority} in ('must_do', 'would_like', 'skip')`),
+  ],
+)
+
+/**
  * Something booked for the trip, with its confirmation (D22). A cost per
  * person is a fact; what it comes to is computed, and when it points at a
  * part of the trip it is already counted there, never added twice.

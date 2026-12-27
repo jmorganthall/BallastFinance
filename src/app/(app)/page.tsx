@@ -34,6 +34,7 @@ import {
   runningAdjustments,
   smartSaving,
   taskBucket,
+  taskHref,
   type CivilDate,
   type DerivedTodo,
   type IssuedInstruction,
@@ -674,7 +675,7 @@ export default async function ThisWeekPage({
                     <p className="text-xs text-[var(--color-ink-soft)]">
                       {taskBucket(task, today) === 'overdue' ? 'Was due ' : 'By '}
                       {humanDate(task.dueOn)} ·{' '}
-                      <Link href={`/trips/${task.tripId}#to-do`} className="text-[var(--color-accent)] underline underline-offset-4">
+                      <Link href={taskHref(task)} className="text-[var(--color-accent)] underline underline-offset-4">
                         {task.tripName}
                       </Link>
                     </p>

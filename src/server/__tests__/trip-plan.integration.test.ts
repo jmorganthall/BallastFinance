@@ -214,14 +214,11 @@ describeDb('planning a trip', () => {
     expect(await engine.crowdLevels('wdw', '2027-06-14', '2027-06-14')).toHaveLength(3)
     await engine.typeCrowdLevel(tripId, { date: '2027-06-14', park: 'magic_kingdom', level: 6 })
 
-    // The 14th is a rest day until it is planned, so it shows the resort as a whole; then Magic Kingdom's own level.
-    let plan = (await engine.tripPlanView(tripId))!
-    let monday = plan.dayViews.find((d) => d.date === '2027-06-14')!
-    expect(monday.level).toMatchObject({ level: 4.3, source: 'typed', detail: '3 of 4 parks' }) // (6 + 4 + 3) / 3 = 4.33
-    expect(monday.resortLevel).toBe(4)
-    await engine.updateTripDay(tripId, monday.day!.id, { park: 'magic_kingdom' })
-    plan = (await engine.tripPlanView(tripId))!
-    monday = plan.dayViews.find((d) => d.date === '2027-06-14')!
+    // The Lightning Lane for Tron booked above put the 14th at Magic Kingdom, so it shows that park's own level, with the resort as a whole beside it.
+    const plan = (await engine.tripPlanView(tripId))!
+    const monday = plan.dayViews.find((d) => d.date === '2027-06-14')!
+    expect(monday.park).toBe('magic_kingdom')
+    expect(monday.resortLevel).toBe(4) // (6 + 4 + 3) / 3 = 4.33
     expect(monday.level).toMatchObject({ level: 6, source: 'typed' })
     expect(monday.quietest).toEqual({ park: 'animal_kingdom', level: 3 })
     const current = plan.weeks.find((w) => w.current)!
