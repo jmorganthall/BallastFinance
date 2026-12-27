@@ -1037,6 +1037,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
   for (const m of eligible) {
     const { blackedOut: _, ...window } = m
     const fixed = fixedFor(m.ticketDays, m.days.length)
+    const words = shapeWords(m)
     for (const stay of input.stays) {
       const id = stay.resort.resort.id
       const isKept = keptIds.has(id)
@@ -1064,7 +1065,7 @@ export function exploreOptions(input: ExplorerInput): ExplorerResult {
         notIncluded: parts.filter((p) => p.cents === null).map((p) => p.label),
         varyingCents: sleeping.cents,
         certainty: sleeping.certainty,
-        words: shapeWords(m),
+        words,
         room,
       })
     }

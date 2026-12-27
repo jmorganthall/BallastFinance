@@ -25,6 +25,7 @@ import { runDvcPull } from '@/server/dvc-pull-runner'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
 import { tripFetchEnabled } from '@/server/trip-fetch'
+import { compareDates } from '@/domain'
 
 const TIMEZONE = process.env.HOUSEHOLD_TIMEZONE ?? 'America/Chicago'
 
@@ -191,6 +192,26 @@ async function pullCrowdCalendars(): Promise<void> {
   console.log(`[cron:crowd-calendars] kept ${done.kept} park-days across ${done.months.length} months`)
 }
 
+/**
+ * At start: whatever today's jobs would have brought and has not come yet,
+ * so a new install or an update has data in minutes and not the next
+ * morning. A source already read today is not asked again.
+ */
+async function catchUpParkData(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const today = engine.today()
+  const have = await engine.parkDataArrived()
+  if (parkDataFetchEnabled()) {
+    const on = (cronValue: string) => cronValue.trim().toLowerCase() !== 'off'
+    if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today)) await refreshParkWeather()
+    if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await refreshParkHours()
+    if (on(WAIT_POLL_CRON)) await pollWaits()
+  }
+  const crowdsOn = tripFetchEnabled() && CROWD_CALENDAR_CRON.trim().toLowerCase() !== 'off'
+  if (crowdsOn && (have.calendar.fetchedOn === null || compareDates(today, have.calendar.fetchedOn) >= 7)) await pullCrowdCalendars()
+}
+
 async function pullLodgingPrices(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine || !(await engine.lodgingPullOn())) return
@@ -241,6 +262,8 @@ export function startScheduler(): void {
   if (tripFetchEnabled()) schedule(LODGING_PRICES_CRON, 'lodging-prices', pullLodgingPrices)
   if (tripFetchEnabled()) schedule(POINTS_CHARTS_CRON, 'points-charts', pullPointsCharts)
   if (tripFetchEnabled()) schedule(DVC_AVAILABILITY_CRON, 'dvc-availability', pullDvcAvailability)
+
+  void catchUpParkData().catch((error) => console.error('[cron:park-catch-up] failed:', error))
 
   if (marketRateFetchEnabled()) {
     schedule(MARKET_RATE_CRON, 'market-rate', refreshMarketRate)

@@ -783,7 +783,7 @@ export const crowdLevels = pgTable(
 
 /**
  * A day students do not attend school (D25): the household's own fact, with
- * where it came from -- typed, an iCal feed, or the reader ("read:<model>")
+ * where it came from -- typed, or an iCal feed ("read:<model>": an AI reader since removed)
  * -- and a school-year label. Long weekends and school days missed are
  * computed from these; nothing derived is stored.
  */
@@ -1001,7 +1001,7 @@ export const dvcListings = pgTable(
     sourceUrl: text('source_url').notNull(),
     seenOn: date('seen_on').notNull(),
     /** The raw page this row was last read from (D64 (1)). */
-    /** null means: kept before 0032, or read by the reader, which does not hand the page back. */
+    /** null means: kept before 0032, or read by the AI reader since removed, which did not hand the page back. */
     pullId: uuid('pull_id').references(() => sourcePulls.id),
   },
   (t) => [

@@ -97,6 +97,7 @@ import {
   type ResortAlias,
   type ResortPerk,
   type ResortAreaFact,
+  type ResortCatalogue,
   type ResortTransportFact,
   type PlacedResort,
   staysIn,
@@ -348,7 +349,6 @@ import {
   DEFAULT_HORIZON_MONTHS,
   DVC_LISTING_SOURCES,
   CROWD_SOURCES,
-  type CrowdCalendarRead,
   type CrowdSource,
   DEFAULT_WEEK_WEIGHTS,
   diffDaysOff,
@@ -381,8 +381,7 @@ import {
   busynessSources,
   calendarMonth as layOutMonth,
   tripStage,
-  DEFAULT_QUEUE_TIMES_GROUP,
-  DEFAULT_QUEUE_TIMES_PARKS,
+  QUEUE_TIMES_PARKS,
   DESTINATIONS,
   federalHolidaysBetween,
   indexWaitHistory,
@@ -494,13 +493,12 @@ import {
   fetchForecast,
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
-  fetchRopeDropOutlook,
+  fetchCrowdOutlook,
   fetchSubseasonal,
   fetchThemeParksChildren,
-  fetchThemeParksSchedule,
+  fetchThemeParksHours,
   HOURS_DAYS_AHEAD,
 } from '@/server/park-fetch'
-import { readerEnabled, readerSourceName, readStructured, type ReaderDeps } from '@/server/reader'
 
 /** One instruction recorded as asked and done at once (D35). */
 interface DoneInstructionInput {
@@ -642,13 +640,13 @@ export interface CrowdPull {
 }
 
 /**
- * A school calendar as a feed or the reader gave it, held for the person to
- * look at before it is kept (D25, D27). Kept, it becomes days off with this
+ * A school calendar as a feed gave it, held for the person to
+ * look at before it is kept (D25). Kept, it becomes days off with this
  * source and link.
  */
 export interface SchoolCalendarPending {
   label: string
-  /** 'ical' or 'read:<model>'. */
+  /** 'ical'. */
   source: string
   sourceUrl: string
   /** The year as the document names it; a feed does not say, so each day's is worked out from its date. */
@@ -665,7 +663,7 @@ export type FeedSchoolYearDay = Pick<SchoolYearDay, 'schoolYear' | 'which' | 'da
 
 /** DVC rooms a broker had, held for the person to look at before they are kept (D26). */
 export interface DvcPull {
-  /** The source key, or 'read:<model>' when the reader read the page. */
+  /** The source key. */
   source: string
   label: string
   url: string
@@ -674,7 +672,7 @@ export interface DvcPull {
   listings: ParsedListings['listings']
   seenOn: CivilDate
   notes: string[]
-  /** The raw page (D64 (1)); absent when the reader read it, or on a hold made before raw pages were kept. */
+  /** The raw page (D64 (1)); absent on a hold made before raw pages were kept. */
   pullId?: string
 }
 
@@ -690,6 +688,23 @@ export interface ParkDataRefresh {
   notes: string[]
 }
 
+/** How far one source's days reach, and the day they last came; null when nothing ever has. */
+export interface SourceArrived {
+  reaches: CivilDate | null
+  fetchedOn: CivilDate | null
+}
+
+export interface ParkDataArrived {
+  /** The daily forecast alone. */
+  weather: SourceArrived
+  hours: SourceArrived
+  /** Queue-Times' forecast, park by park. */
+  outlook: SourceArrived
+  /** Thrill Data's year, for the months past the outlook. */
+  calendar: SourceArrived
+  waits: { latest: Date | null; postings: number }
+}
+
 /** The fetch a job or a test hands the park-data pulls. */
 export interface ParkFetchDeps {
   fetchImpl?: typeof fetch
@@ -701,9 +716,9 @@ export const NORMALS_REFRESH_AFTER_DAYS = 30
 /** What "Read it" or "Check what DVC brokers have" came back with: something to look at, or nothing with the reasons. */
 export type ReadOutcome = { ok: true; count: number } | { ok: false; notes: string[] }
 
-/** The reader's helpers a test can replace: the fetches, and the reader itself. */
-export interface ReadDeps extends ReaderDeps {
-  read?: typeof readStructured
+/** The fetch a test can replace. */
+export interface ReadDeps {
+  fetchImpl?: typeof fetch
 }
 
 /** Everything the planning sections of the trip screen show (D22): facts, plus the derivation module's views of them. */
@@ -772,6 +787,12 @@ export class Engine {
    * moment, and a read that would open a snapshot of its own uses this one.
    */
   private snapshot: boolean
+  /** What a snapshot has already read, by what was asked (`readOnce`). Always empty outside one. */
+  private readonly alreadyRead = {
+    catalogue: new Map<'all', Promise<ResortCatalogue>>(),
+    points: new Map<string, Promise<NightPoints[]>>(),
+    waits: new Map<TripDestination, Promise<Pick<BusynessSources, 'waitHistory' | 'waitParkNames' | 'waitHistoryAsOf'>>>(),
+  }
   private readonly db: Db
   private readonly householdId: Id
   private readonly actorUserId: Id | null
@@ -804,6 +825,21 @@ export class Engine {
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     )
+  }
+
+  /**
+   * A read that several parts of one page ask for, done once: inside
+   * `reading` the database cannot change, so the first answer is every
+   * answer. Outside a snapshot it always reads again. The key must name
+   * everything the read depends on, and the answer must not be changed.
+   */
+  private readOnce<K, T>(kept: Map<K, Promise<T>>, key: K, read: () => Promise<T>): Promise<T> {
+    if (!this.snapshot) return read()
+    const had = kept.get(key)
+    if (had) return had
+    const reading = read()
+    kept.set(key, reading)
+    return reading
   }
 
   /**
@@ -4751,47 +4787,24 @@ export class Engine {
 
   /**
    * How busy, from the crowd calendars (D23): "Check how busy" on a trip, and
-   * the crowd step of "Refresh park data" on the calendar (D42). The parsers
-   * first; the reader only when the action says so, after they gave nothing
-   * (D27), one page a month from the first source. What came back is held
-   * for a person to look at; nothing is a crowd level until they keep it.
+   * the crowd step of "Refresh park data" on the calendar (D42). What
+   * came back is held for a person to look at; nothing is a crowd level
+   * until they keep it.
    */
   async checkCrowds(
     input: { destination: TripDestination; months: readonly string[] },
-    options: { fallbackToReader: boolean; sources?: readonly CrowdSource[] } & ReadDeps,
+    options: { sources?: readonly CrowdSource[] } & ReadDeps = {},
   ): Promise<ReadOutcome> {
     const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
-    const read = options.read ?? readStructured
     const sources = options.sources ?? CROWD_SOURCES
     const months = [...input.months]
-    const hold = (pull: { source: string; label: string; levels: ParsedCrowdLevel[]; notes: string[] }) =>
-      this.stashCrowdPull({ ...pull, destination: input.destination, months, fetchedOn: this.today() })
     const pulled = await pullCrowdCalendar(input.destination, months, fetchImpl, sources)
     if (pulled.source) {
-      await hold({ source: pulled.source.key, label: pulled.source.label, levels: pulled.levels, notes: pulled.notes })
+      await this.stashCrowdPull({ source: pulled.source.key, label: pulled.source.label, levels: pulled.levels, notes: pulled.notes, destination: input.destination, months, fetchedOn: this.today() })
       return { ok: true, count: pulled.levels.length }
     }
-    const notes = [...pulled.notes]
-    const giveUp = async (line?: string): Promise<ReadOutcome> => {
-      await this.stashCrowdPull(null)
-      return { ok: false, notes: line ? [...notes, line] : notes }
-    }
-    if (!options.fallbackToReader) return giveUp()
-    if (!readerEnabled(options.env)) return giveUp('Add a reader key in the environment to read pages the app cannot.')
-    const first = sources[0]
-    if (!first) return giveUp()
-    const levels: ParsedCrowdLevel[] = []
-    let model = ''
-    for (const month of months) {
-      const result = await read({ source: { url: first.url(input.destination, month) }, shape: 'crowd_calendar', instruction: `Only days in ${month} matter.` }, options)
-      if (!result.ok) return giveUp(result.reason)
-      model = result.model
-      const got = (result.value as CrowdCalendarRead).levels.filter((l) => l.date.startsWith(`${month}-`))
-      if (got.length === 0) return giveUp(`The reader found no crowd levels for ${month} on ${first.label}.`)
-      levels.push(...got)
-    }
-    await hold({ source: readerSourceName(model), label: first.label, levels, notes: [...notes, `The reader read ${levels.length} park-days from ${first.label}.`] })
-    return { ok: true, count: levels.length }
+    await this.stashCrowdPull(null)
+    return { ok: false, notes: pulled.notes }
   }
 
   /** "Use these": the held pull becomes crowd levels, and the hold is cleared. */
@@ -5441,13 +5454,11 @@ export class Engine {
    * is and how it reaches the parks: the list a name is matched against
    * (D64 (2)) and a narrowing filters (D68, proposed).
    */
-  async resortCatalogue(): Promise<{
-    resorts: Resort[]
-    aliases: ResortAlias[]
-    perks: ResortPerk[]
-    areas: ResortAreaFact[]
-    transport: ResortTransportFact[]
-  }> {
+  async resortCatalogue(): Promise<ResortCatalogue> {
+    return this.readOnce(this.alreadyRead.catalogue, 'all', () => this.readResortCatalogue())
+  }
+
+  private async readResortCatalogue(): Promise<ResortCatalogue> {
     const [resortRows, aliasRows, perkRows, areaRows, transportRows] = await Promise.all([
       this.db.select().from(resortsTable).orderBy(resortsTable.destination, resortsTable.name),
       this.db.select().from(resortAliasesTable).orderBy(resortAliasesTable.source, resortAliasesTable.alias),
@@ -6009,6 +6020,10 @@ export class Engine {
 
   /** The kept points for every resort over a stretch of nights (D66). */
   async resortNightPoints(range: { from: CivilDate; to: CivilDate }): Promise<NightPoints[]> {
+    return this.readOnce(this.alreadyRead.points, `${range.from}|${range.to}`, () => this.readResortNightPoints(range))
+  }
+
+  private async readResortNightPoints(range: { from: CivilDate; to: CivilDate }): Promise<NightPoints[]> {
     const rows = await this.db
       .select()
       .from(resortNightPointsTable)
@@ -6085,20 +6100,17 @@ export class Engine {
   }
 
   /**
-   * "Read it" on a calendar source (D25, D27). A feed is read by the iCal
-   * parser; a PDF or a page has no parser, so only the reader can read it,
-   * and only when the action says so (`fallbackToReader`, set after the
-   * parser path came back empty, or at once when no parser applies). What
-   * was read is held for the person to look at; nothing is a day off until
+   * "Read it" on a calendar source (D25). A feed is read by the iCal
+   * parser; a PDF or a page, saved before only feeds could be, has no parser
+   * and its days are typed. What was read is held for the person to look at; nothing is a day off until
    * they keep it.
    */
-  async readSchoolCalendarSource(index: number, options: { fallbackToReader: boolean } & ReadDeps): Promise<ReadOutcome> {
+  async readSchoolCalendarSource(index: number, options: ReadDeps = {}): Promise<ReadOutcome> {
     const sources = await this.schoolCalendarSources()
     const source = sources[index]
     if (!source) throw new EngineError('No such calendar source.')
     const notes: string[] = []
     const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
-    const read = options.read ?? readStructured
     if (source.kind === 'ical') {
       try {
         const { items, shortEvents } = await fetchSchoolCalendarIcal(source.url, fetchImpl)
@@ -6127,48 +6139,10 @@ export class Engine {
         notes.push(`${source.label}: ${(error as Error).message}`)
       }
     } else {
-      notes.push(`${source.label}: a ${source.kind === 'pdf' ? 'PDF' : 'web page'} has no fixed shape, so only the reader can read it.`)
+      notes.push(`${source.label}: a ${source.kind === 'pdf' ? 'PDF' : 'web page'} cannot be read. Type the days off, or link the district's calendar feed.`)
     }
-    if (!options.fallbackToReader) {
-      await this.stashSchoolCalendar(null)
-      return { ok: false, notes }
-    }
-    if (!readerEnabled(options.env)) {
-      await this.stashSchoolCalendar(null)
-      return { ok: false, notes: [...notes, 'Add a reader key in the environment to read PDFs and pages.'] }
-    }
-    const result = await read({ source: { url: source.url }, shape: 'school_calendar' }, options)
-    if (!result.ok) {
-      await this.stashSchoolCalendar(null)
-      return { ok: false, notes: [...notes, result.reason] }
-    }
-    const answered = result.value as { schoolYear: string; daysOff: DayOffInput[]; firstDayOfSchool?: CivilDate | null; lastDayOfSchool?: CivilDate | null }
-    // The first and last day the reader names go through the same check as a feed's (D59 (4)).
-    const named = [
-      ...(answered.firstDayOfSchool ? [{ date: answered.firstDayOfSchool, label: 'First day of school' }] : []),
-      ...(answered.lastDayOfSchool ? [{ date: answered.lastDayOfSchool, label: 'Last day of school' }] : []),
-    ]
-    const split = splitSchoolYearDays([...answered.daysOff, ...named])
-    const calendar = { schoolYear: answered.schoolYear, daysOff: split.daysOff }
-    if (calendar.daysOff.length === 0 && split.yearDays.length === 0) {
-      await this.stashSchoolCalendar(null)
-      return { ok: false, notes: [...notes, `The reader found no days off in ${source.label}.`] }
-    }
-    await this.stashSchoolCalendar({
-      label: source.label,
-      source: readerSourceName(result.model),
-      sourceUrl: source.url,
-      schoolYear: calendar.schoolYear,
-      items: calendar.daysOff,
-      yearDays: split.yearDays,
-      readOn: this.today(),
-      notes: [
-        ...notes,
-        `The reader read ${calendar.daysOff.length} ${calendar.daysOff.length === 1 ? 'day' : 'days'} off from ${source.label}${schoolYearDaysNote(split.yearDays)}.`,
-        ...[schoolLeftOutNote(0, split.schoolDays)].filter((n): n is string => n !== null),
-      ],
-    })
-    return { ok: true, count: calendar.daysOff.length }
+    await this.stashSchoolCalendar(null)
+    return { ok: false, notes }
   }
 
   async pendingSchoolCalendar(): Promise<SchoolCalendarPending | null> {
@@ -6233,16 +6207,13 @@ export class Engine {
   }
 
   /**
-   * "Check what DVC brokers have" (D26, D27): the broker sources in order
-   * for the trip's dates two days either side; when every parser came back
-   * empty and the action allows it, the reader reads the first source's
-   * page. What came back is held for the person to look at.
+   * "Check what DVC brokers have" (D26): the broker sources in order
+   * for the trip's dates two days either side. What came back is held for the person to look at.
    */
-  async checkDvcListings(tripId: Id, options: { fallbackToReader: boolean } & ReadDeps): Promise<ReadOutcome> {
+  async checkDvcListings(tripId: Id, options: ReadDeps = {}): Promise<ReadOutcome> {
     const trip = await this.tripInHousehold(this.db, tripId)
     const window = listingWindow(trip)
     const fetchImpl = options.fetchImpl ?? fetch
-    const read = options.read ?? readStructured
     const pulled = await pullDvcListings(window, fetchImpl)
     if (pulled.source && pulled.url) {
       // The page is kept as it arrived before anything read from it is (D64 (1)).
@@ -6250,38 +6221,8 @@ export class Engine {
       await this.stashDvcPull({ source: pulled.source.key, label: pulled.source.label, url: pulled.url, from: window.from, to: window.to, listings: pulled.listings, seenOn: this.today(), notes: pulled.notes, pullId })
       return { ok: true, count: pulled.listings.length }
     }
-    const notes = [...pulled.notes]
-    if (!options.fallbackToReader) {
-      await this.stashDvcPull(null)
-      return { ok: false, notes }
-    }
-    if (!readerEnabled(options.env)) {
-      await this.stashDvcPull(null)
-      return { ok: false, notes: [...notes, 'Add a reader key in the environment to read pages the app cannot.'] }
-    }
-    const first = DVC_LISTING_SOURCES[0]!
-    const url = first.url(window)
-    const result = await read({ source: { url }, shape: 'dvc_listings', instruction: `Only rooms with a check-in between ${window.from} and ${window.to} matter.` }, options)
-    if (!result.ok) {
-      await this.stashDvcPull(null)
-      return { ok: false, notes: [...notes, result.reason] }
-    }
-    const listings = (result.value as { listings: ParsedListings['listings'] }).listings.filter((l) => l.checkIn >= window.from && l.checkIn <= window.to)
-    if (listings.length === 0) {
-      await this.stashDvcPull(null)
-      return { ok: false, notes: [...notes, `The reader found no rooms for those dates on ${first.label}.`] }
-    }
-    await this.stashDvcPull({
-      source: readerSourceName(result.model),
-      label: first.label,
-      url,
-      from: window.from,
-      to: window.to,
-      listings,
-      seenOn: this.today(),
-      notes: [...notes, `The reader read ${listings.length} rooms from ${first.label}.`],
-    })
-    return { ok: true, count: listings.length }
+    await this.stashDvcPull(null)
+    return { ok: false, notes: pulled.notes }
   }
 
   async pendingDvcPull(): Promise<DvcPull | null> {
@@ -6412,49 +6353,9 @@ export class Engine {
     return rows.map((r) => ({ parkName: r.parkName, date: String(r.date).slice(0, 10), meanWaitMinutes: Number(r.mean), observations: Number(r.observations) }))
   }
 
-  /** The names Queue-Times files the four parks under, laid over by a setting (park_wait_names). */
-  async waitParkNames(): Promise<WaitParkNames> {
-    const stored = await this.getSetting<Partial<Record<string, string>>>('park_wait_names', {})
-    return { ...DEFAULT_QUEUE_TIMES_PARKS, ...(stored && typeof stored === 'object' ? stored : {}) } as WaitParkNames
-  }
-
-  async waitParkGroup(): Promise<string> {
-    return this.getSetting<string>('park_wait_group', DEFAULT_QUEUE_TIMES_GROUP)
-  }
-
-  /** The crowd outlook's address, or '' when none is set: there is no default (see park-fetch.ts). */
-  async outlookUrl(): Promise<string> {
-    return this.getSetting<string>('ropedrop_outlook_url', '')
-  }
-
-  /**
-   * Where the park data comes from, as the household may set it: the crowd
-   * outlook's address and the names the wait feed files the four parks under.
-   * An empty address turns the outlook off; an empty name puts that park's
-   * default back. Only https addresses are kept, so a typo cannot send the
-   * nightly job somewhere plain.
-   */
-  async setParkDataSources(input: { outlookUrl: string; waitParkNames: WaitParkNames }): Promise<void> {
-    const url = input.outlookUrl.trim()
-    if (url !== '') {
-      let parsed: URL
-      try {
-        parsed = new URL(url)
-      } catch {
-        throw new TripPlanError('The crowd outlook address is not a web address.')
-      }
-      if (parsed.protocol !== 'https:') throw new TripPlanError('The crowd outlook address must start with https://.')
-    }
-    await this.putSetting('ropedrop_outlook_url', url)
-
-    const names: WaitParkNames = {}
-    for (const [park, name] of Object.entries(input.waitParkNames)) {
-      const tidy = (name ?? '').trim()
-      if (tidy !== '') names[park as TripPark] = tidy
-    }
-    await this.putSetting('park_wait_names', names)
-    // The park ids the wait feed was matched under belong to the old names. Cleared as false: a setting's value is never null.
-    await this.putSetting('park_wait_ids', false)
+  /** The names Queue-Times files the four parks under, and so the names the wait history is kept under. */
+  waitParkNames(): WaitParkNames {
+    return QUEUE_TIMES_PARKS
   }
 
   /** The park ids the hours feed knows the four parks by, found once and kept (park_hours_ids). */
@@ -6481,18 +6382,17 @@ export class Engine {
    * history indexed once. The choosing is busynessFor's.
    */
   async busynessSources(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<BusynessSources> {
-    const [crowdLevels, summaries, waitParkNames, waitHistoryAsOf] = await Promise.all([
+    const [crowdLevels, waits] = await Promise.all([
       this.crowdLevels(destination, range.from, range.to),
-      this.waitHistory({}, destination),
-      this.waitParkNames(),
-      this.waitHistoryAsOf(),
+      // The whole wait history, whatever the dates: read once for a page, however many months it draws.
+      this.readOnce(this.alreadyRead.waits, destination, () => this.waitSources(destination)),
     ])
-    return busynessSources(crowdLevels, {
-      outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE),
-      waitHistory: indexWaitHistory(summaries),
-      waitParkNames,
-      waitHistoryAsOf,
-    })
+    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE), ...waits })
+  }
+
+  private async waitSources(destination: TripDestination): Promise<Pick<BusynessSources, 'waitHistory' | 'waitParkNames' | 'waitHistoryAsOf'>> {
+    const [summaries, waitParkNames, waitHistoryAsOf] = await Promise.all([this.waitHistory({}, destination), this.waitParkNames(), this.waitHistoryAsOf()])
+    return { waitHistory: indexWaitHistory(summaries), waitParkNames, waitHistoryAsOf }
   }
 
   /**
@@ -6569,11 +6469,12 @@ export class Engine {
         }
         for (const park of parks ?? []) {
           try {
-            const got = await fetchThemeParksSchedule(park.id, fetchImpl)
+            const got = await fetchThemeParksHours(park.id, today, fetchImpl)
             if (got.reason) {
               note(`${PARK_LABELS[park.park]} hours: ${got.reason}`)
               continue
             }
+            if (got.stopped) note(`${PARK_LABELS[park.park]} hours: ${got.stopped}`)
             const horizon = addDays(today, HOURS_DAYS_AHEAD)
             const rows = got.rows.filter((r) => compareDates(r.date, today) >= 0 && compareDates(r.date, horizon) <= 0)
             done.hours += await this.recordParkHours(rows, { destination, park: park.park, source: THEMEPARKS_SOURCE, fetchedOn: today })
@@ -6586,17 +6487,60 @@ export class Engine {
       }
     }
 
-    const outlookUrl = parts.includes('outlook') ? await this.outlookUrl() : ''
-    if (outlookUrl !== '') {
+    if (parts.includes('outlook')) {
       try {
-        const got = await fetchRopeDropOutlook(outlookUrl, fetchImpl)
-        if (got.reason) note(`Crowd outlook: ${got.reason}`)
-        else done.outlook += await this.recordCrowdLevels(got.rows, { destination, source: OUTLOOK_SOURCE, fetchedOn: today })
+        for (const park of await this.waitParks(fetchImpl, done.notes)) {
+          try {
+            const got = await fetchCrowdOutlook(park, today, fetchImpl)
+            if (got.reason) note(`Crowd outlook, ${PARK_LABELS[park.park]}: ${got.reason}`)
+            else done.outlook += await this.recordCrowdLevels(got.rows, { destination, source: OUTLOOK_SOURCE, fetchedOn: today })
+          } catch (error) {
+            note(`Crowd outlook, ${PARK_LABELS[park.park]}: ${(error as Error).message}`)
+          }
+        }
       } catch (error) {
         note(`Crowd outlook: ${(error as Error).message}`)
       }
     }
     return done
+  }
+
+  /**
+   * What has actually arrived from each source, for Data collection and for
+   * the catch-up at start: how far it reaches and when it last came. Null
+   * dates say nothing has ever arrived.
+   */
+  async parkDataArrived(destination: TripDestination = 'wdw'): Promise<ParkDataArrived> {
+    const newest = async (source: string) => {
+      const c = crowdLevelsTable
+      const [row] = await this.db
+        .select({ reaches: sql<string | null>`max(${c.date})::text`, fetchedOn: sql<string | null>`max(${c.fetchedOn})::text` })
+        .from(c)
+        .where(and(eq(c.destination, destination), eq(c.source, source)))
+      return { reaches: row?.reaches ?? null, fetchedOn: row?.fetchedOn ?? null }
+    }
+    const w = parkWeatherTable
+    const h = parkHoursTable
+    const [[weather], [hours], outlook, calendar, [waits]] = await Promise.all([
+      this.db
+        .select({ reaches: sql<string | null>`max(${w.date})::text`, fetchedOn: sql<string | null>`max(${w.fetchedOn})::text` })
+        .from(w)
+        .where(and(eq(w.destination, destination), eq(w.horizon, 'forecast'))),
+      this.db
+        .select({ reaches: sql<string | null>`max(${h.date})::text`, fetchedOn: sql<string | null>`max(${h.fetchedOn})::text` })
+        .from(h)
+        .where(eq(h.destination, destination)),
+      newest(OUTLOOK_SOURCE),
+      newest('thrill_data'),
+      this.db.select({ latest: sql<string | null>`max(${waitObservationsTable.observedAt})`, postings: count() }).from(waitObservationsTable),
+    ])
+    return {
+      weather: { reaches: weather?.reaches ?? null, fetchedOn: weather?.fetchedOn ?? null },
+      hours: { reaches: hours?.reaches ?? null, fetchedOn: hours?.fetchedOn ?? null },
+      outlook,
+      calendar,
+      waits: { latest: waits?.latest ? new Date(waits.latest) : null, postings: waits?.postings ?? 0 },
+    }
   }
 
   private async normalsNeedRefresh(destination: TripDestination, today: CivilDate): Promise<boolean> {
@@ -6609,7 +6553,7 @@ export class Engine {
   }
 
   /**
-   * One poll of the live waits (D28): the four parks by the names set,
+   * One poll of the live waits (D28): the four parks,
    * each ride's posted wait with the feed's own timestamp. A name the
    * feed does not carry is said out loud in the log. Re-polling the same
    * postings stores nothing new.
@@ -6636,18 +6580,17 @@ export class Engine {
   }
 
   /**
-   * The parks the wait feed knows by the names set. A full match is kept in
+   * The parks the wait feed knows. A full match is kept in
    * a setting (park_wait_ids) so a poll every five minutes does not ask for
    * the list every time; a name the feed did not carry is looked for again
    * on every poll, and said out loud each time.
    */
   private async waitParks(fetchImpl: typeof fetch, notes: string[]): Promise<ResolvedPark[]> {
-    const names = await this.waitParkNames()
-    const group = await this.waitParkGroup()
-    const key = JSON.stringify({ names, group })
+    const names = this.waitParkNames()
+    const key = JSON.stringify(names)
     const cached = await this.getSetting<{ key: string; parks: ResolvedPark[] } | null>('park_wait_ids', null)
     if (cached && typeof cached === 'object' && cached.key === key && Array.isArray(cached.parks) && cached.parks.length > 0) return cached.parks
-    const found = await fetchQueueTimesParks(names, group, fetchImpl)
+    const found = await fetchQueueTimesParks(names, fetchImpl)
     if (found.missing.length > 0) {
       const line = `Posted waits: the wait service did not list ${found.missing.join(', ')}.`
       console.error(`[park-data] ${line}`)

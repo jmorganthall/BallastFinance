@@ -169,32 +169,76 @@ export function normaliseResortName(name: string): string {
     .replace(/\s+/g, ' ')
 }
 
+/** The resort list a name is matched against. */
+export interface ResortNames {
+  resorts: readonly Resort[]
+  aliases: readonly ResortAlias[]
+}
+
+/** A catalogue's names reduced once: which resort ids each reduced name could mean. */
+interface NameIndex {
+  byId: ReadonlyMap<string, Resort>
+  own: ReadonlyMap<string, readonly string[]>
+  /** By source, then reduced alias. */
+  aliases: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>
+  /** Names already looked up, by source then the name as written. */
+  resolved: Map<string, Map<string, Resort | null>>
+}
+
+/**
+ * Pricing a search asks which resort a name means for every rate at every
+ * resort, tens of thousands of times, and reducing a name is slow. So a
+ * catalogue's names are reduced once and each name looked up once. Held only
+ * as long as the catalogue itself is; a catalogue is never changed in place.
+ */
+const NAME_INDEXES = new WeakMap<ResortNames, NameIndex>()
+
+function nameIndexOf(catalogue: ResortNames): NameIndex {
+  const had = NAME_INDEXES.get(catalogue)
+  if (had) return had
+  const add = (map: Map<string, string[]>, key: string, id: string) => {
+    const ids = map.get(key)
+    if (!ids) map.set(key, [id])
+    else if (!ids.includes(id)) ids.push(id)
+  }
+  const own = new Map<string, string[]>()
+  for (const r of catalogue.resorts) add(own, normaliseResortName(r.name), r.id)
+  const aliases = new Map<string, Map<string, string[]>>()
+  for (const a of catalogue.aliases) {
+    const ofSource = aliases.get(a.source) ?? new Map<string, string[]>()
+    aliases.set(a.source, ofSource)
+    add(ofSource, normaliseResortName(a.alias), a.resortId)
+  }
+  const index: NameIndex = { byId: new Map(catalogue.resorts.map((r) => [r.id, r])), own, aliases, resolved: new Map() }
+  NAME_INDEXES.set(catalogue, index)
+  return index
+}
+
 /**
  * Which resort a source's name means, or null when nothing matches:
  * the resort's own name, then an alias kept for that source, then one for
  * any source. Two resorts sharing a normalised name is a catalogue error,
  * and refuses rather than picks.
  */
-export function resolveResort(
-  source: string,
-  name: string,
-  catalogue: { resorts: readonly Resort[]; aliases: readonly ResortAlias[] },
-): Resort | null {
+export function resolveResort(source: string, name: string, catalogue: ResortNames): Resort | null {
+  const index = nameIndexOf(catalogue)
+  const ofSource = index.resolved.get(source) ?? new Map<string, Resort | null>()
+  index.resolved.set(source, ofSource)
+  const had = ofSource.get(name)
+  if (had !== undefined) return had
+  const found = lookUpResort(source, name, index)
+  ofSource.set(name, found)
+  return found
+}
+
+function lookUpResort(source: string, name: string, index: NameIndex): Resort | null {
   const key = normaliseResortName(name)
   if (key === '') return null
-  const byId = new Map(catalogue.resorts.map((r) => [r.id, r]))
-  const pick = (ids: string[]): Resort | null => {
-    const unique = [...new Set(ids)]
-    if (unique.length > 1) throw new ResortError(`"${name}" could be ${unique.join(' or ')}; the resort list needs fixing.`)
-    return unique.length === 1 ? (byId.get(unique[0]!) ?? null) : null
+  const pick = (ids: readonly string[] = []): Resort | null => {
+    if (ids.length > 1) throw new ResortError(`"${name}" could be ${ids.join(' or ')}; the resort list needs fixing.`)
+    return ids.length === 1 ? (index.byId.get(ids[0]!) ?? null) : null
   }
-  const own = pick(catalogue.resorts.filter((r) => normaliseResortName(r.name) === key).map((r) => r.id))
-  if (own) return own
-  for (const from of [source, ANY_SOURCE]) {
-    const hit = pick(catalogue.aliases.filter((a) => a.source === from && normaliseResortName(a.alias) === key).map((a) => a.resortId))
-    if (hit) return hit
-  }
-  return null
+  return pick(index.own.get(key)) ?? pick(index.aliases.get(source)?.get(key)) ?? pick(index.aliases.get(ANY_SOURCE)?.get(key))
 }
 
 /**
@@ -205,11 +249,7 @@ export function resolveResort(
  * a quote typed as "Pop Century" meets Disney's rate for "Pop Century
  * Resort".
  */
-export function canonicalStay(
-  key: string,
-  source: string,
-  catalogue: { resorts: readonly Resort[]; aliases: readonly ResortAlias[] },
-): string {
+export function canonicalStay(key: string, source: string, catalogue: ResortNames): string {
   const k = key.trim()
   if (k === 'all' || k.startsWith('tier:') || k.startsWith('resort:')) return k
   const resort = resolveResort(source, k, catalogue)
@@ -229,6 +269,15 @@ export function unmatchedNames(
     if (!resolveResort(source, k, catalogue)) out.add(k)
   }
   return [...out].sort()
+}
+
+/** Every resort, the spellings kept for them, their perks, and where each is and how it reaches the parks. */
+export interface ResortCatalogue extends ResortNames {
+  resorts: Resort[]
+  aliases: ResortAlias[]
+  perks: ResortPerk[]
+  areas: ResortAreaFact[]
+  transport: ResortTransportFact[]
 }
 
 // -- where a resort is, and how it reaches the parks (D68, proposed)

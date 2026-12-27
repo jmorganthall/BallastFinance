@@ -8,8 +8,7 @@
  * what it runs into) and scored; the top ten are shown with the reasons.
  *
  * School days off are the household's own facts (school_days_off): typed,
- * imported from an iCal feed, or read from the district's PDF by the reader
- * (D27). Federal holidays are computed here, with the observed-day rules.
+ * or imported from an iCal feed. Federal holidays are computed here, with the observed-day rules.
  * DVC broker listings (D26) are reference data read from a public page by a
  * parser behind the same shape as the crowd sources; the parser is here so
  * a page that changes shape breaks one test, not a screen.
@@ -72,6 +71,7 @@ export interface DayOffInput {
 }
 
 
+/** Only a feed can be read. 'pdf' and 'page' are links saved while the AI reader existed; they still list, and are never offered. */
 export type SchoolCalendarSourceKind = 'ical' | 'pdf' | 'page'
 
 export const SCHOOL_CALENDAR_SOURCE_KINDS: readonly SchoolCalendarSourceKind[] = ['ical', 'pdf', 'page']
@@ -806,7 +806,7 @@ export interface DvcListing {
   nights: number
   points: number | null
   priceCents: Cents | null
-  /** The source key, or 'read:<model>' when the reader read the page. */
+  /** The source key; a listing kept before the reader was removed says 'read:<model>'. */
   source: string
   sourceUrl: string
   seenOn: CivilDate

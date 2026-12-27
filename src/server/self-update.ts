@@ -23,7 +23,7 @@
  * the engine) and settled afterwards by comparing builds -- `settleAttempt` --
  * which is the only conclusive answer.
  *
- * The token lives in the environment only, like the reader's key: never in the
+ * The token lives in the environment only: never in the
  * database, never on a page, never in a log. Modelled on PathBrain's
  * `updates.py`.
  */
