@@ -4491,12 +4491,14 @@ export class Engine {
         ? await this.wayLodgingFor(trip, { from: compareDates(today, from) < 0 ? today : from, to: compareDates(horizonEnd, to) > 0 ? horizonEnd : to })
         : null
     const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, lodgingFor, today }
-    const parkDayPlan = await this.parkDayPlanFor(trip, days, busyness)
+    // One read of the weather, so a day's card and the park plan can never disagree about it.
+    const weather = await this.parkWeather({ from: trip.startDate, to: trip.endDate }, trip.destination)
+    const parkDayPlan = await this.parkDayPlanFor(trip, days, busyness, weather)
     return {
       trip,
       variant,
       days,
-      dayViews: dayPlan(trip, days, reservations, crowdLevels, busyness),
+      dayViews: dayPlan(trip, days, reservations, crowdLevels, busyness, weather),
       reservations,
       money: reservationMoney(reservations),
       tasks,
@@ -4575,13 +4577,13 @@ export class Engine {
   async parkDayPlan(tripId: Id): Promise<ParkDayPlan> {
     const trip = await this.tripInHousehold(this.db, tripId)
     const days = await this.listTripDays(tripId)
-    const busyness = await this.busynessSources({ from: trip.startDate, to: trip.endDate }, trip.destination)
-    return this.parkDayPlanFor(trip, days, busyness)
+    const range = { from: trip.startDate, to: trip.endDate }
+    const [busyness, weather] = await Promise.all([this.busynessSources(range, trip.destination), this.parkWeather(range, trip.destination)])
+    return this.parkDayPlanFor(trip, days, busyness, weather)
   }
 
-  private async parkDayPlanFor(trip: Trip, days: readonly TripDay[], busyness: BusynessSources): Promise<ParkDayPlan> {
-    const range = { from: trip.startDate, to: trip.endDate }
-    const [weather, hours] = await Promise.all([this.parkWeather(range, trip.destination), this.parkHours(range, trip.destination)])
+  private async parkDayPlanFor(trip: Trip, days: readonly TripDay[], busyness: BusynessSources, weather: readonly ParkWeather[]): Promise<ParkDayPlan> {
+    const hours = await this.parkHours({ from: trip.startDate, to: trip.endDate }, trip.destination)
     return planParkDays({ days, busyness, weather, hours, today: this.today() })
   }
 

@@ -329,6 +329,14 @@ describeDb('park data', () => {
       expect((await engine.tripPlanView(tripId))!.parkDayPlan.assignments.map((a) => a.park)).toEqual(['epcot', 'magic_kingdom', 'animal_kingdom', 'hollywood_studios'])
     })
 
+    it("each day's card carries the weather the park plan read, and a day nothing covers carries none", async () => {
+      const uncovered = (await engine.createTrip({ name: 'No weather yet', startDate: '2029-03-01', endDate: '2029-03-02', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })).id
+      const byDate = new Map((await engine.tripPlanView(tripId))!.dayViews.map((d) => [d.date, d.weather]))
+      expect(byDate.get('2026-10-29')).toEqual({ highF: 84, lowF: 68, precipChance: 10, horizon: 'forecast', fetchedOn: TODAY, source: 'open_meteo' })
+      expect(byDate.get('2026-10-30')).toMatchObject({ precipChance: 70, horizon: 'forecast' })
+      expect((await engine.tripPlanView(uncovered))!.dayViews.map((d) => d.weather)).toEqual([null, null])
+    })
+
     it('"Use this plan" writes each changed day as the ordinary park fact, one event per day, refusing a stale page', async () => {
       const shown = (await engine.parkDayPlan(tripId)).assignments
       const before = (await dayEvents()).length

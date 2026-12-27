@@ -103,7 +103,7 @@ import {
 } from '@/domain'
 import { TravelerFields } from '../traveler-fields'
 import { CarFields } from '../car-fields'
-import { ParkCalendar } from '../park-calendar'
+import { ParkCalendar, WeatherWords } from '../park-calendar'
 
 export const dynamic = 'force-dynamic'
 
@@ -429,7 +429,7 @@ export default async function TripPage({
       </div>
 
       {/* Wide screens: the calendar and the money across the page, the rest side by side (D48). */}
-      <div data-wide="" className="grid items-start gap-x-4 xl:grid-cols-2">
+      <div data-wide="" className="grid grid-cols-1 items-start gap-x-4 xl:grid-cols-2">
         {/* ------------------------------------------------------------ When */}
         <Section
           id="when"
@@ -786,7 +786,8 @@ export default async function TripPage({
             <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
               Which park, rope drop or a lie-in, and what is booked that day. How busy comes from a public crowd calendar
               (1 quiet to 10 packed), fetched only when you ask, shown before it is kept, and never over a level you typed.
-              A level over {CROWD_STALE_AFTER_DAYS} days old is marked.
+              A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by Open-Meteo, is what is typical for the date
+              until the trip is close enough for an outlook, then a forecast.
             </p>
             {planning ? (
               <form action={checkCrowdsAction} className="shrink-0">
@@ -1364,6 +1365,9 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
             Quietest that day: {PARK_LABELS[day.quietest.park]} ({day.quietest.level}).
           </span>
         ) : null}
+      </p>
+      <p className="mt-1 text-sm">
+        <WeatherWords weather={day.weather} today={today} />
       </p>
 
       {day.reservations.length > 0 ? (
