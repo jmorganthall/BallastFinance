@@ -12,22 +12,18 @@
 import Link from 'next/link'
 import { requireEngine } from '@/server/session'
 import { Card, Hint, humanDate, Money, PageHeader, Pill, Problem } from '@/components/ui'
+import { AssetEditor } from '@/components/asset-forms'
 import {
   createAssetAction,
   linkDebtToAssetAction,
-  removeAssetAction,
   saveHomeBuyingAction,
-  updateAssetAction,
 } from '@/server/actions'
 import {
   dollarsForInput,
   homeBuyingFormValuesOf,
-  mpgForInput,
   percentForInput,
   parseAmountOrNull,
   valueFreshness,
-  vehicleMpgSentence,
-  type Asset,
   type HomeCost,
 } from '@/domain'
 
@@ -217,13 +213,8 @@ export default async function EquityPage({
                 {freshness.stale ? `, ${freshness.ageDays} days ago` : ''}), less{' '}
                 <Money cents={row.sellingCostCents} /> to sell, less <Money cents={row.owedCents} /> owed
                 {row.debts.length > 0 ? ` on ${row.debts.map((d) => d.name).join(' and ')}` : ''}.
-                {row.asset.kind === 'vehicle' ? ` ${vehicleMpgSentence(row.asset)}` : ''}
               </p>
-              <AssetEditor
-                asset={row.asset}
-                valueBox={dollarsBox(row.asset.valueCents)}
-                sellingBox={percentBox(row.asset.sellingCostBasisPoints)}
-              />
+              {row.asset.kind === 'home' ? <AssetEditor asset={row.asset} back="equity" /> : <OnVehicles id={row.asset.id} />}
             </Card>
           )
         })}
@@ -231,42 +222,40 @@ export default async function EquityPage({
         {sold.map((asset) => (
           <Card key={asset.id} className="opacity-70">
             <span className="font-medium">{asset.name}</span> <Pill>Sold</Pill>
-            <AssetEditor asset={asset} valueBox={dollarsBox(asset.valueCents)} sellingBox={percentBox(asset.sellingCostBasisPoints)} />
+            {asset.kind === 'home' ? <AssetEditor asset={asset} back="equity" /> : <OnVehicles id={asset.id} />}
           </Card>
         ))}
 
         <Card>
           <details open={view.assets.length === 0}>
-            <summary className="cursor-pointer text-sm font-medium">Add a home or vehicle</summary>
+            <summary className="cursor-pointer text-sm font-medium">Add a home</summary>
             <form action={createAssetAction} className="mt-4 space-y-4">
+              <input type="hidden" name="kind" value="home" />
               <label className="block text-sm font-medium">
                 Name
                 <input name="name" required placeholder="Our house" className={input} />
               </label>
               <label className="block text-sm font-medium">
-                Kind
-                <select name="kind" className={input}>
-                  <option value="home">Home</option>
-                  <option value="vehicle">Vehicle</option>
-                </select>
-              </label>
-              <label className="block text-sm font-medium">
-                What it would sell for (from Zillow, KBB or an appraisal)
+                What it would sell for (from Zillow or an appraisal)
                 <input name="value" required inputMode="decimal" placeholder="425000" className={input} />
               </label>
               <label className="block text-sm font-medium">
                 Cost of selling, %
-                <input name="selling_cost" inputMode="decimal" placeholder="7 for a home, 0 for a car" className={input} />
+                <input name="selling_cost" inputMode="decimal" placeholder="7" className={input} />
                 <span className="mt-1 block text-xs font-normal text-[var(--color-ink-soft)]">
-                  Agent and closing costs. Leave blank for 7% on a home and 0% on a vehicle.
+                  Agent and closing costs. Leave blank for 7%.
                 </span>
               </label>
-              <MpgFields city="" highway="" note="A vehicle only. A trip that drives it prices its fuel from these." />
               <button type="submit" className={primaryButton}>
                 Add it
               </button>
             </form>
           </details>
+          <p className="mt-4 text-sm">
+            <Link href="/vehicles#add" className="text-[var(--color-accent)] underline underline-offset-4">
+              Add a vehicle on the Vehicles page
+            </Link>
+          </p>
         </Card>
       </div>
 
@@ -402,71 +391,13 @@ function CostParts({ cost }: { cost: HomeCost }) {
   )
 }
 
-/** A vehicle's two miles-per-gallon boxes (D67). Blank means not stated. */
-function MpgFields({ city, highway, note }: { city: string; highway: string; note: string }) {
+/** A vehicle is changed on its own page, with its loan and its trips. */
+function OnVehicles({ id }: { id: string }) {
   return (
-    <div>
-      <div className="grid grid-cols-2 gap-4">
-        <label className="block text-sm font-medium">
-          City mpg
-          <input name="city_mpg" inputMode="numeric" defaultValue={city} placeholder="19" className={input} />
-        </label>
-        <label className="block text-sm font-medium">
-          Highway mpg
-          <input name="highway_mpg" inputMode="numeric" defaultValue={highway} placeholder="27" className={input} />
-        </label>
-      </div>
-      <span className="mt-1 block text-xs text-[var(--color-ink-soft)]">{note}</span>
-    </div>
-  )
-}
-
-function AssetEditor({
-  asset,
-  valueBox,
-  sellingBox,
-}: {
-  asset: Pick<Asset, 'id' | 'name' | 'state' | 'kind' | 'cityMpg' | 'highwayMpg'>
-  valueBox: string
-  sellingBox: string
-}) {
-  return (
-    <details className="mt-2">
-      <summary className="cursor-pointer text-xs font-medium text-[var(--color-accent)]">Change</summary>
-      <form action={updateAssetAction} className="mt-4 space-y-4">
-        <input type="hidden" name="asset_id" value={asset.id} />
-        <label className="block text-sm font-medium">
-          Name
-          <input name="name" defaultValue={asset.name} className={input} />
-        </label>
-        <label className="block text-sm font-medium">
-          What it would sell for
-          <input name="value" inputMode="decimal" defaultValue={valueBox} className={input} />
-        </label>
-        <label className="block text-sm font-medium">
-          Cost of selling, %
-          <input name="selling_cost" inputMode="decimal" defaultValue={sellingBox} className={input} />
-        </label>
-        {asset.kind === 'vehicle' ? (
-          <MpgFields
-            city={mpgForInput(asset.cityMpg)}
-            highway={mpgForInput(asset.highwayMpg)}
-            note="From the window sticker or fueleconomy.gov. A trip that drives it prices the drive at the highway figure."
-          />
-        ) : null}
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="sold" defaultChecked={asset.state === 'sold'} /> We&apos;ve sold it
-        </label>
-        <button type="submit" className={secondaryButton}>
-          Save
-        </button>
-      </form>
-      <form action={removeAssetAction} className="mt-2">
-        <input type="hidden" name="asset_id" value={asset.id} />
-        <button type="submit" className="w-full rounded-lg px-4 py-2 text-sm text-[var(--color-behind)]">
-          Remove — it was added by mistake
-        </button>
-      </form>
-    </details>
+    <p className="mt-2 text-xs font-medium">
+      <Link href={`/vehicles#vehicle-${id}`} className="text-[var(--color-accent)] underline underline-offset-4">
+        Change it on the Vehicles page
+      </Link>
+    </p>
   )
 }

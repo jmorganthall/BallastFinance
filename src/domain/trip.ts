@@ -749,7 +749,7 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
         note: `${Math.round(drive.miles * 2)} miles at ${mpgNote}, gas ${(gas.centsPerGallon / 100).toFixed(2)}/gal`,
       })
     } else if (economy.state === 'no_mpg') {
-      typed('travel', 'Fuel, there and back', 1, start, `Add miles per gallon to ${economy.vehicleName} under What could we buy? to fill this in`)
+      typed('travel', 'Fuel, there and back', 1, start, `Add miles per gallon to ${economy.vehicleName} on the Vehicles page to fill this in`)
     } else if (economy.state === 'no_car') {
       typed('travel', 'Fuel, there and back', 1, start, 'Pick the car on the trip to fill this in')
     } else {

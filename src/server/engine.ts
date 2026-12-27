@@ -305,6 +305,9 @@ import {
   type TripDestination,
   type TripFuelEconomy,
   type TripVehicle,
+  type VehiclesView,
+  tripCarPickedFor,
+  vehiclesView,
   type TripLine,
   type TripLineCategory,
   type TripVariant,
@@ -4040,6 +4043,19 @@ export class Engine {
       fuelEconomy: tripFuelEconomy(trip.car, vehicle),
       carOptions: tripCarOptions(trip.car, vehicles),
     }
+  }
+
+  /** The Vehicles page: each car with its loan and its trips, read in one moment by the caller. */
+  async vehicles(openedFor: { loanId?: Id; tripId?: Id } = {}): Promise<VehiclesView> {
+    const [assets, debts, trips] = await Promise.all([this.listAssets(), this.listDebts(), this.listTrips()])
+    return vehiclesView({ assets, debts, trips, today: this.today(), openedFor })
+  }
+
+  /** Pick a trip's car from the vehicle's side (D67), or take it off (null). The trip keeps the seats it had. */
+  async setTripVehicle(tripId: Id, vehicleId: Id | null): Promise<void> {
+    const trip = (await this.listTrips()).find((t) => t.id === tripId)
+    if (!trip) throw new EngineError('No such trip in this household')
+    await this.updateTrip(tripId, { car: tripCarPickedFor(trip, vehicleId) })
   }
 
   /** The car picker on a new trip (D67): no car, or one of the vehicles the household owns. */

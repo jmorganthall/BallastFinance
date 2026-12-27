@@ -1125,10 +1125,31 @@ export async function saveNudgeSettingsAction(formData: FormData): Promise<void>
 
 const EQUITY_PATH = '/debts/equity'
 
-/** Back to the equity screen, with a message when something was refused. */
-function backToEquity(message: string | null): never {
+/**
+ * Back to the page the form is on, with a message when something was refused.
+ * A home or vehicle form says which in `back`: Vehicles, the loan's own page,
+ * or (nothing said) What could we buy?. The loan and trip a vehicle was being
+ * added for stay in the address after a refusal, so the form still has them.
+ */
+function backFrom(formData: FormData, message: string | null): never {
+  const back = formData.get('back')
+  // A debt's page says its own `error` and `saved` further down, beside another form.
+  const [failed, done] = back === 'debt' ? ['vehicle_error', 'vehicle_saved'] : ['error', 'saved']
+  const query = new URLSearchParams(message ? { [failed]: message } : { [done]: '1' })
+  if (back === 'vehicles' && message) {
+    for (const key of ['loan', 'trip']) {
+      const value = String(formData.get(key) ?? '')
+      if (value) query.set(key, value)
+    }
+  }
+  const path =
+    back === 'vehicles'
+      ? '/vehicles'
+      : back === 'debt'
+        ? `/debts/${encodeURIComponent(String(formData.get('debt_id')))}`
+        : EQUITY_PATH
   afterWrite()
-  redirect(message ? `${EQUITY_PATH}?error=${encodeURIComponent(message)}` : `${EQUITY_PATH}?saved=1`)
+  redirect(`${path}?${query}`)
 }
 
 /** An engine or domain refusal becomes a message on the page; anything else is a real fault. */
@@ -1149,7 +1170,7 @@ async function mpgOf(formData: FormData): Promise<{ cityMpg: number | null; high
   const { parseMpgBox, MAX_MPG } = await import('@/domain')
   const city = parseMpgBox(String(formData.get('city_mpg') ?? ''))
   const highway = parseMpgBox(String(formData.get('highway_mpg') ?? ''))
-  if (!city.ok || !highway.ok) backToEquity(`Enter miles per gallon as a whole number from 1 to ${MAX_MPG}, like 27, or leave it blank.`)
+  if (!city.ok || !highway.ok) backFrom(formData, `Enter miles per gallon as a whole number from 1 to ${MAX_MPG}, like 27, or leave it blank.`)
   return { cityMpg: city.ok ? city.mpg : null, highwayMpg: highway.ok ? highway.mpg : null }
 }
 
@@ -1158,23 +1179,35 @@ export async function createAssetAction(formData: FormData): Promise<void> {
   const { parseAmountOrNull, parsePercentOrNull } = await import('@/domain')
   const kind = formData.get('kind') === 'vehicle' ? 'vehicle' : 'home'
   const valueCents = parseAmountOrNull(formData.get('value') as string)
-  if (valueCents === null) backToEquity('Enter what it would sell for, like 425,000.')
+  if (valueCents === null) backFrom(formData, 'Enter what it would sell for, like 425,000.')
   const sellingRaw = String(formData.get('selling_cost') ?? '').trim()
   const sellingCostBasisPoints = sellingRaw === '' ? undefined : parsePercentOrNull(sellingRaw)
-  if (sellingCostBasisPoints === null) backToEquity('Enter the cost of selling as a percent, like 7.')
+  if (sellingCostBasisPoints === null) backFrom(formData, 'Enter the cost of selling as a percent, like 7.')
   const mpg = await mpgOf(formData)
 
-  backToEquity(
-    await refusalOf(async () => {
-      await engine.createAsset({
-        name: String(formData.get('name') ?? ''),
-        kind,
-        valueCents: valueCents!,
-        sellingCostBasisPoints: sellingCostBasisPoints ?? undefined,
-        ...mpg,
-      })
-    }),
-  )
+  // A vehicle can be added with its loan and its trip in one go; one that is refused says so, and the vehicle stays.
+  const loanId = kind === 'vehicle' ? String(formData.get('loan') ?? '') : ''
+  const tripId = kind === 'vehicle' ? String(formData.get('trip') ?? '') : ''
+  let id = ''
+  const refused = await refusalOf(async () => {
+    const made = await engine.createAsset({
+      name: String(formData.get('name') ?? ''),
+      kind,
+      valueCents: valueCents!,
+      sellingCostBasisPoints: sellingCostBasisPoints ?? undefined,
+      ...mpg,
+    })
+    id = made.id
+  })
+  if (refused !== null) backFrom(formData, refused)
+  const problems: string[] = []
+  if (loanId) problems.push((await refusalOf(() => engine.linkDebtToAsset(loanId, id))) ?? '')
+  if (tripId) problems.push((await tripRefusalOf(() => engine.setTripVehicle(tripId, id))).message ?? '')
+  const said = problems.filter(Boolean)
+  if (said.length === 0) backFrom(formData, null)
+  // The vehicle is in: a second press must not add it twice, so the form starts clean.
+  afterWrite()
+  redirect(`/vehicles?${new URLSearchParams({ error: `The vehicle was added, but not everything was connected: ${said.join(' ')}` })}`)
 }
 
 export async function updateAssetAction(formData: FormData): Promise<void> {
@@ -1182,12 +1215,13 @@ export async function updateAssetAction(formData: FormData): Promise<void> {
   const { parseAmountOrNull, parsePercentOrNull } = await import('@/domain')
   const valueCents = parseAmountOrNull(formData.get('value') as string)
   const sellingCostBasisPoints = parsePercentOrNull(formData.get('selling_cost') as string)
-  if (valueCents === null) backToEquity('Enter what it would sell for, like 425,000.')
-  if (sellingCostBasisPoints === null) backToEquity('Enter the cost of selling as a percent, like 7.')
+  if (valueCents === null) backFrom(formData, 'Enter what it would sell for, like 425,000.')
+  if (sellingCostBasisPoints === null) backFrom(formData, 'Enter the cost of selling as a percent, like 7.')
   // A home's form has no mpg boxes, so it posts none and keeps none.
   const mpg = formData.has('city_mpg') || formData.has('highway_mpg') ? await mpgOf(formData) : {}
 
-  backToEquity(
+  backFrom(
+    formData,
     await refusalOf(() =>
       engine.updateAsset(String(formData.get('asset_id')), {
         ...mpg,
@@ -1202,15 +1236,26 @@ export async function updateAssetAction(formData: FormData): Promise<void> {
 
 export async function removeAssetAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  backToEquity(await refusalOf(() => engine.removeAsset(String(formData.get('asset_id')))))
+  backFrom(formData, await refusalOf(() => engine.removeAsset(String(formData.get('asset_id')))))
 }
 
 export async function linkDebtToAssetAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const assetId = String(formData.get('asset_id') ?? '')
-  backToEquity(
+  backFrom(
+    formData,
     await refusalOf(() => engine.linkDebtToAsset(String(formData.get('debt_id')), assetId === '' ? null : assetId)),
   )
+}
+
+/** Which trip a vehicle drives, said from the Vehicles page (D67). An empty vehicle takes the car off the trip. */
+export async function setTripVehicleAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const vehicleId = String(formData.get('vehicle_id') ?? '')
+  const done = await tripRefusalOf(() =>
+    engine.setTripVehicle(String(formData.get('trip_id')), vehicleId === '' ? null : vehicleId),
+  )
+  backFrom(formData, done.message)
 }
 
 export async function saveHomeBuyingAction(formData: FormData): Promise<void> {
@@ -1227,13 +1272,14 @@ export async function saveHomeBuyingAction(formData: FormData): Promise<void> {
     buyingCostPercent: field('buying_cost'),
     termYears: field('term_years'),
   })
-  if (!parsed.ok) backToEquity(parsed.message)
+  if (!parsed.ok) backFrom(formData, parsed.message)
 
   const typed = field('typed_rate').trim()
   const typedBasisPoints = typed === '' ? null : parsePercentOrNull(typed)
-  if (typed !== '' && typedBasisPoints === null) backToEquity('Enter the rate as a percent, like 6.25, or leave it blank.')
+  if (typed !== '' && typedBasisPoints === null) backFrom(formData, 'Enter the rate as a percent, like 6.25, or leave it blank.')
 
-  backToEquity(
+  backFrom(
+    formData,
     await refusalOf(async () => {
       await engine.setHomeBuyingAssumptions(parsed.assumptions)
       await engine.setTypedMortgageRate(typedBasisPoints)

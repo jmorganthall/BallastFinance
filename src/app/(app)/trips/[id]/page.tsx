@@ -376,6 +376,15 @@ export default async function TripPage({
           </p>
           <p className="mt-1 text-xs text-[var(--color-ink-soft)]">
             {tripCarSentence(trip.car, view.fuelEconomy)}{' '}
+            {view.vehicle ? (
+              <Link href={`/vehicles#vehicle-${view.vehicle.id}`} className="text-[var(--color-accent)] underline underline-offset-4">
+                See the car
+              </Link>
+            ) : editable ? (
+              <Link href={`/vehicles?trip=${trip.id}`} className="text-[var(--color-accent)] underline underline-offset-4">
+                Pick its car
+              </Link>
+            ) : null}{' '}
             {trip.home
               ? homeIsLocated(trip.home)
                 ? `Home: ${trip.home.label}.`
