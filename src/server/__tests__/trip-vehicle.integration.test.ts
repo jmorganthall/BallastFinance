@@ -157,6 +157,24 @@ describeDb('the trip drives a vehicle', () => {
     await db.delete(schema.debts).where(eq(schema.debts.id, loan.id))
   })
 
+  it('the trip\'s page prices every other week with the same vehicle', async () => {
+    const car = await engine.createAsset({ name: 'Expedition', kind: 'vehicle', valueCents: 3_000_000, highwayMpg: 22 })
+    const trip = await engine.createTrip({ name: 'January', startDate: '2027-01-01', endDate: '2027-01-09', travelers, car: { pick: 'none' } })
+    await engine.addVariant(trip.id, { name: 'Drive', choices: drive })
+    await engine.recordDriveEstimate(trip.id, { miles: 1_102, minutes: 1_000, fetchedOn: TODAY })
+    await engine.setTripVehicle(trip.id, car.id)
+
+    // 2204 miles / 22 = 100.2 -> 101 gallons x 3.05 = $308.05 -> $309, whichever week it is.
+    expect(await fuelOf(trip.id)).toMatchObject({ unitAmountCents: 30_900 })
+    const view = (await engine.tripPlanView(trip.id))!
+    expect(view.weeks.length).toBeGreaterThan(1)
+    const own = view.weeks.find((w) => w.current)!
+    expect(own.travelCents).toBeGreaterThanOrEqual(30_900)
+    expect(view.weeks.map((w) => w.travelCents)).toEqual(view.weeks.map(() => own.travelCents))
+    expect(own.price.totalCents).toBe((await engine.tripView(trip.id))!.variants[0]!.price.totalCents)
+    expect(view.bestWeeks).toBeTruthy()
+  })
+
   it('refuses a home, or another household\'s vehicle, as the car', async () => {
     const house = await engine.createAsset({ name: 'House', kind: 'home', valueCents: 40_000_000 })
     const theirs = await other.createAsset({ name: 'Their car', kind: 'vehicle', valueCents: 1_000_000, highwayMpg: 30 })

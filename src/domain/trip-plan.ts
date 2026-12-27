@@ -35,6 +35,7 @@ import {
   type TripLine,
   type TripLineCategory,
   type TripVariant,
+  type TripVehicle,
   type VariantPrice,
 } from './trip'
 import { firstDisneyCheckIn, type TripStay } from './trip-stay'
@@ -632,6 +633,8 @@ export interface WeekComparisonInput {
   drive?: DriveEstimate | null
   gasPrice?: GasPrice | null
   maxDriveMinutes?: number
+  /** The vehicle the trip drives, as in `DefaultLinesContext`. */
+  vehicle: TripVehicle | null
   /** Ballast's own figures for the way's resort nights on any dates (D71, proposed); none leaves the room to be typed. */
   lodgingFor?: ((window: Pick<Trip, 'startDate' | 'endDate'>) => WayLodging | null) | null
   blackoutDates: readonly BlackoutRange[]
@@ -643,7 +646,7 @@ function rangesOverlap(aFrom: CivilDate, aTo: CivilDate, bFrom: CivilDate, bTo: 
 }
 
 /** The inputs that price a window: the trip, its way, its parts as they stand, and the household's figures. */
-export type WindowPricingInput = Pick<WeekComparisonInput, 'trip' | 'variant' | 'lines' | 'referencePrices' | 'drive' | 'gasPrice' | 'maxDriveMinutes' | 'lodgingFor' | 'today'>
+export type WindowPricingInput = Pick<WeekComparisonInput, 'trip' | 'variant' | 'lines' | 'referencePrices' | 'drive' | 'gasPrice' | 'maxDriveMinutes' | 'vehicle' | 'lodgingFor' | 'today'>
 
 /**
  * The trip's parts re-dated to a window: the default parts fresh for those
@@ -659,6 +662,7 @@ export function priceWindowLines(input: WindowPricingInput, window: Pick<Trip, '
     drive: input.drive ?? null,
     gasPrice: input.gasPrice ?? null,
     maxDriveMinutes: input.maxDriveMinutes,
+    vehicle: input.vehicle,
     lodging: input.lodgingFor?.(window) ?? null,
     today: input.today,
   })

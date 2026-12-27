@@ -4709,7 +4709,7 @@ export class Engine {
     if (!trip) return null
     const days = await this.listTripDays(tripId)
     if (!trip.retiredAt) await this.askToSettleParks(trip)
-    const [variants, reservations, tasks, referencePrices, drive, gas, maxDriveMinutes, blackoutDates, pendingPull] = await Promise.all([
+    const [variants, reservations, tasks, referencePrices, drive, gas, maxDriveMinutes, vehicle, blackoutDates, pendingPull] = await Promise.all([
       this.variantsWithLines(tripId),
       this.listReservations(tripId),
       this.listTasks(tripId),
@@ -4717,6 +4717,7 @@ export class Engine {
       this.driveEstimate(trip),
       this.gasPrice(),
       this.maxDriveMinutes(),
+      this.vehicleOfTrip(this.db, trip),
       this.blackoutDates(),
       this.pendingCrowdPull(),
     ])
@@ -4735,7 +4736,7 @@ export class Engine {
       variant && variant.choices.lodging !== 'rental'
         ? await this.wayLodgingFor(trip, { from: compareDates(today, from) < 0 ? today : from, to: compareDates(horizonEnd, to) > 0 ? horizonEnd : to })
         : null
-    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, lodgingFor, today }
+    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, lodgingFor, today }
     // One read of the weather, so a day's card and the park plan can never disagree about it.
     const weather = await this.parkWeather({ from: trip.startDate, to: trip.endDate }, trip.destination)
     const parkDayPlan = planParkDays(await this.parkDayFacts(trip, days, busyness, weather))
