@@ -822,7 +822,7 @@ export default async function TripPage({
             <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
               Which park, rope drop or a lie-in, and what is booked that day. How busy comes from a public crowd calendar
               (1 quiet to 10 packed), fetched only when you ask, shown before it is kept, and never over a level you typed.
-              A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by Open-Meteo, is what is typical for the date
+              A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by the National Weather Service and Open-Meteo, is what is typical for the date
               until the trip is close enough for an outlook, then a forecast.
             </p>
             {planning ? (

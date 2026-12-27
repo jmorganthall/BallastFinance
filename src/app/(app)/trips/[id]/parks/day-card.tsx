@@ -16,6 +16,7 @@ import {
   isThemePark,
   isUniversalPark,
   mayAddParks,
+  ownWeather,
   PARK_LABELS,
   shortDate,
   USUAL_CROWD_STEP,
@@ -99,6 +100,18 @@ export function HopLine({ hop }: { hop: HopAdvice }) {
   )
 }
 
+/** The weather while this park is open, or for the part of the day spent there on a day with several. Nothing where only the whole day is known: the top of the card has that. */
+function OpenWeather({ on }: { on: ParkOnDay<TicketedPark> }) {
+  const weather = ownWeather(on)
+  if (!weather) return null
+  return (
+    <>
+      {' · '}
+      {weather.highF}°{weather.precipChance === null ? '' : `, ${weather.precipChance}% rain`} {weather.part ? `from about ${hourWords(weather.from)} to ${hourWords(weather.to)}` : 'while open'}
+    </>
+  )
+}
+
 const rowLook = (chosen: boolean) => `flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-2 py-2 ${chosen ? 'bg-[var(--color-accent-soft)]' : ''}`
 
 function BusySquare({ step }: { step: number }) {
@@ -132,6 +145,7 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
             </>
           )}
           {!on.hours ? ' · hours not known' : on.open ? ` · ${hourWords(on.hours.opens)} to ${hourWords(on.hours.closes)}` : ' · closed'}
+          <OpenWeather on={on} />
         </p>
         {on.versus && on.versus.kind !== 'closed' && on.versus.kind !== 'enough' ? (
           <p className={fine}>
@@ -274,7 +288,7 @@ export function DayCard({
           </h3>
           <p className={fine}>
             {day.weather
-              ? `${day.weather.highF}° / ${day.weather.lowF}°${day.weather.precipChance === null ? '' : `, ${day.weather.precipChance}% rain`} (${WEATHER_HORIZON_WORDS[day.weather.horizon]})`
+              ? `${day.weather.highF}° / ${day.weather.lowF}°${day.weather.precipChance === null ? '' : `, ${day.weather.precipChance}% rain`} (${WEATHER_HORIZON_WORDS[day.weather.horizon]}, whole day)`
               : 'No weather yet'}
           </p>
           {stay ? <p className={fine}>Sleeping at {stay.name}</p> : null}

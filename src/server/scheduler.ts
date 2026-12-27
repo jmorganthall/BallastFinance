@@ -58,6 +58,8 @@ const MARKET_RATE_CRON = process.env.MARKET_RATE_CRON ?? '0 9 * * *'
  * data shared by every household, so each runs once.
  */
 const PARK_WEATHER_CRON = process.env.PARK_WEATHER_CRON ?? '15 3 * * *'
+/** The forecast again through the day: a new one is made every six hours and can change a lot. Off with the overnight one. */
+const PARK_FORECAST_CRON = process.env.PARK_FORECAST_CRON ?? '15 9,15,21 * * *'
 const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
 const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/30 7-23 * * *'
 /** 6 AM to midnight Central is 7 AM to 1 AM at the parks: early entry to the last extended evening. */
@@ -173,6 +175,14 @@ async function refreshParkWeather(): Promise<void> {
   console.log(`[cron:park-weather] stored ${done.weather} weather days and ${done.outlook} outlook park-days`)
 }
 
+async function refreshForecast(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await engine.refreshParkData({ parts: ['weather'], duringDay: true })
+  for (const line of done.notes) console.error(`[cron:park-forecast] ${line}`)
+  console.log(`[cron:park-forecast] stored ${done.weather} forecast days`)
+}
+
 /** Every night: the forecasts, then whatever of the past year's crowds is new. */
 async function refreshParkWeatherAndPast(): Promise<void> {
   await refreshParkWeather()
@@ -284,6 +294,7 @@ export function startScheduler(): void {
 
   if (parkDataFetchEnabled()) {
     schedule(PARK_WEATHER_CRON, 'park-weather', refreshParkWeatherAndPast)
+    if (PARK_WEATHER_CRON.trim().toLowerCase() !== 'off') schedule(PARK_FORECAST_CRON, 'park-forecast', refreshForecast)
     schedule(PARK_HOURS_CRON, 'park-hours', refreshParkHours)
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
     schedule(TRIP_WAIT_POLL_CRON, 'trip-wait-poll', pollWaitsOnTrip)

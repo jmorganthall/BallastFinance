@@ -34,6 +34,7 @@ import {
   resortNightPoints as resortNightPointsTable,
   parkHours as parkHoursTable,
   parkWeather as parkWeatherTable,
+  parkWeatherHours as parkWeatherHoursTable,
   waitObservations as waitObservationsTable,
   recurringExpenses as recurringExpensesTable,
   incomeSources as incomeSourcesTable,
@@ -407,7 +408,11 @@ import {
   normalsForDates,
   normalsFromArchive,
   OPEN_METEO_SOURCE,
-  withRainChance,
+  WEATHER_SERVICE_SOURCE,
+  bestForecast,
+  rainRunsFrom,
+  type HourlyWeather,
+  type ParkHourlyWeather,
   OUTLOOK_SOURCE,
   PARKY_SOURCE,
   CROWD_PARKS,
@@ -553,7 +558,7 @@ import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, politely
 import {
   fetchArchive,
   fetchForecast,
-  fetchRainChance,
+  fetchWeatherServiceHours,
   fetchCrowdMonth,
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
@@ -773,7 +778,7 @@ export interface SourceArrived {
 export interface ParkDataArrived {
   /** The daily forecast alone. */
   weather: SourceArrived
-  /** The forecast is there and no day ahead says its chance of rain: that read failed, or an update took a wrong one off. */
+  /** The forecast is there, and no day ahead has its chance of rain or its hours: that read failed, or an update needs it again. */
   rainOwed: boolean
   hours: SourceArrived
   /** Parky's forecast, all seven parks. */
@@ -4955,14 +4960,15 @@ export class Engine {
 
   private async parkDayFacts(trip: Trip, days: readonly TripDay[], busyness: BusynessSources, weather: readonly ParkWeather[]): Promise<ParkDayPlanInput> {
     const range = { from: trip.startDate, to: trip.endDate }
-    const [hours, priorities, reservations, stays, shape] = await Promise.all([
+    const [hours, hourly, priorities, reservations, stays, shape] = await Promise.all([
       this.parkHours(range, trip.destination),
+      this.hourlyWeather(range, trip.destination),
       this.parkPriorities(trip.id),
       this.reservationsOf(this.db, trip.id),
       this.staysOf(this.db, trip.id),
       this.tripShape(),
     ])
-    return { days, busyness, weather, hours, today: this.today(), priorities, reservations, stays: bookedStays(trip, stays), parkDays: parkDaysAsked(trip, shape) }
+    return { days, busyness, weather, hourly, hours, today: this.today(), priorities, reservations, stays: bookedStays(trip, stays), parkDays: parkDaysAsked(trip, shape) }
   }
 
   /**
@@ -6724,6 +6730,32 @@ export class Engine {
     return rows.length
   }
 
+  /** The forecast hour by hour, for the dates it reaches: what a park's own open hours are judged on. */
+  async hourlyWeather(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<ParkHourlyWeather[]> {
+    const t = parkWeatherHoursTable
+    const rows = await this.db
+      .select()
+      .from(t)
+      .where(and(eq(t.destination, destination), gte(t.date, range.from), lte(t.date, range.to)))
+      .orderBy(t.date)
+    return rows.map((r) => ({ date: r.date, tempsF: r.tempsF, rainRuns: rainRunsFrom(r.rain), chances: r.chances, fetchedOn: r.fetchedOn }))
+  }
+
+  /** Keep a forecast's hours, one row a date; a later read replaces them. */
+  async recordHourlyWeather(rows: readonly HourlyWeather[], meta: { destination: TripDestination; source: string; fetchedOn: CivilDate }): Promise<number> {
+    if (rows.length === 0) return 0
+    await this.db.transaction(async (tx) => {
+      for (const r of rows) {
+        const facts = { tempsF: [...r.tempsF], rain: r.rainRuns.flat(), chances: r.chances ? [...r.chances] : null, source: meta.source, fetchedOn: meta.fetchedOn }
+        await tx
+          .insert(parkWeatherHoursTable)
+          .values({ destination: meta.destination, date: r.date, ...facts })
+          .onConflictDoUpdate({ target: [parkWeatherHoursTable.destination, parkWeatherHoursTable.date], set: facts })
+      }
+    })
+    return rows.length
+  }
+
   async parkHours(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<ParkHours[]> {
     const rows = await this.db
       .select()
@@ -6901,10 +6933,13 @@ export class Engine {
    * outlook. Reference data, so it is stored as it arrives and the screen
    * shows the day it was fetched. Each source's failure is a line, never an
    * exception; a park the hours feed does not name is said out loud.
+   * `duringDay` with the weather reads only the forecast again: a new one is
+   * made every six hours, and the rest changes once a day at most.
    */
-  async refreshParkData(options: ParkFetchDeps & { destination?: TripDestination; parts?: ('weather' | 'hours' | 'outlook')[] } = {}): Promise<ParkDataRefresh> {
+  async refreshParkData(options: ParkFetchDeps & { destination?: TripDestination; parts?: ('weather' | 'hours' | 'outlook')[]; duringDay?: boolean } = {}): Promise<ParkDataRefresh> {
     const destination = options.destination ?? 'wdw'
-    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
+    const plainFetch = options.fetchImpl ?? fetch
+    const fetchImpl = this.keepingRaw(plainFetch)
     const parts = options.parts ?? ['weather', 'hours', 'outlook']
     const today = this.today()
     const done: ParkDataRefresh = {
@@ -6922,18 +6957,25 @@ export class Engine {
     }
 
     if (parts.includes('weather')) {
-      try {
-        const got = await fetchForecast(destination, fetchImpl)
-        if (got.reason) note(`Forecast: ${got.reason}`)
-        else {
-          // The chance of rain is its own read; without it the days are kept and say nothing about rain.
-          const rain = await fetchRainChance(destination, fetchImpl).catch((error: unknown) => ({ rows: [], reason: error instanceof Error ? error.message : String(error) }))
-          if (rain.reason) note(`Chance of rain: ${rain.reason}`)
-          keptWeather('forecast', await this.recordParkWeather(withRainChance(got.rows, rain.rows), { destination, horizon: 'forecast', source: OPEN_METEO_SOURCE, fetchedOn: today }))
-        }
-      } catch (error) {
-        note(`Forecast: ${(error as Error).message}`)
+      // A read during the day is not kept raw: it changes every six hours, and the night's is.
+      const read = options.duringDay ? plainFetch : fetchImpl
+      const said = (error: unknown) => (error instanceof Error ? error.message : String(error))
+      // Two sources, each on its own: one that fails never costs the other's days.
+      const [runs, service] = await Promise.all([
+        fetchForecast(destination, read).catch((error: unknown) => ({ days: { rows: [], reason: said(error) }, hourly: [], rainReason: null })),
+        fetchWeatherServiceHours(destination, read).catch((error: unknown) => ({ rows: [], reason: said(error) })),
+      ])
+      if (runs.days.reason) note(`Forecast: ${runs.days.reason}`)
+      else if (runs.rainReason) note(`Chance of rain: ${runs.rainReason}`)
+      if (service.reason) note(`Forecast for the week ahead: ${service.reason}`)
+      const best = bestForecast({ days: runs.days.rows, hourly: runs.hourly }, service.rows)
+      for (const source of [WEATHER_SERVICE_SOURCE, OPEN_METEO_SOURCE]) {
+        const days = best.filter((d) => d.source === source)
+        keptWeather('forecast', await this.recordParkWeather(days, { destination, horizon: 'forecast', source, fetchedOn: today }))
+        await this.recordHourlyWeather(days.map((d) => d.hourly), { destination, source, fetchedOn: today })
       }
+    }
+    if (parts.includes('weather') && !options.duringDay) {
       try {
         const got = await fetchSubseasonal(destination, fetchImpl)
         if (got.reason) note(`Seasonal outlook: ${got.reason}`)
@@ -7040,7 +7082,7 @@ export class Engine {
         .select({
           reaches: sql<string | null>`max(${w.date})::text`,
           fetchedOn: sql<string | null>`max(${w.fetchedOn})::text`,
-          rainOwed: sql<boolean>`count(*) filter (where ${w.date} >= ${this.today()}) > 0 and count(${w.precipChance}) filter (where ${w.date} >= ${this.today()}) = 0`,
+          rainOwed: sql<boolean>`count(*) filter (where ${w.date} >= ${this.today()}) > 0 and (count(${w.precipChance}) filter (where ${w.date} >= ${this.today()}) = 0 or not exists (select 1 from ${parkWeatherHoursTable} where ${parkWeatherHoursTable.destination} = ${destination} and ${parkWeatherHoursTable.date} >= ${this.today()}))`,
         })
         .from(w)
         .where(and(eq(w.destination, destination), eq(w.horizon, 'forecast'))),
