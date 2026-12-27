@@ -1,0 +1,110 @@
+/**
+ * Settling the parks against a real database: the priorities are facts with
+ * an event each change, a Lightning Lane sets and holds its day, the to-do
+ * is there exactly while a day needs a park, and another household sees
+ * none of it.
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import * as schema from '@/db/schema'
+import { DEFAULT_PARK_PRIORITIES, SETTLE_PARKS_KEY } from '@/domain'
+import { Engine, EngineError } from '@/server/engine'
+
+const url = process.env.DATABASE_URL
+const describeDb = url ? describe : describe.skip
+
+describeDb('settling the parks', () => {
+  let client: ReturnType<typeof postgres>
+  let db: ReturnType<typeof drizzle<typeof schema>>
+  let householdId: string
+  let engine: Engine
+  let tripId: string
+  const TODAY = '2027-01-05'
+
+  const lane = (date: string, park: 'epcot' | 'magic_kingdom') => ({ date, time: null, kind: 'lightning_lane' as const, name: 'Multi Pass', park, confirmation: null, party: 1, perPersonCents: null, lineId: null, note: null })
+  const parks = async () => (await engine.listTripDays(tripId)).map((d) => d.park)
+  const settleTask = async () => (await engine.listTasks(tripId)).find((t) => t.key === SETTLE_PARKS_KEY)
+  const dayOn = async (date: string) => (await engine.listTripDays(tripId)).find((d) => d.date === date)!
+
+  beforeAll(async () => {
+    client = postgres(url!, { max: 4, prepare: false })
+    db = drizzle(client, { schema })
+    const [household] = await db.insert(schema.households).values({ name: `Settle ${crypto.randomUUID()}` }).returning()
+    householdId = household!.id
+    engine = new Engine({ householdId, actorUserId: null, db, today: TODAY })
+    tripId = (await engine.createTrip({ name: 'Disney', startDate: '2027-03-07', endDate: '2027-03-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })).id
+    await engine.addVariant(tripId, { name: 'Pop', choices: { travel: 'drive', lodging: 'disney_resort', lightningLane: 'multi_pass', dining: 'out_of_pocket', parkDays: 3 } })
+  })
+
+  afterAll(async () => {
+    if (householdId) await db.delete(schema.trips).where(eq(schema.trips.householdId, householdId))
+    await client?.end()
+  })
+
+  it('asks for the parks before booking opens, and reads inside one moment', async () => {
+    expect(await settleTask()).toMatchObject({ dueOn: '2027-02-25' })
+    const view = (await engine.reading((e) => e.parkSettleView(tripId)))!
+    expect(view.window).toMatchObject({ opensOn: '2027-02-28' })
+    expect(view.status).toMatchObject({ parkDays: 3, settled: false })
+    expect(view.comparison).toHaveLength(5)
+    expect(view.priorities).toEqual(DEFAULT_PARK_PRIORITIES)
+  })
+
+  it('keeps the priorities, one event a change, and the plan follows', async () => {
+    const priorities = { ...DEFAULT_PARK_PRIORITIES, magic_kingdom: 'must_do' as const, animal_kingdom: 'skip' as const }
+    await engine.setParkPriorities(tripId, priorities)
+    await engine.setParkPriorities(tripId, priorities)
+    expect(await engine.parkPriorities(tripId)).toEqual(priorities)
+    const log = await db.select().from(schema.events).where(and(eq(schema.events.householdId, householdId), eq(schema.events.kind, 'trip_changed')))
+    expect(log.filter((e) => JSON.stringify(e.payload).includes('park_priorities'))).toHaveLength(1)
+    const planned = (await engine.parkDayPlan(tripId)).assignments.map((a) => a.park)
+    expect(new Set(planned)).toEqual(new Set(['magic_kingdom', 'epcot', 'hollywood_studios']))
+  })
+
+  it("a Lightning Lane sets its day's park and holds it until the reservation goes", async () => {
+    const booked = await engine.addReservation(tripId, lane('2027-03-09', 'epcot'))
+    const tuesday = await dayOn('2027-03-09')
+    expect(tuesday.park).toBe('epcot')
+    await expect(engine.updateTripDay(tripId, tuesday.id, { park: 'magic_kingdom' })).rejects.toThrow('A Lightning Lane is booked at EPCOT on Mar 9')
+    await engine.updateTripDay(tripId, tuesday.id, { plan: { notes: 'Early start' } })
+    await engine.updateReservation(tripId, booked.id, { park: 'magic_kingdom' })
+    expect((await dayOn('2027-03-09')).park).toBe('magic_kingdom')
+    expect((await engine.parkDayPlan(tripId)).locked).toMatchObject([{ date: '2027-03-09', park: 'magic_kingdom' }])
+    await engine.removeReservation(tripId, booked.id)
+    await engine.updateTripDay(tripId, tuesday.id, { park: 'epcot' })
+    expect((await dayOn('2027-03-09')).park).toBe('epcot')
+  })
+
+  it('"Use this plan" settles the days and the to-do goes', async () => {
+    await engine.applyParkDayPlan(tripId, (await engine.parkDayPlan(tripId)).assignments)
+    expect((await parks()).filter((p) => p === 'rest')).toEqual([])
+    expect(await settleTask()).toBeUndefined()
+    expect((await engine.parkSettleView(tripId))!.status).toMatchObject({ settled: true, mustDoWithoutADay: [] })
+  })
+
+  it('a trip from before the to-do existed is asked once; taken off, it stays off', async () => {
+    const old = await engine.createTrip({ name: 'Older', startDate: '2027-04-04', endDate: '2027-04-07', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
+    // A way added behind the engine's back stands for a trip whose to-dos were made by an older version.
+    await db.insert(schema.tripVariants).values({ tripId: old.id, name: 'Pop', createdAt: TODAY, choices: { travel: 'drive', lodging: 'disney_resort', lightningLane: 'multi_pass', dining: 'out_of_pocket', parkDays: 2 } })
+    const asked = async () => (await engine.tripPlanView(old.id))!.tasks.find((t) => t.key === SETTLE_PARKS_KEY)
+    const task = await asked()
+    expect(task).toMatchObject({ dueOn: '2027-03-25' })
+    await engine.removeTask(old.id, task!.id)
+    expect(await asked()).toBeUndefined()
+    const day = (await engine.listTripDays(old.id)).find((d) => d.park === 'rest')!
+    await engine.updateTripDay(old.id, day.id, { park: 'epcot', plan: { parkChosen: true } })
+    expect(await asked()).toBeUndefined()
+  })
+
+  it('another household cannot see or set any of it', async () => {
+    const [neighbour] = await db.insert(schema.households).values({ name: `Other ${crypto.randomUUID()}` }).returning()
+    const other = new Engine({ householdId: neighbour!.id, actorUserId: null, db, today: TODAY })
+    expect(await other.parkSettleView(tripId)).toBeNull()
+    await expect(other.parkPriorities(tripId)).rejects.toThrow(EngineError)
+    await expect(other.setParkPriorities(tripId, DEFAULT_PARK_PRIORITIES)).rejects.toThrow(EngineError)
+    await db.delete(schema.households).where(eq(schema.households.id, neighbour!.id))
+  })
+})

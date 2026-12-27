@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { outcomeOfCallError, shouldReload } from '../update-now-logic'
+import { askWhichBuild, isAnotherBuild, outcomeOfCallError, waitingWords } from '../update-now-logic'
 
 describe('the Update now button', () => {
   it('reads a call cut off by the network as started, because the update stops this container', () => {
@@ -15,10 +15,31 @@ describe('the Update now button', () => {
   })
 
   it('reloads only once a different build answers', () => {
-    expect(shouldReload('aaa', { revision: 'bbb' })).toBe(true)
-    expect(shouldReload('aaa', { revision: 'aaa' })).toBe(false)
-    expect(shouldReload('aaa', null)).toBe(false)
-    expect(shouldReload('aaa', { revision: null })).toBe(false)
-    expect(shouldReload(null, { revision: 'bbb' })).toBe(true)
+    expect(isAnotherBuild('aaa', 'bbb')).toBe(true)
+    expect(isAnotherBuild('aaa', 'aaa')).toBe(false)
+    expect(isAnotherBuild('aaa', null)).toBe(false)
+    expect(isAnotherBuild('aaa', '')).toBe(false)
+    expect(isAnotherBuild(null, 'bbb')).toBe(true)
+  })
+
+  it('reads a server that does not answer, or answers with an error, as no build', async () => {
+    expect(await askWhichBuild(async () => Response.json({ revision: 'bbb' }))).toBe('bbb')
+    expect(await askWhichBuild(async () => Response.json({ revision: null }))).toBe('')
+    expect(await askWhichBuild(async () => new Response('', { status: 502 }))).toBeNull()
+    expect(await askWhichBuild(async () => Promise.reject(new TypeError('Failed to fetch')))).toBeNull()
+  })
+
+  it('gives every ask a time limit, so an address that never answers cannot hold up the next one', async () => {
+    let signal: AbortSignal | null | undefined
+    await askWhichBuild(async (_url, init) => {
+      signal = init?.signal
+      return Response.json({ revision: null })
+    })
+    expect(signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('says it is downloading while the old build answers, and restarting once nothing does', () => {
+    expect(waitingWords(true)).toMatch(/keeps working/)
+    expect(waitingWords(false)).toMatch(/^Restarting/)
   })
 })
