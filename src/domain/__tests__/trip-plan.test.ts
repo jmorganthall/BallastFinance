@@ -331,6 +331,7 @@ describe('which week', () => {
     days,
     crowdLevels: crowd,
     referencePrices: DEFAULT_REFERENCE_PRICES,
+    vehicle: null,
     blackoutDates: [{ from: '2027-05-31', to: '2027-06-06', label: 'School term' }],
     today: TODAY,
   }
@@ -367,7 +368,7 @@ describe('which week', () => {
   })
 
   it('prices each week with the same parts re-dated, a typed figure carried over, and the travel parts on their own', () => {
-    const fresh = defaultLines(trip, variant(), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const fresh = defaultLines(trip, variant(), { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY })
     const lines: TripLine[] = fresh.map((l, i) => ({ ...l, id: `line-${i}`, variantId: 'var-1' }))
     const room = lines.find((l) => l.label === 'Disney resort room, per night')!
     room.unitAmountCents = 28_000
@@ -388,7 +389,7 @@ describe('which week', () => {
   })
 
   it('a count the person set stays theirs on every week: a ticket total typed as one is not multiplied (D69, proposed)', () => {
-    const fresh = defaultLines(trip, variant({ lodging: 'dvc_rental' }), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const fresh = defaultLines(trip, variant({ lodging: 'dvc_rental' }), { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY })
     const lines: TripLine[] = fresh.map((l, i) => ({ ...l, id: `line-${i}`, variantId: 'var-1' }))
     // The whole party's tickets typed as one figure, and a confirmed stay typed as one total.
     const tickets = lines.find((l) => l.label === 'Park tickets, adults')!
@@ -737,7 +738,7 @@ describe("other weeks price the way's resort nights at their own dates (D71, pro
         : { date, winner: null, stale: false, disagrees: null },
   }
   const lodgingFor = (window: Pick<Trip, 'startDate' | 'endDate'>) => wayLodging({ window, grid, stayWords: 'any Disney resort', dvcResortId: null, points: null })
-  const base = { trip, variant, referencePrices: DEFAULT_REFERENCE_PRICES, lodgingFor, today: '2026-09-25' }
+  const base = { trip, variant, referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, lodgingFor, today: '2026-09-25' }
   const room = (lines: readonly { label: string; unitAmountCents: number }[]) => lines.find((l) => l.label === 'Disney resort room, per night')!
 
   it('a week the figures cover is priced at its nights; a week they do not keeps the way\'s own room figure, never $0', () => {

@@ -674,8 +674,8 @@ export interface DefaultLinesContext {
   drive?: DriveEstimate | null
   gasPrice?: GasPrice | null
   maxDriveMinutes?: number
-  /** The vehicle the trip drives, when it drives one of the household's (D67). */
-  vehicle?: TripVehicle | null
+  /** The vehicle the trip drives, null when it drives none of the household's (D67). Never left out: a trip that names one cannot be priced without it. */
+  vehicle: TripVehicle | null
   /** Ballast's own figures for the resort nights on these dates (D71, proposed); none leaves the room for a person to type. */
   lodging?: WayLodging | null
   today: CivilDate
@@ -734,7 +734,7 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
 
   // Getting there.
   if (choices.travel === 'drive') {
-    const economy = tripFuelEconomy(trip.car, context.vehicle ?? null)
+    const economy = tripFuelEconomy(trip.car, context.vehicle)
     if (drive && gas && economy.state === 'known') {
       const mpgNote =
         economy.basis === 'typed' ? `${economy.mpg} mpg` : `${economy.mpg} mpg ${economy.basis} (${economy.vehicleName})`
