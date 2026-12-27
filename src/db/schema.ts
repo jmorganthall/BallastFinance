@@ -706,7 +706,7 @@ export const tripDays = pgTable(
       .references(() => trips.id, { onDelete: 'cascade' }),
     date: date('date').notNull(),
     park: tripParkEnum('park').notNull().default('rest'),
-    /** {notes, ropeDrop, parkChosen, restPlanned, alsoParks} -- alsoParks is where the day goes on to with Park Hopper, absent when nowhere; parkChosen (D32) is absent on rows from before it and reads as false, as restPlanned does unless the plan set a rest day. */
+    /** {notes, ropeDrop, parkChosen, locked, restPlanned, alsoParks} -- locked is a day a person said stays as it is, absent when not; alsoParks is where the day goes on to with Park Hopper, absent when nowhere; parkChosen (D32) is absent on rows from before it and reads as false, as restPlanned does unless the plan set a rest day. */
     plan: jsonb('plan').notNull().default(sql`'{"notes":"","ropeDrop":false}'::jsonb`),
     sort: integer('sort').notNull().default(0),
   },

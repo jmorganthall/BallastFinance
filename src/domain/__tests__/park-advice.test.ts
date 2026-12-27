@@ -73,15 +73,21 @@ describe('around the picks', () => {
     expect(adviceFor(short).onMyOwn.every((a) => a.hop === null)).toBe(true)
   })
 
-  it('hops for the evening, saying when it is busier, or for quiet, unless it closes too early for that', () => {
-    const at = (park: ThemePark, busyness: number | null, closes: string | null) => ({ park, busyness, source: null, hours: closes ? { destination: 'wdw' as const, date: '2027-02-02', park, opens: '09:00', closes, earlyEntry: null, extendedEvening: null, source: 'typed', fetchedOn: TODAY } : null, open: true, versus: null })
+  it('hops for the evening, saying when it is busier, or for quiet, and starts elsewhere when that is what the hours say', () => {
+    const at = (park: ThemePark, busyness: number | null, closes: string | null, opens = '09:00') => ({ park, busyness, source: null, hours: closes ? { destination: 'wdw' as const, date: '2027-02-02', park, opens, closes, earlyEntry: null, extendedEvening: null, source: 'typed', fetchedOn: TODAY } : null, open: true, versus: null })
     const ask = (...parks: ReturnType<typeof at>[]) => recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'animal_kingdom', parks }], visited: new Set(PARKS), priorities: DEFAULT_PARK_PRIORITIES }).get('x')
-    expect(ask(at('animal_kingdom', 5, '18:00'), at('magic_kingdom', 5, '22:00'))).toEqual({ park: 'magic_kingdom', answer: "I'd go on to Magic Kingdom", why: "it's open till 10 pm, after Animal Kingdom closes at 6 pm" })
+    expect(ask(at('animal_kingdom', 5, '18:00'), at('magic_kingdom', 5, '22:00'))).toEqual({ park: 'magic_kingdom', when: 'then', answer: "I'd go on to Magic Kingdom", why: "it's open till 10 pm, after Animal Kingdom closes at 6 pm" })
     expect(ask(at('animal_kingdom', 7, '18:00'), at('epcot', 3, '18:00'))?.why).toBe("it's quieter, at 3 against 7")
     expect(ask(at('animal_kingdom', 4, '19:00'), at('magic_kingdom', 8, '23:00'))).toMatchObject({ park: 'magic_kingdom', why: "it's open till 11 pm, after Animal Kingdom closes at 7 pm, though it's busier that day, at 8 against 4" })
     expect(ask(at('animal_kingdom', 5, '20:00'), at('magic_kingdom', 4, '20:30'))).toMatchObject({ park: null, answer: "I'd stay put" })
-    expect(ask(at('animal_kingdom', 6, '22:00'), at('epcot', 4, '19:00'))?.park).toBeNull()
+    // Quieter but closes first: start there.
+    expect(ask(at('animal_kingdom', 6, '22:00'), at('epcot', 4, '19:00'))).toEqual({ park: 'epcot', when: 'first', answer: "I'd start at EPCOT, then go on to Animal Kingdom", why: "it's quieter, at 4 against 6, and Animal Kingdom stays open till 10 pm" })
     expect(ask(at('animal_kingdom', null, null), at('magic_kingdom', null, null))).toMatchObject({ park: null, answer: "It's too soon to say" })
+    // Josh's Jan 7, 2027: EPCOT picked, Animal Kingdom quieter and open two hours before it.
+    const jan7 = [at('magic_kingdom', 5, '22:00'), at('epcot', 4, '21:00', '10:00'), at('hollywood_studios', 4, '21:00'), at('animal_kingdom', 2, '18:00', '08:00')]
+    const hop = (held: boolean) => recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'epcot', parks: jan7, held }], visited: new Set(PARKS), priorities: DEFAULT_PARK_PRIORITIES }).get('x')
+    expect(hop(false)).toEqual({ park: 'animal_kingdom', when: 'first', answer: "I'd start at Animal Kingdom, then go on to EPCOT", why: "it opens at 8 am, before EPCOT does at 10 am, it's quieter, at 2 against 4, and EPCOT stays open till 9 pm" })
+    expect(hop(true)?.why).toMatch(/if your Lightning Lane times leave the morning free$/)
     // A rest day or a Universal day has nowhere to hop from.
     expect(recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'rest', parks: [at('epcot', 1, null)] }], visited: new Set(), priorities: DEFAULT_PARK_PRIORITIES }).size).toBe(0)
   })
@@ -104,13 +110,56 @@ describe('a day left without a park', () => {
     expect([got.d4!.better?.park, got.d5!.better]).toEqual(['hollywood_studios', null])
   })
 
-  it('claims no better day where there is none, where it is wet, or where a Lightning Lane holds the other', () => {
+  it('claims no better day where there is none, where it is wet, or where the other is locked in or has a Lightning Lane', () => {
     expect(adviceFor(over({ busyness: { crowdLevels: [...levels.slice(0, 8), ...at(4, [9, 9, 7, 9])] } })).days.d4!.better).toBeNull()
     expect(adviceFor(over({ weather: [{ destination: 'wdw', date: '2027-02-04', horizon: 'forecast', highF: 70, lowF: 50, precipChance: 90, source: 'open_meteo', fetchedOn: TODAY }] })).days.d4!.better).toBeNull()
     const lane = (n: number, park: TripPark): TripReservation => ({ id: `r${n}`, tripId: 't', date: `2027-02-0${n}`, time: null, kind: 'lightning_lane', name: 'Multi Pass', park, confirmation: null, party: 2, perPersonCents: null, lineId: null, note: null })
     expect(adviceFor(over({ reservations: [lane(2, 'hollywood_studios'), lane(3, 'magic_kingdom')] })).days.d4!.better).toBeNull()
+    expect(adviceFor({ ...over(), days: days.map((d) => (d.plan.parkChosen ? { ...d, plan: { ...d.plan, locked: true } } : d)) }).days.d4!.better).toBeNull()
     // A day that has a park of its own is not a leftover.
     expect(adviceFor(over({ parkDays: 3 })).days.d4!.better).toBeNull()
+  })
+})
+
+describe('two picked days the other way round', () => {
+  const at = (n: number, levels: number[]) => PARKS.map((park, i): CrowdLevel => ({ destination: 'wdw', date: `2027-02-0${n}`, park, level: levels[i]!, source: 'parky', fetchedOn: TODAY }))
+  const levels = [...at(2, [8, 4, 6, 5]), ...at(3, [4, 5, 3, 3])]
+  const trip = (a: TripDay, b: TripDay, more: Partial<ParkDayPlanInput> = {}) => adviceFor(input([day(1, 'travel'), a, b, day(4, 'travel')], { busyness: { crowdLevels: levels }, ...more }))
+  const rain = [{ destination: 'wdw' as const, date: '2027-02-03', horizon: 'forecast' as const, highF: 70, lowF: 50, precipChance: 63, source: 'open_meteo', fetchedOn: TODAY }]
+
+  it('is said on both days, with what each park goes to', () => {
+    const got = trip(mine(2, 'magic_kingdom'), mine(3, 'epcot'))
+    expect(got.swaps).toEqual([{
+      worth: true,
+      why: 'for how busy, Magic Kingdom goes from 8 to 4 and EPCOT goes from 5 to 4',
+      days: [{ dayId: 'd2', date: '2027-02-02', now: ['magic_kingdom'], then: ['epcot'] }, { dayId: 'd3', date: '2027-02-03', now: ['epcot'], then: ['magic_kingdom'] }],
+    }])
+    expect([got.days.d2!.swap, got.days.d3!.swap]).toEqual([got.swaps![0], got.swaps![0]])
+    // Already the better way round, and nothing to compare.
+    expect(trip(mine(2, 'epcot'), mine(3, 'magic_kingdom')).swaps).toEqual([])
+    expect(trip(mine(2, 'rest'), mine(3, 'disney_springs')).swapsCompared).toBe(false)
+  })
+
+  it("trades a park day with a rest day, hops and all, and says when rain is the catch", () => {
+    const [a, b] = [mine(2, 'animal_kingdom', ['hollywood_studios']), mine(3, 'rest')]
+    expect(trip(a, b).swaps![0]).toMatchObject({ worth: true, why: 'for how busy, Animal Kingdom goes from 5 to 3 and Hollywood Studios goes from 6 to 3' })
+    expect(trip(a, b, { weather: rain }).swaps![0]).toMatchObject({ worth: false, why: expect.stringContaining('though Wed Feb 3 has a 63% chance of rain') })
+  })
+
+  it('leaves a locked day and a Lightning Lane alone', () => {
+    const locked = mine(3, 'epcot')
+    expect(trip(mine(2, 'magic_kingdom'), { ...locked, plan: { ...locked.plan, locked: true } })).toMatchObject({ swaps: [], swapsCompared: false })
+    const lane: TripReservation = { id: 'r', tripId: 't', date: '2027-02-03', time: null, kind: 'lightning_lane', name: 'Multi Pass', park: 'epcot', confirmation: null, party: 2, perPersonCents: null, lineId: null, note: null }
+    expect(trip(mine(2, 'magic_kingdom'), mine(3, 'epcot'), { reservations: [lane] })).toMatchObject({ swaps: [], swapsCompared: false })
+  })
+
+  it('moves a Universal day too, saying what its ticket and the hotels have against it, and never compares a crowd nobody knows', () => {
+    const epic = (n: number, level: number): CrowdLevel => ({ destination: 'wdw', date: `2027-02-0${n}`, park: 'epic_universe', level, source: 'parky', fetchedOn: TODAY })
+    const ticket: TripReservation = { id: 'r', tripId: 't', date: '2027-02-02', time: null, kind: 'experience', name: 'Epic Universe tickets', park: null, confirmation: null, party: 2, perPersonCents: null, lineId: null, note: null }
+    const crowds = { busyness: { crowdLevels: [...levels, epic(2, 10), epic(3, 5)] } }
+    expect(trip(mine(2, 'epic_universe'), mine(3, 'rest'), crowds).swaps![0]).toMatchObject({ worth: true })
+    expect(trip(mine(2, 'epic_universe'), mine(3, 'rest'), { ...crowds, reservations: [ticket] }).swaps![0]).toMatchObject({ worth: false, why: expect.stringContaining('though Epic Universe tickets is booked for Tue Feb 2') })
+    expect(trip(mine(2, 'magic_kingdom'), mine(3, 'epcot'), { busyness: { crowdLevels: levels.slice(0, 4) } })).toMatchObject({ swaps: [], swapsCompared: false })
   })
 })
 
@@ -128,6 +177,7 @@ describe('more than one park in a day', () => {
     expect(dayWithPick(both, 'magic_kingdom', 'drop')).toEqual({ park: 'epcot', plan: { parkChosen: true, alsoParks: [] } })
     expect(dayWithPick(both, 'animal_kingdom', 'only')).toEqual({ park: 'animal_kingdom', plan: { parkChosen: true, alsoParks: [] } })
     expect(dayWithBoth(both, 'animal_kingdom', 'epcot')).toEqual({ park: 'animal_kingdom', plan: { parkChosen: true, alsoParks: ['epcot'] } })
+    expect(dayWithPick(mine(2, 'epcot'), 'animal_kingdom', 'first')).toEqual({ park: 'animal_kingdom', plan: { parkChosen: true, alsoParks: ['epcot'] } })
     expect(() => dayWithPick(both, 'epcot', 'then')).toThrow(/already/)
     expect(() => dayWithPick(mine(2, 'epcot'), 'epcot', 'drop')).toThrow(/only thing/)
   })

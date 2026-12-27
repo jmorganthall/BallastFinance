@@ -1966,7 +1966,7 @@ export async function pickParkAction(formData: FormData): Promise<void> {
   const done = await tripRefusalOf(async () => {
     const park = TRIP_PARKS.find((p) => p === formData.get('park'))
     if (!park) throw new TripPlanError('Pick a park, or what the day is instead.')
-    const how = (['only', 'then', 'drop'] as const).find((h) => h === formData.get('how')) ?? 'only'
+    const how = (['only', 'first', 'then', 'drop'] as const).find((h) => h === formData.get('how')) ?? 'only'
     await engine.pickDayPark(tripId, dayId, park, how, TRIP_PARKS.find((p) => p === formData.get('then')) ?? null)
   })
   backToParks(tripId, done.message, `#day-${dayId}`)
@@ -1975,15 +1975,41 @@ export async function pickParkAction(formData: FormData): Promise<void> {
 /** "Yes, move it" on the parks page. */
 export async function moveParkAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const { TRIP_PARKS, TripPlanError } = await import('@/domain')
   const tripId = String(formData.get('trip_id'))
   const dayId = String(formData.get('day_id'))
   const done = await tripRefusalOf(async () => {
-    const park = THEME_PARKS.find((p) => p === formData.get('park'))
+    const park = TRIP_PARKS.find((p) => p === formData.get('park'))
     if (!park) throw new TripPlanError('Pick a park to move.')
     await engine.moveDayPark(tripId, park, String(formData.get('from_day_id')), dayId)
   })
   backToParks(tripId, done.message, `#day-${dayId}`)
+}
+
+/** The lock and undo icons beside a day on the parks page. They land back where they were tapped. */
+export async function holdDayAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const tripId = String(formData.get('trip_id'))
+  const dayId = String(formData.get('day_id'))
+  const what = formData.get('what')
+  const done = await tripRefusalOf(() => (what === 'undo' ? engine.clearTripDay(tripId, dayId) : engine.lockTripDay(tripId, dayId, what === 'lock')))
+  backToParks(tripId, done.message, formData.get('from') === 'list' ? '#my-plan' : `#day-${dayId}`)
+}
+
+/** "Yes, swap them" on the parks page. Each `swap` is a day and the parks the page showed on it. */
+export async function swapParksAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const done = await tripRefusalOf(async () => {
+    const [a, b] = formData.getAll('swap').map((v) => {
+      const [dayId = '', parks = ''] = String(v).split(':')
+      return { dayId, now: parks.split(',') }
+    })
+    if (!a || !b) throw new TripPlanError('Pick two days to swap.')
+    await engine.swapDayParks(tripId, [a, b])
+  })
+  backToParks(tripId, done.message, '#around-your-picks')
 }
 
 /** "Do you have Park Hopper?" on the parks page, for this trip. */

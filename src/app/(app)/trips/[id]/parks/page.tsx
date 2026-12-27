@@ -30,7 +30,9 @@ import {
 import { applyParkDayPlanAction, saveParkPrioritiesAction, setTripParkHopperAction } from '@/server/actions'
 import { requireEngine } from '@/server/session'
 import { input, primaryButton, sectionTitle, smallButton } from '../../shared'
-import { DayCard, dayName, HopLine } from './day-card'
+import { DayCard, HopLine } from './day-card'
+import { DayControls, Icon, SwapLine } from './day-controls'
+import { dayName } from './day-name'
 
 export const dynamic = 'force-dynamic'
 
@@ -226,13 +228,13 @@ export default async function SettleParksPage({ params, searchParams }: { params
 
       {advice.onMyOwn.length > 0 ? (
         <>
-          <h2 className={sectionTitle}>If I was planning this trip</h2>
+          <h2 id="my-plan" className={`scroll-mt-4 ${sectionTitle}`}>If I was planning this trip</h2>
           <Card>
             <p className="font-medium">Here&apos;s what I&apos;d do.</p>
             <p className={fine}>The whole trip on my own, before any of your picks. It stays put while you pick.</p>
             <ul className="mt-2 divide-y divide-[var(--color-line)] text-sm">
               {advice.onMyOwn.map((a) => (
-                <li key={a.dayId} className="flex gap-4 py-2">
+                <li key={a.dayId} className="flex flex-wrap gap-x-4 gap-y-1 py-2">
                   <span className="w-20 shrink-0 text-[var(--color-ink-soft)]">{dayName(a.date)}</span>
                   <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-4 gap-y-1">
                     <span className="min-w-0 grow basis-48">
@@ -244,10 +246,17 @@ export default async function SettleParksPage({ params, searchParams }: { params
                         </span>
                       ) : null}
                     </span>
-                    {a.yours ? (
-                      <span className="rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs">{a.agrees && a.yours === PARK_LABELS[a.park] ? 'You picked this too' : `You picked ${a.yours}`}</span>
-                    ) : null}
                   </span>
+                  {a.yours ? (
+                    <span className="flex w-full items-center justify-between gap-3">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs font-medium">
+                        <Icon name="check" className="h-4 w-4" />
+                        <span className="sr-only">You picked </span>
+                        {a.yours}
+                      </span>
+                      {a.date >= today ? <DayControls tripId={trip.id} day={a} held={a.held} editable={editable} from="list" /> : null}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -256,9 +265,16 @@ export default async function SettleParksPage({ params, searchParams }: { params
         </>
       ) : null}
 
-      {advice.picked > 0 && plan.assignments.length > 0 ? (
+      {advice.picked > 0 && (plan.assignments.length > 0 || advice.swapsCompared) ? (
         <>
-          <h2 className={sectionTitle}>Around your picks</h2>
+          <h2 id="around-your-picks" className={`scroll-mt-4 ${sectionTitle}`}>Around your picks</h2>
+          {advice.swaps.map((s) => (
+            <Card key={s.days[0].dayId} className="mb-4 border-dashed border-[var(--color-ahead)]">
+              <SwapLine tripId={trip.id} swap={s} editable={editable} />
+            </Card>
+          ))}
+          {advice.swapsCompared && advice.swaps.length === 0 ? <p className={`mb-4 ${soft}`}>No two of your unlocked days are better swapped.</p> : null}
+          {plan.assignments.length > 0 ? (
           <Card>
             <p className="font-medium">
               You&apos;ve picked {advice.picked} {advice.picked === 1 ? 'day' : 'days'}. Given that, here&apos;s what I&apos;d do with the {plan.assignments.length === 1 ? 'one' : plan.assignments.length} still open.
@@ -274,6 +290,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
             </ul>
             <UsePlan tripId={trip.id} plan={plan} editable={editable} label="Do this with the rest" />
           </Card>
+          ) : null}
         </>
       ) : null}
 

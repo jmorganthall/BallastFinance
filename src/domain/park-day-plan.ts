@@ -626,6 +626,8 @@ export interface ParkDayComparison {
   undecided: boolean
   /** locked: held by a Lightning Lane. yours: picked by hand. open: the plan's to choose. off: a travel day and the like, or a day gone. */
   state: 'locked' | 'yours' | 'open' | 'off'
+  /** Why the day stays as it is: a booked Lightning Lane, or a person locked it in; null when it is free to change. */
+  held: 'lightning_lane' | 'locked' | null
   /** The park the day is held at, or the one the plan proposes. */
   park: ThemePark | null
   /** What the plan proposes for the day, a day off included, and why; null on a day it does not choose. */
@@ -680,6 +682,7 @@ export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
       places: dayParks(day),
       undecided: !lock && needsPark(day),
       state,
+      held: lock ? 'lightning_lane' : day.plan.locked ? 'locked' : null,
       park: lock ? lock.park : index !== undefined ? (best?.parks[index] ?? null) : isThemePark(day.park) ? day.park : null,
       proposed: proposals.get(day.id) ?? null,
       weather: weatherOf(day.date),

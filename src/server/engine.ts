@@ -432,6 +432,9 @@ import {
   TRIP_PARKS,
   checkHops,
   dayParks,
+  defaultPark,
+  needsPark,
+  weekdayName,
   dayWithBoth,
   dayWithPick,
   hopsWithoutHopper,
@@ -656,6 +659,7 @@ export type CreatePackageResult =
   | { ok: false; problems: IntakeProblem[] }
 
 /** A transaction handle, or the connection itself for a read outside one. */
+type TripDayPatch = Partial<{ park: TripPark; plan: Partial<TripDay['plan']> }>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 type Conn = Db | Tx
 
@@ -4829,46 +4833,57 @@ export class Engine {
     })
   }
 
-  async updateTripDay(tripId: Id, dayId: Id, patch: Partial<{ park: TripPark; plan: Partial<TripDay['plan']> }>): Promise<void> {
+  async updateTripDay(tripId: Id, dayId: Id, patch: TripDayPatch): Promise<void> {
+    await this.updateTripDays(tripId, [{ dayId, patch }])
+  }
+
+  /** Several days changed as one: all of them, or none. */
+  private async updateTripDays(tripId: Id, changes: readonly { dayId: Id; patch: TripDayPatch }[]): Promise<void> {
     // Asked only when a park is added: taking one off a day is always allowed.
-    const hopper = patch.plan?.alsoParks && patch.plan.alsoParks.length > 0 ? await this.tripHopper(tripId) : null
+    const has = changes.some((c) => (c.patch.plan?.alsoParks?.length ?? 0) > 0) ? await this.tripHopper(tripId) : null
     await this.db.transaction(async (tx) => {
-      await this.tripForPlanning(tx, tripId)
-      const before = await this.dayInTrip(tx, tripId, dayId)
-      const after: TripDay = {
-        ...before,
-        park: patch.park ?? before.park,
-        plan: {
-          notes: (patch.plan?.notes ?? before.plan.notes).trim(),
-          ropeDrop: patch.plan?.ropeDrop ?? before.plan.ropeDrop,
-          parkChosen: patch.plan?.parkChosen ?? before.plan.parkChosen,
-          // The plan's own rest day stands until the day is changed or handed back to the plan.
-          // A day handed back to the plan, or made something but a Disney park, goes on nowhere after it.
-          ...hopsAfter(before, patch),
-          ...((patch.plan?.restPlanned ?? (before.plan.restPlanned && patch.park === undefined && patch.plan?.parkChosen === undefined)) ? { restPlanned: true } : {}),
-        },
-      }
-      validateDayInputs(after)
-      if (hopper) checkHops(after, hopper)
-      // Going to a second park says the trip has Park Hopper, when nobody had said.
-      if (hopper?.who === 'nobody') await this.sayParkHopper(tx, tripId, true)
-      if (dayParks(after).join() !== dayParks(before).join()) {
-        // A Lightning Lane holds its day at its park: with one in each of two parks, either will do.
-        const reservations = await this.reservationsOf(tx, tripId)
-        const lock = lockedPark(after, reservations)
-        if (lock && !dayParks(after).includes(lock)) {
-          throw new EngineError(`A Lightning Lane is booked at ${PARK_LABELS[lock]} on ${shortDate(before.date)}. Change or remove that reservation first.`)
-        }
-      }
-      await tx.update(tripDaysTable).set({ park: after.park, plan: after.plan }).where(eq(tripDaysTable.id, dayId))
-      await this.recordTripChange(tx, { trip_id: tripId, day_id: dayId, before: dayEventShape(before), after: dayEventShape(after) })
-      const trip = await this.tripInHousehold(tx, tripId)
-      await this.followLaidOutParkDays(tx, trip)
-      await this.refreshTimeline(tx, trip, 'known')
+      for (const { dayId, patch } of changes) await this.changeTripDay(tx, tripId, dayId, patch, (patch.plan?.alsoParks?.length ?? 0) > 0 ? has : null)
     })
   }
 
-  /** A tap on the parks page: this park and nothing else, this one after what the day has, or this one off the day. `then` takes a park and the hop after it together. */
+  private async changeTripDay(tx: Conn, tripId: Id, dayId: Id, patch: TripDayPatch, hopper: TripHopper | null): Promise<void> {
+    await this.tripForPlanning(tx, tripId)
+    const before = await this.dayInTrip(tx, tripId, dayId)
+    const after: TripDay = {
+      ...before,
+      park: patch.park ?? before.park,
+      plan: {
+        notes: (patch.plan?.notes ?? before.plan.notes).trim(),
+        ropeDrop: patch.plan?.ropeDrop ?? before.plan.ropeDrop,
+        parkChosen: patch.plan?.parkChosen ?? before.plan.parkChosen,
+        ...((patch.plan?.locked ?? before.plan.locked) ? { locked: true } : {}),
+        // The plan's own rest day stands until the day is changed or handed back to the plan.
+        // A day handed back to the plan, or made something but a Disney park, goes on nowhere after it.
+        ...hopsAfter(before, patch),
+        ...((patch.plan?.restPlanned ?? (before.plan.restPlanned && patch.park === undefined && patch.plan?.parkChosen === undefined)) ? { restPlanned: true } : {}),
+      },
+    }
+    validateDayInputs(after)
+    if (before.plan.locked && after.plan.locked && (dayParks(after).join() !== dayParks(before).join() || !after.plan.parkChosen)) throw new EngineError(`${weekdayName(before.date)} ${shortDate(before.date)} is locked in. Unlock it first, under "What are you doing each day?"`)
+    if (hopper) checkHops(after, hopper)
+    // Going to a second park says the trip has Park Hopper, when nobody had said.
+    if (hopper?.who === 'nobody') await this.sayParkHopper(tx, tripId, true)
+    if (dayParks(after).join() !== dayParks(before).join()) {
+      // A Lightning Lane holds its day at its park: with one in each of two parks, either will do.
+      const reservations = await this.reservationsOf(tx, tripId)
+      const lock = lockedPark(after, reservations)
+      if (lock && !dayParks(after).includes(lock)) {
+        throw new EngineError(`A Lightning Lane is booked at ${PARK_LABELS[lock]} on ${shortDate(before.date)}. Change or remove that reservation first.`)
+      }
+    }
+    await tx.update(tripDaysTable).set({ park: after.park, plan: after.plan }).where(eq(tripDaysTable.id, dayId))
+    await this.recordTripChange(tx, { trip_id: tripId, day_id: dayId, before: dayEventShape(before), after: dayEventShape(after) })
+    const trip = await this.tripInHousehold(tx, tripId)
+    await this.followLaidOutParkDays(tx, trip)
+    await this.refreshTimeline(tx, trip, 'known')
+  }
+
+  /** A tap on the parks page: this park and nothing else, this one before or after what the day has, or this one off the day. `then` takes a park and the hop after it together. */
   async pickDayPark(tripId: Id, dayId: Id, park: TripPark, how: ParkPick, then: TripPark | null = null): Promise<void> {
     const day = await this.dayInTrip(this.db, tripId, dayId)
     await this.updateTripDay(tripId, dayId, then ? dayWithBoth(day, park, then) : dayWithPick(day, park, how))
@@ -4878,8 +4893,32 @@ export class Engine {
   async moveDayPark(tripId: Id, park: TripPark, fromDayId: Id, toDayId: Id): Promise<void> {
     const from = await this.dayInTrip(this.db, tripId, fromDayId)
     if (!dayParks(from).includes(park)) throw new EngineError(`${PARK_LABELS[park]} is not on ${shortDate(from.date)} any more. Have another look.`)
-    await this.updateTripDay(tripId, fromDayId, dayParks(from).length > 1 ? dayWithPick(from, park, 'drop') : { park: 'rest', plan: { parkChosen: false } })
-    await this.pickDayPark(tripId, toDayId, park, 'only')
+    const to = await this.dayInTrip(this.db, tripId, toDayId)
+    await this.updateTripDays(tripId, [
+      { dayId: fromDayId, patch: dayParks(from).length > 1 ? dayWithPick(from, park, 'drop') : { park: 'rest', plan: { parkChosen: false } } },
+      { dayId: toDayId, patch: dayWithPick(to, park, 'only') },
+    ])
+  }
+
+  /** The lock on a day: held as it is until somebody unlocks it. Locking a day the plan set makes it the person's own pick. */
+  async lockTripDay(tripId: Id, dayId: Id, locked: boolean): Promise<void> {
+    const day = await this.dayInTrip(this.db, tripId, dayId)
+    if (locked && needsPark(day)) throw new EngineError('Pick something for that day before locking it in.')
+    await this.updateTripDay(tripId, dayId, { plan: locked ? { locked, parkChosen: true, alsoParks: dayParks(day).slice(1) } : { locked } })
+  }
+
+  /** Undo on a day: back to unselected, as if nobody had picked it. Refused while it is locked in or a Lightning Lane holds it. */
+  async clearTripDay(tripId: Id, dayId: Id): Promise<void> {
+    const [trip, day] = await Promise.all([this.tripInHousehold(this.db, tripId), this.dayInTrip(this.db, tripId, dayId)])
+    await this.updateTripDay(tripId, dayId, { park: defaultPark(trip, day.date), plan: { parkChosen: false, restPlanned: false, alsoParks: [] } })
+  }
+
+  /** "Yes, swap them": two picked days trade the parks they have. Refused when either is not what the page showed. */
+  async swapDayParks(tripId: Id, days: readonly [{ dayId: Id; now: readonly string[] }, { dayId: Id; now: readonly string[] }]): Promise<void> {
+    const [a, b] = await Promise.all([this.dayInTrip(this.db, tripId, days[0].dayId), this.dayInTrip(this.db, tripId, days[1].dayId)])
+    if (dayParks(a).join() !== days[0].now.join() || dayParks(b).join() !== days[1].now.join()) throw new EngineError('One of those days has changed since. Have another look.')
+    const taking = (day: TripDay): TripDayPatch => ({ park: day.park, plan: { parkChosen: true, alsoParks: dayParks(day).slice(1) } })
+    await this.updateTripDays(tripId, [{ dayId: a.id, patch: taking(b) }, { dayId: b.id, patch: taking(a) }])
   }
 
   /** Whether this trip has Park Hopper: priced on the trip, or what the household usually buys for the people going. */
@@ -8587,7 +8626,7 @@ function toTripDay(r: typeof tripDaysTable.$inferSelect): TripDay {
     tripId: r.tripId,
     date: r.date as CivilDate,
     park: r.park,
-    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.restPlanned === true ? { restPlanned: true } : {}), ...(also.length > 0 ? { alsoParks: also } : {}) },
+    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.locked === true ? { locked: true } : {}), ...(plan.restPlanned === true ? { restPlanned: true } : {}), ...(also.length > 0 ? { alsoParks: also } : {}) },
     sort: r.sort,
   }
 }
