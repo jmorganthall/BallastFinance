@@ -319,6 +319,9 @@ export interface TripVariant {
 
 export type TripLineSource = 'typed' | 'quote' | 'fetched'
 
+/** The trip's own line for Park Hopper; a price typed on it means this trip has it. */
+export const PARK_HOPPER_LINE_LABEL = 'Park Hopper add-on, each person'
+
 export interface TripLine {
   id: Id
   variantId: Id
@@ -815,7 +818,7 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
   if (parkDays > 0) {
     if (heads.adults > 0) priced('tickets', 'Park tickets, adults', heads.adults * parkDays, 'tickets_adult_per_day', addDays(start, -60))
     if (heads.children > 0) priced('tickets', 'Park tickets, children', heads.children * parkDays, 'tickets_child_per_day', addDays(start, -60))
-    if (heads.guests > 0) typed('tickets', 'Park Hopper add-on, each person', heads.guests, addDays(start, -60))
+    if (heads.guests > 0) typed('tickets', PARK_HOPPER_LINE_LABEL, heads.guests, addDays(start, -60))
   }
 
   // Lightning Lane.
