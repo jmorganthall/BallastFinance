@@ -49,7 +49,7 @@ import {
   monthPageName,
   laidOutParkDays,
 } from '../trip-plan'
-import { busynessStep } from '../park-data'
+import { busynessStep, type ParkWeather, type WeatherHorizon } from '../park-data'
 import { wayLodging, type NightGrid } from '../night-cost'
 import { DEFAULT_REFERENCE_PRICES, defaultLines, variantPrice, withLaidOutParkDays, type Trip, type TripLine, type TripVariant, type VariantChoices } from '../trip'
 
@@ -440,6 +440,30 @@ describe('the days, planned', () => {
     expect(views[0]!.day).toBeNull()
     expect(views[0]!.park).toBe('travel')
     expect(views[0]!.level).toBeNull()
+  })
+
+  it("each date's weather: the forecast, else the outlook, else typical for the date, each saying which and how old; nothing known is null", () => {
+    const weather = (date: string, horizon: WeatherHorizon, highF: number, precipChance: number | null = null, fetchedOn = TODAY): ParkWeather => ({ destination: 'wdw', date, highF, lowF: highF - 16, precipChance, horizon, source: 'open_meteo', fetchedOn })
+    const rows = [
+      // The 12th has all three horizons, in no particular order.
+      weather('2027-06-12', 'normal', 90),
+      weather('2027-06-12', 'subseasonal', 92),
+      weather('2027-06-12', 'forecast', 94, 60),
+      // The 13th is past the forecast; the 14th is past the outlook too.
+      weather('2027-06-13', 'normal', 90),
+      weather('2027-06-13', 'subseasonal', 91, null, '2026-09-24'),
+      weather('2027-06-14', 'normal', 89, null, '2026-09-01'),
+      // A forecast that gave no chance of rain says nothing about rain, not 0%.
+      weather('2027-06-15', 'forecast', 88),
+    ]
+    const views = dayPlan(trip, [], [], [], undefined, rows)
+    expect(views[0]!.weather).toEqual({ highF: 94, lowF: 78, precipChance: 60, horizon: 'forecast', fetchedOn: TODAY, source: 'open_meteo' })
+    expect(views[1]!.weather).toMatchObject({ highF: 91, lowF: 75, precipChance: null, horizon: 'subseasonal', fetchedOn: '2026-09-24' })
+    expect(views[2]!.weather).toMatchObject({ highF: 89, precipChance: null, horizon: 'normal', fetchedOn: '2026-09-01' })
+    expect(views[3]!.weather).toMatchObject({ horizon: 'forecast', precipChance: null })
+    expect(views.slice(4).map((v) => v.weather)).toEqual([null, null, null])
+    // With no weather collected at all, every day still appears.
+    expect(dayPlan(trip, [], [], []).map((v) => v.weather)).toEqual(Array(7).fill(null))
   })
 
   it('reservations sort by date, then timed before untimed', () => {

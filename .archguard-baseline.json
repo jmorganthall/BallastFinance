@@ -1,11 +1,11 @@
 {
-  "shape-outside-domain": 49,
+  "shape-outside-domain": 48,
   "escape-hatch": 2,
-  "cast-instead-of-parse": 89,
+  "cast-instead-of-parse": 87,
   "untyped-json-column": 12,
   "nullable-without-meaning": 18,
   "runtime-ddl": 1,
-  "defensive-read-in-ui": 257,
+  "defensive-read-in-ui": 256,
   "db-import-outside-server": 0,
   "io-in-domain": 1
 }

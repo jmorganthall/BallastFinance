@@ -18,7 +18,7 @@ import { addDays, compareDates, minDate, type CivilDate } from './dates'
 import type { Cents } from './money'
 import type { Id } from './types'
 import type { WayLodging } from './night-cost'
-import { busynessFor, type Busyness, type BusynessSources } from './park-data'
+import { blendWeather, busynessFor, splitWeather, type BlendedWeather, type Busyness, type BusynessSources, type ParkWeather } from './park-data'
 import {
   contingencyBasisPoints,
   defaultLines,
@@ -673,6 +673,8 @@ export interface DayView {
   /** The resort as a whole, to the nearest whole level, for a day whose own park has no figure. */
   resortLevel: number | null
   quietest: { park: TripPark; level: number } | null
+  /** The day's weather from the closest horizon that has it, saying which (blendWeather, D28); null while nothing is known for the date. */
+  weather: BlendedWeather | null
   reservations: TripReservation[]
 }
 
@@ -689,7 +691,7 @@ export function sortReservations(reservations: readonly TripReservation[]): Trip
 
 /**
  * Each date of the trip as the screen shows it: the park picked, how busy it
- * is, the quietest park that day, and what is booked. A day with no row yet
+ * is, the quietest park that day, the weather, and what is booked. A day with no row yet
  * (a trip made before days existed) still appears, empty.
  */
 export function dayPlan(
@@ -698,8 +700,10 @@ export function dayPlan(
   reservations: readonly TripReservation[],
   crowdLevels: readonly CrowdLevel[],
   busyness?: BusynessSources,
+  weather: readonly ParkWeather[] = [],
 ): DayView[] {
   const sources = busynessSources(crowdLevels, busyness)
+  const horizons = splitWeather(weather)
   const byDate = new Map(days.map((d) => [d.date, d]))
   const count = Math.max(0, compareDates(trip.endDate, trip.startDate))
   const out: DayView[] = []
@@ -721,6 +725,7 @@ export function dayPlan(
       level: own,
       resortLevel: whole === null ? null : Math.round(whole),
       quietest,
+      weather: blendWeather({ ...horizons, date }),
       reservations: sortReservations(reservations.filter((r) => r.date === date)),
     })
   }

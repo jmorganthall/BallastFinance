@@ -106,7 +106,7 @@ import {
 } from '@/domain'
 import { TravelerFields } from '../traveler-fields'
 import { CarFields } from '../car-fields'
-import { ParkCalendar } from '../park-calendar'
+import { ParkCalendar, WeatherWords } from '../park-calendar'
 
 export const dynamic = 'force-dynamic'
 
@@ -133,7 +133,7 @@ function crowdSourceName(source: string): string {
   return CROWD_SOURCES.find((s) => s.key === source)?.label ?? source
 }
 
-/** Which broker a listing came from, or that the reader read it. */
+/** Which broker a listing came from; one kept before the AI reader was removed says so. */
 function listingSourceName(source: string): string {
   if (source.startsWith('read:')) return 'read from the broker page'
   return DVC_LISTING_SOURCES.find((s) => s.key === source)?.label ?? source
@@ -222,6 +222,10 @@ export default async function TripPage({
       <p className="-mt-4 mb-4 text-sm">
         <Link href="/trips/ours" className="text-[var(--color-accent)] underline underline-offset-4">
           All trips
+        </Link>
+        {' · '}
+        <Link href={`/trips/${trip.id}/today`} className="text-[var(--color-accent)] underline underline-offset-4">
+          In the park
         </Link>
       </p>
 
@@ -336,7 +340,6 @@ export default async function TripPage({
               {plan.pendingDvcPull.listings.length} {plan.pendingDvcPull.listings.length === 1 ? 'room' : 'rooms'} with a check-in from{' '}
               {shortDate(plan.pendingDvcPull.from)} to {shortDate(plan.pendingDvcPull.to)}. Keep them as a note beside where you stay? The
               lodging figure in the price tag stays what you typed.
-              {plan.pendingDvcPull.source.startsWith('read:') ? ' The reader read this page, so check a figure before you lean on it.' : ''}
             </p>
             <ul className="mt-2 max-h-64 divide-y divide-[var(--color-line)] overflow-y-auto">
               {plan.pendingDvcPull.listings.map((l) => (
@@ -433,7 +436,7 @@ export default async function TripPage({
       </div>
 
       {/* Wide screens: the calendar and the money across the page, the rest side by side (D48). */}
-      <div data-wide="" className="grid items-start gap-x-4 xl:grid-cols-2">
+      <div data-wide="" className="grid grid-cols-1 items-start gap-x-4 xl:grid-cols-2">
         {/* ------------------------------------------------------------ When */}
         <Section
           id="when"
@@ -790,7 +793,8 @@ export default async function TripPage({
             <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
               Which park, rope drop or a lie-in, and what is booked that day. How busy comes from a public crowd calendar
               (1 quiet to 10 packed), fetched only when you ask, shown before it is kept, and never over a level you typed.
-              A level over {CROWD_STALE_AFTER_DAYS} days old is marked.
+              A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by Open-Meteo, is what is typical for the date
+              until the trip is close enough for an outlook, then a forecast.
             </p>
             {planning ? (
               <form action={checkCrowdsAction} className="shrink-0">
@@ -1392,6 +1396,9 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
             Quietest that day: {PARK_LABELS[day.quietest.park]} ({day.quietest.level}).
           </span>
         ) : null}
+      </p>
+      <p className="mt-1 text-sm">
+        <WeatherWords weather={day.weather} today={today} />
       </p>
 
       {day.reservations.length > 0 ? (

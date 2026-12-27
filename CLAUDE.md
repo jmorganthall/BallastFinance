@@ -42,9 +42,9 @@ principles, and they are non-negotiable.
 
 | Path | What lives there |
 | --- | --- |
-| `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing. `reader-shapes.ts` holds the zod shapes the reader may answer with. `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
+| `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `in-park.ts` is a trip's day in the park: which day and park, and whether each wait, the hours and the weather are current, old or missing. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing.  `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
 | `src/db/` | Drizzle schema and the connection. Facts only |
-| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (FRED CSVs, the OSRM router, Nominatim for the home address, two public crowd calendars, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, the RopeDrop outlook, Queue-Times; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap. `reader.ts` is the one place a language model is called, and it is off unless the environment says otherwise |
+| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
 | `src/app/` | Screens. They render; they do not calculate |
 | `drizzle/` | Migrations. `0001` is the append-only enforcement — read it before touching events |
 | `scripts/` | Bootstrap, seed, backup, quickstart, and the Disney demo for checking against the spreadsheet |
@@ -103,8 +103,10 @@ principles, and they are non-negotiable.
 - **A page reads one moment** (docs/data-flow.md). A page that reads more
   than one figure does it inside `engine.reading((e) => ...)`, an engine
   bound to one read-only, repeatable-read transaction (a write inside it
-  fails); This week, Plans, a plan's page, Debts, a debt's page, Share out
-  and the digest do. Nothing under `src/app` or `src/components` imports
+  fails); This week, Plans, a plan's page, Debts, a debt's page, Share out,
+  Find, the trips calendar and the digest do. Reference data grows (waits,
+  points charts), so a large read that parts of a page share goes through
+  `readOnce`, which keeps it for that snapshot only. Nothing under `src/app` or `src/components` imports
   `@/db/client` or `@/db/schema` (`layers.test.ts`); the export is
   `Engine.exportAll`, every table the household owns and the whole log.
 - **The app connects as a restricted role** (`ballast_app`); migrations run as
@@ -601,13 +603,13 @@ principles, and they are non-negotiable.
   cheap stay 33%, and missing no school 17%"), never as bare numbers,
   price among candidates of the same length, a blackout excludes. Federal
   holidays are computed with the observed-day rules. `school_days_off`
-  (migration 0013) is the household's own calendar — typed, imported from an
-  iCal feed, or read by the reader — and every change to it is a
+  (migration 0013) is the household's own calendar — typed or imported from an
+  iCal feed — and every change to it is a
   `school_calendar_changed` event; a school year is taken to run from its
   first listed day off to its last, and with no calendar at all every
   weekday counts as school. **Each school year has a first and a last day**
   (PRD D59, rev 113): `school_year_days` (migration 0028, one row an end of a
-  year, typed or `ical` / `read:<model>`), and `schoolYearSpans` in
+  year, typed or `ical`), and `schoolYearSpans` in
   `src/domain/school-year.ts` runs a year from its stated first day to its
   last, an end nobody stated still the first or last listed day off. A first
   day belongs to the year it starts (`schoolYearOfBound`: a July 28 start is
@@ -627,9 +629,7 @@ principles, and they are non-negotiable.
   sets apart an all-day event that is a school day (the end of a quarter or
   semester, students return, e-learning, early release); the held pull says
   what it left out (`schoolLeftOutNote`). `parseIcal` itself still reads
-  every event. The reader's `school_calendar` shape asks for
-  `firstDayOfSchool` / `lastDayOfSchool` (null when the document does not
-  say), and they go through the same split.
+  every event. 
   `Engine.setSchoolYearDays` takes either end or both (null takes one back)
   and checks the pair together; the /trips form sends only what changed
   (`first_day_was`). Every change is a `school_calendar_changed` with
@@ -645,17 +645,23 @@ principles, and they are non-negotiable.
   timestamp, so a re-poll is a no-op) are household-independent reference
   data like `crowd_levels` (migration 0014), written only through the
   engine, each row with a source and fetched-on; the crowd outlook is
-  stored in `crowd_levels` under source `ropedrop`. Adapters in
+  stored in `crowd_levels` under source `queue_times`. Adapters in
   `src/server/park-fetch.ts`: Open-Meteo (forecast, seasonal, archive),
   ThemeParks.wiki (park ids resolved once from the destination's children
   by name and kept in setting `park_hours_ids`; a name not found is an
-  error in the log), RopeDrop Planner's public JSON (URL in setting
-  `ropedrop_outlook_url`, parsed defensively; there is no default address:
-  the first one shipped was a guess never seen live and answered 404, so the
-  outlook runs only when a person sets an address that works), Queue-Times (park names in
-  setting `park_wait_names`). None is reachable from the sandbox; every
-  adapter is tested on fixtures from the documented shapes and a fake
-  fetch. **Queue-Times' data must appear with "Powered by Queue-Times.com"
+  error in the log), Queue-Times (its live waits, and its public crowd
+  calendar as the outlook: `parseQueueTimesCalendar`, a page a park and
+  month, about three months ahead, a percent read as tens). **Nothing here
+  waits on a person**: no key, no address, no park name to type. Every
+  adapter was run against the real service on 2026-12-27, which found that
+  the park names first shipped for Queue-Times were guesses that matched
+  nothing (no wait had ever been stored), that ThemeParks.wiki's plain
+  schedule stops at about thirty days (`fetchThemeParksHours` now asks month
+  by month until one is empty) and that early entry arrives as a
+  `TICKETED_EVENT`. Check a new adapter live before trusting a fixture.
+  At start `catchUpParkData` (scheduler.ts) fetches whatever today's jobs
+  have not, and "What has arrived" on Data collection
+  (`Engine.parkDataArrived`) says how far each source reaches. **Queue-Times' data must appear with "Powered by Queue-Times.com"
   linking to https://queue-times.com/en-US** wherever it is shown. **No
   request sets `origin` or `referer`.** Busyness is derived, never stored:
   `busynessFor` (typed → outlook → the household's own wait history ranked
@@ -667,8 +673,8 @@ principles, and they are non-negotiable.
   minutes is too big to read; its shape matches the domain's
   `summariseWaits`, and the ranking stays in the domain. "Refresh park data"
   also checks the crowd calendar (Thrill Data's year page,
-  `/resort/wdw/<year>`, one `cal-cell lN` per day for the whole resort, read
-  as park `other` at level 2N − 1; the reader only after it gave nothing)
+  `/resort/wdw/<year>`, one `cal-cell lN` per day for the whole resort, read as park `other` at level 2N − 1; it answered a cloud address with a
+  Cloudflare check on 2026-12-27, which Ballast does not try to pass)
   for the month shown and the next,
   through `Engine.checkCrowds`, and holds what came back on `/trips/data` for a
   person to keep (D42); it is the same hold "Check how busy" uses on a trip. Jobs
@@ -679,6 +685,14 @@ principles, and they are non-negotiable.
   server-rendered with `?month=` and `?day=` links and colours busyness
   with the green-to-red scale `--color-busy-1..5` in `globals.css` (below);
   the number is printed too.
+- **A trip's day card shows the day's weather** (asked for by the household
+  on Dec 26, 2026; not yet in the PRD). `DayView.weather` is `blendWeather`
+  for the date, from the same one read of `park_weather` the park plan uses;
+  `WeatherWords` in `park-calendar.tsx` says it on the card and in the
+  calendar's tapped day alike: high and low, the chance of rain only where
+  the horizon has one, which horizon, and its age. Typical and outlook rows
+  carry no rain. Giving typical days one would also feed the park plan's
+  `RAIN_THRESHOLD_PERCENT`, so decide that first.
 - **The calendar reads at a glance** (PRD D48, rev 88). No legend and no
   symbols: a cell's background (`--color-noschool`) is a day with no school
   (`CalendarCell.noSchool`, `outOfSchool` in `school-year.ts`: a weekend, a
@@ -964,9 +978,26 @@ principles, and they are non-negotiable.
   more than `RATE_SWING_LIMIT` (a fifth) from the kept one; then the pull
   waits on Data collection with the swings listed. Monthly points charts
   keep themselves. Raw pages are always kept (D64 (1)), so any of it can be
-  read again. Waits are never shown live (Ballast is for booking):
-  `WAIT_POLL_CRON` reads them every half hour from 7 AM to 11 PM only to
-  build the history behind how busy a day usually is.
+  read again. `WAIT_POLL_CRON` reads the waits every half
+  hour from 7 AM to 11 PM to build the history behind how busy a day
+  usually is. D70 also said waits are never shown live; the in-park page
+  below reverses that, for that page only.
+- **The in-park page shows waits, and never an old one as current** (asked
+  for by the household on Dec 26, 2026; not yet in the PRD). `/trips/[id]/today`
+  is one day of a trip on a phone: the park, its hours, the weather, what is
+  booked and each ride's newest posted wait. `src/domain/in-park.ts` holds the
+  rules, on the parks' clock: a wait posted within `WAIT_CURRENT_MINUTES` (15)
+  is current, one from earlier today is old and listed apart as "Was 45 min",
+  one from another day shows no figure. Hours and a forecast fetched before
+  yesterday are marked old, and a "normal" says it is not a forecast. The day
+  is today while the trip is on, else a preview of its first park day; waits
+  are always now's, and the page says so on any other day. Nothing is stored.
+  `wait-list.tsx` runs `waitBoard` again every half minute in the browser on
+  the server's clock, so a page left open goes old by itself. While a trip is
+  on (`tripIsOn`) `TRIP_WAIT_POLL_CRON` reads the feed every five minutes; it,
+  the half-hourly poll and "Check now" all ask through `checkWaits`
+  (`src/server/wait-check.ts`), at most once a minute. No other screen shows a
+  wait.
 - **A night's price comes from the most trusted fact that covers it,
   never an average** (PRD D55 (5)). `nightCosts` in
   `src/domain/night-cost.ts`: a quote we typed for those nights
@@ -1118,20 +1149,12 @@ principles, and they are non-negotiable.
   while a day needs a park; a change of days never brings back a to-do a
   person took off (`refreshTimeline`'s scope). `planGaps` says on the page
   what data is missing or old. "Settled" is never stored.
-- **The reader is the only model call, and the last resort** (PRD §16, D27).
-  `src/server/reader.ts` is the one module that knows a language model
-  exists. It is off unless `READER_API_KEY`, `READER_BASE_URL` and
-  `READER_MODEL` are set in the environment — never in the database, never on
-  a screen beyond a notice that it is off. Structured first: an engine method
-  that can fall back takes a `fallbackToReader` flag, and the action sets it
-  only after the parser path returned nothing (a PDF or a page has no parser,
-  so the action sets it at once). The request carries a strict JSON schema
-  from `src/domain/reader-shapes.ts` and the reply is validated there or
-  refused. What it read is held in a setting and shown to a person before
-  anything is stored; a stored fact carries source `read:<model>`, the URL
-  and the date. It never touches money math and never runs on a schedule.
-  Do not import it anywhere but the engine, and do not add a second caller.
-  Unreachable from the sandbox: tested with a fake fetch only.
+- **There is no AI reader any more** (removed Dec 27, 2026 at Josh's
+  request; it was PRD §16, D27). It wanted `READER_API_KEY` in the
+  environment, which nobody had asked for. A district's PDF or web page is
+  typed by hand; only an iCal feed is read. A fact stored earlier with source
+  `read:<model>` still shows. Do not add a key or a model call to read trip
+  data.
 - **A part's steady line starts where the person said: "Saving since"**
   (PRD D30, rev 42; D33, rev 46; D35). `line_items.timeline_start`
   (migration 0015) is `'last_occurrence'` for a new part that comes round
@@ -1208,7 +1231,8 @@ principles, and they are non-negotiable.
   environment for that one call and is never stored, shown or logged. A
   successful update kills this container mid-request, so a cut connection is
   `dropped` (started: the browser sees a bare network `TypeError`; an error Next.js answers with a `digest` is a failed press, never "updating") and the page polls the public `/api/version` until a
-  different revision answers, giving up after 4 minutes; refused, unknown host
+  different revision answers, giving up after 4 minutes (45 seconds once Watchtower has
+  answered, since it answers only after its work is done); refused, unknown host
   or connect timeout is `unreachable`, a non-2xx `rejected`. "Test connection"
   only ever GETs Watchtower's root. Every press is an `update_attempts` row
   written before the request and settled on read by `settleAttempt`
@@ -1225,6 +1249,22 @@ principles, and they are non-negotiable.
   three tables (migration 0024) belong to no household and are not events;
   only the engine writes them, except the backup row, which the bootstrap
   writes as it does the seed.
+- **An update must stop fast, download little and never strand a tab.**
+  Watchtower answers only once this container has stopped, and Next.js stops
+  only once every request is answered, the press included; left alone each
+  waited for the other until Docker killed the app at ten seconds. So
+  `callWatchtower` stops waiting on SIGTERM, and `src/server/shutdown.ts`
+  (from `instrumentation.ts`) closes the connections browsers keep open once
+  nothing is being answered, with a 5-second cap. Never await Watchtower, or
+  anything that waits for this container, past SIGTERM; `after()` holds the
+  stop too. The Dockerfile keeps `node_modules` and the system packages in
+  layers above the app, and `GIT_SHA` last, so an update without new
+  dependencies downloads about 2 MB, not 28: nothing above the app may read
+  the revision. A tab from the old build has buttons the new server does not
+  know: `NewerBuildNotice` offers a reload (never by itself, a form may be
+  half filled) and `src/app/error.tsx` says the press was not saved. The
+  footer is in its own `Suspense`, because a fresh container's first page
+  waits there for the registry.
 - **Nothing is seeded but the household and the allowlist.** Account names
   belong to a family's real bank, not to the software. The trip planner's
   usual figures are a constant in `src/domain/trip.ts`, laid over by a
@@ -1233,7 +1273,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1409 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1380 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
