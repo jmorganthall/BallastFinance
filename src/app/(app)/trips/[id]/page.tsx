@@ -130,7 +130,7 @@ function crowdSourceName(source: string): string {
   return CROWD_SOURCES.find((s) => s.key === source)?.label ?? source
 }
 
-/** Which broker a listing came from, or that the reader read it. */
+/** Which broker a listing came from; one kept before the AI reader was removed says so. */
 function listingSourceName(source: string): string {
   if (source.startsWith('read:')) return 'read from the broker page'
   return DVC_LISTING_SOURCES.find((s) => s.key === source)?.label ?? source
@@ -333,7 +333,6 @@ export default async function TripPage({
               {plan.pendingDvcPull.listings.length} {plan.pendingDvcPull.listings.length === 1 ? 'room' : 'rooms'} with a check-in from{' '}
               {shortDate(plan.pendingDvcPull.from)} to {shortDate(plan.pendingDvcPull.to)}. Keep them as a note beside where you stay? The
               lodging figure in the price tag stays what you typed.
-              {plan.pendingDvcPull.source.startsWith('read:') ? ' The reader read this page, so check a figure before you lean on it.' : ''}
             </p>
             <ul className="mt-2 max-h-64 divide-y divide-[var(--color-line)] overflow-y-auto">
               {plan.pendingDvcPull.listings.map((l) => (

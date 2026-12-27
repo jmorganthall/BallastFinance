@@ -132,6 +132,16 @@ describeDb('allocation runs', () => {
     for (const instructionId of instructionIds) await engine.endInstruction({ instructionId })
   })
 
+  it('lets the fun money go all at once when asked, as one move for now', async () => {
+    const { instructionIds } = await engine.runAllocation({ floorCents: 250000, funMoney: 'once' })
+    const fun = (await engine.outstandingInstructions()).filter(
+      (i) => instructionIds.includes(i.instructionId) && i.targetLabel === 'Fun money',
+    )
+    expect(fun).toHaveLength(1)
+    expect(fun[0]).toMatchObject({ amountCents: 53750, dueNow: true, note: 'All of the fun money, available now.' })
+    for (const instructionId of instructionIds) await engine.endInstruction({ instructionId })
+  })
+
   it('records nothing when the floor does not clear the buffer', async () => {
     const before = (await engine.outstandingInstructions()).length
     const { plan, instructionIds } = await engine.runAllocation({ floorCents: 30000 })

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import {
   attemptWords,
@@ -83,6 +84,20 @@ describe('asking Watchtower to update Ballast', () => {
       expect(result.outcome).toBe('unreachable')
       expect(result.reason).toContain(code)
     }
+  })
+
+  it('stops waiting the moment this container is told to stop, because Watchtower answers only after it has', async () => {
+    const stopSignal = new EventEmitter()
+    const neverAnswers: typeof fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+      })
+    const call = callWatchtower({ url: 'http://wt:8080', token: 'tok', image: IMAGE, fetchImpl: neverAnswers, stopSignal })
+    stopSignal.emit('SIGTERM')
+    const result = await call
+    expect(result.outcome).toBe('dropped')
+    expect(result.elapsedMs).toBeLessThan(1000)
+    expect(stopSignal.listenerCount('SIGTERM')).toBe(0)
   })
 
   it('classifies an unknown error as unreachable, never as started', () => {

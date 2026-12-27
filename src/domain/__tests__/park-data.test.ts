@@ -25,7 +25,7 @@ import {
   parseOpenMeteoSeasonal,
   parseQueueTimesParks,
   parseQueueTimesWaits,
-  parseRopeDropOutlook,
+  parseQueueTimesCalendar,
   parseThemeParksChildren,
   parseThemeParksSchedule,
   shiftMonth,
@@ -168,8 +168,8 @@ describe('park hours', () => {
       id: '75ea578a-adc8-4116-a54d-dccb60765ef9',
       schedule: [
         { date: '2026-10-01', type: 'OPERATING', openingTime: '2026-10-01T09:00:00-04:00', closingTime: '2026-10-01T22:00:00-04:00' },
-        { date: '2026-10-01', type: 'EXTRA_HOURS', description: 'Early Entry', openingTime: '2026-10-01T08:30:00-04:00', closingTime: '2026-10-01T09:00:00-04:00' },
-        { date: '2026-10-01', type: 'EXTRA_HOURS', description: 'Extended Evening Hours', openingTime: '2026-10-01T22:00:00-04:00', closingTime: '2026-10-02T00:00:00-04:00' },
+        { date: '2026-10-01', type: 'TICKETED_EVENT', description: 'Early Entry', openingTime: '2026-10-01T08:30:00-04:00', closingTime: '2026-10-01T09:00:00-04:00' },
+        { date: '2026-10-01', type: 'TICKETED_EVENT', description: 'Extended Evening', openingTime: '2026-10-01T22:00:00-04:00', closingTime: '2026-10-02T00:00:00-04:00' },
         { date: '2026-10-01', type: 'TICKETED_EVENT', description: "Mickey's Not-So-Scary Halloween Party", openingTime: '2026-10-01T19:00:00-04:00', closingTime: '2026-10-02T00:00:00-04:00' },
         { date: '2026-10-02', type: 'OPERATING', openingTime: '2026-10-02T09:00:00-04:00', closingTime: '2026-10-02T18:00:00-04:00' },
         { date: '2026-10-03', type: 'INFO', description: 'Fireworks at 9' },
@@ -200,25 +200,38 @@ describe('park hours', () => {
 })
 
 describe('the crowd outlook', () => {
-  it('reads any JSON carrying per-date, per-park levels, scaling percents and predicted waits to tens', () => {
-    const json = {
-      resort: 'Walt Disney World',
-      parks: [
-        { name: 'Magic Kingdom', days: [{ date: '2027-06-12', crowd_level: 7 }, { date: '2027-06-13', crowd_level: 4 }] },
-        { name: 'EPCOT', days: [{ date: '2027-06-12', crowd_level: 55 }] },
+  // The day cells of queue-times.com/parks/6/calendar/2027/02 as the live page drew them on 2026-12-27, two days kept, and the month before's last day.
+  const day = (href: string, crowd: string) => `<div class='cell is-background is-marginless is-paddingless is-flex'>
+<a class="box is-fullheight calendar-day" style="background: rgb(187, 212, 67); color: #000000;" href="${href}"><div class='calendar-day-date'>
+<span class='calendar-day-weekday'>Mon</span>
+<span class='calendar-day-number'>1</span>
+</div>
+${crowd}
+<span class='calendar-day-chevron'>›</span>
+</a></div>`
+  const crowd = (percent: number) => `<div class='calendar-day-crowd'>
+<span class='calendar-day-percent'>${percent}<small>%</small></span>
+<span class='calendar-day-level'>
+Quiet
+<span class='calendar-day-forecast-inline'>· Forecast</span>
+</span>
+</div>`
+  const picker = '<a class="calendar-picker-month" href="/parks/6/calendar/2027/03">Mar</a>'
+
+  it("reads Queue-Times' crowd calendar: each day's percent in tens, only the month asked for", () => {
+    const page = [picker, day('/parks/6/calendar/2027/01/31', crowd(90)), day('/parks/6/calendar/2027/02/01', crowd(31)), day('/parks/6/calendar/2027/02/02', crowd(0)), day('/parks/6/calendar/2027/02/03', crowd(100)), day('/parks/6/calendar/2027/02/04', '')].join('\n')
+    expect(parseQueueTimesCalendar(page, '2027-02', 'magic_kingdom')).toEqual({
+      rows: [
+        { date: '2027-02-01', park: 'magic_kingdom', level: 4 },
+        { date: '2027-02-02', park: 'magic_kingdom', level: 1 },
+        { date: '2027-02-03', park: 'magic_kingdom', level: 10 },
       ],
-      overall: [{ date: '2027-06-12', predicted_wait: 62 }],
-    }
-    const got = parseRopeDropOutlook(json)
-    expect(got.reason).toBeNull()
-    expect(got.rows).toEqual([
-      { date: '2027-06-12', park: 'magic_kingdom', level: 7 },
-      { date: '2027-06-13', park: 'magic_kingdom', level: 4 },
-      { date: '2027-06-12', park: 'epcot', level: 6 },
-      { date: '2027-06-12', park: 'other', level: 7 },
-    ])
-    expect(parseRopeDropOutlook({ status: 'ok', items: [] })).toEqual({ rows: [], reason: 'Nothing in the outlook read as a crowd level by date.' })
-    expect(parseRopeDropOutlook('<html>').rows).toEqual([])
+      reason: null,
+    })
+  })
+
+  it('a month with no forecast yet is nothing, with a reason', () => {
+    expect(parseQueueTimesCalendar(picker, '2027-06', 'epcot')).toEqual({ rows: [], reason: 'The crowd calendar had no days for June 2027.' })
   })
 })
 
@@ -226,27 +239,28 @@ describe('live waits', () => {
   const parks = [
     { id: 1, name: 'Six Flags Group', parks: [{ id: 5, name: 'Six Flags Magic Mountain' }] },
     {
-      id: 16,
-      name: 'Walt Disney World',
+      id: 2,
+      name: 'Walt Disney Attractions',
       parks: [
-        { id: 6, name: 'Magic Kingdom', country: 'United States', latitude: '28.417663' },
+        { id: 16, name: 'Disneyland' },
+        { id: 6, name: 'Disney Magic Kingdom', country: 'United States', latitude: '28.417663' },
         { id: 5, name: 'Epcot' },
-        { id: 7, name: "Disney's Hollywood Studios" },
-        { id: 8, name: "Disney's Animal Kingdom" },
+        { id: 7, name: 'Disney Hollywood Studios' },
+        { id: 8, name: 'Animal Kingdom' },
       ],
     },
   ]
 
-  it('finds the four parks by the names set under the named group, and names what is missing', () => {
+  it('finds the four parks by the names the live list gives them, and names what is missing', () => {
     const got = parseQueueTimesParks(parks)
     expect(got.rows).toEqual([
-      { park: 'magic_kingdom', id: '6', name: 'Magic Kingdom' },
+      { park: 'magic_kingdom', id: '6', name: 'Disney Magic Kingdom' },
       { park: 'epcot', id: '5', name: 'Epcot' },
-      { park: 'hollywood_studios', id: '7', name: "Disney's Hollywood Studios" },
-      { park: 'animal_kingdom', id: '8', name: "Disney's Animal Kingdom" },
+      { park: 'hollywood_studios', id: '7', name: 'Disney Hollywood Studios' },
+      { park: 'animal_kingdom', id: '8', name: 'Animal Kingdom' },
     ])
     expect(got.missing).toEqual([])
-    const renamed = parseQueueTimesParks(parks, { magic_kingdom: 'Magic Kingdom', epcot: 'EPCOT Center' })
+    const renamed = parseQueueTimesParks(parks, { magic_kingdom: 'Disney Magic Kingdom', epcot: 'EPCOT Center' })
     expect(renamed.rows.map((r) => r.park)).toEqual(['magic_kingdom'])
     expect(renamed.missing).toEqual(['EPCOT Center'])
     expect(parseQueueTimesParks({ error: 'down' }).reason).toBeTruthy()
@@ -278,7 +292,7 @@ describe('live waits', () => {
     expect(parseQueueTimesWaits(null, { parkId: '6', parkName: 'Magic Kingdom' }).rows).toEqual([])
   })
 
-  const observation = (date: string, minutes: number | null, ride = 'r1', park = 'Magic Kingdom', isOpen = minutes !== null): WaitObservation => ({
+  const observation = (date: string, minutes: number | null, ride = 'r1', park = 'Disney Magic Kingdom', isOpen = minutes !== null): WaitObservation => ({
     source: 'queue_times',
     parkId: '6',
     parkName: park,
@@ -298,8 +312,8 @@ describe('live waits', () => {
       observation('2026-06-15', 10, 'r1', 'Epcot'),
     ]
     expect(summariseWaits(obs)).toEqual([
+      { parkName: 'Disney Magic Kingdom', date: '2026-06-14', meanWaitMinutes: 40, observations: 3 },
       { parkName: 'Epcot', date: '2026-06-15', meanWaitMinutes: 10, observations: 1 },
-      { parkName: 'Magic Kingdom', date: '2026-06-14', meanWaitMinutes: 40, observations: 3 },
     ])
   })
 
@@ -325,7 +339,7 @@ describe('live waits', () => {
   it('answers a date and a park from raw observations, whatever the year asked about', () => {
     const obs: WaitObservation[] = []
     for (let i = 1; i <= 20; i += 1) obs.push(observation(`2025-03-${String(i).padStart(2, '0')}`, 10 * i))
-    expect(waitHistoryToBusyness(obs, { date: '2027-03-20', park: 'magic_kingdom' })).toEqual({ level: 10, source: 'wait_history', detail: 'Magic Kingdom: 200 min average wait on this date', fetchedOn: null })
+    expect(waitHistoryToBusyness(obs, { date: '2027-03-20', park: 'magic_kingdom' })).toEqual({ level: 10, source: 'wait_history', detail: 'Disney Magic Kingdom: 200 min average wait on this date', fetchedOn: null })
     expect(waitHistoryToBusyness(obs, { date: '2027-03-20', park: 'epcot' })).toBeNull()
     expect(waitHistoryToBusyness(obs, { date: '2027-04-01', park: 'magic_kingdom' })).toBeNull()
     expect(waitHistoryToBusyness(obs, { date: '2027-03-20', park: 'magic_kingdom', parkNames: { magic_kingdom: 'Kingdom of Magic' } })).toBeNull()
@@ -334,16 +348,16 @@ describe('live waits', () => {
 
 describe('how busy, in order', () => {
   const summaries: WaitDaySummary[] = []
-  for (let i = 1; i <= 20; i += 1) summaries.push({ parkName: 'Magic Kingdom', date: `2025-06-${String(i).padStart(2, '0')}`, meanWaitMinutes: 10 * i, observations: 50 })
+  for (let i = 1; i <= 20; i += 1) summaries.push({ parkName: 'Disney Magic Kingdom', date: `2025-06-${String(i).padStart(2, '0')}`, meanWaitMinutes: 10 * i, observations: 50 })
   const waitHistory = indexWaitHistory(summaries)
   const date = '2027-06-20'
 
   it('a typed level first, then the outlook, then the wait history, then a crowd calendar, then nothing', () => {
     const typed = crowd(date, 'magic_kingdom', 2, 'typed')
-    const outlook = crowd(date, 'magic_kingdom', 8, 'ropedrop')
+    const outlook = crowd(date, 'magic_kingdom', 8, 'queue_times')
     const calendar = crowd(date, 'magic_kingdom', 5, 'thrill_data', '2026-09-01')
     expect(busynessFor({ date, park: 'magic_kingdom', crowdLevels: [typed, outlook, calendar], waitHistory })).toMatchObject({ level: 2, source: 'typed', detail: 'typed' })
-    expect(busynessFor({ date, park: 'magic_kingdom', crowdLevels: [outlook, calendar], waitHistory })).toMatchObject({ level: 8, source: 'outlook', detail: 'ropedrop', fetchedOn: TODAY })
+    expect(busynessFor({ date, park: 'magic_kingdom', crowdLevels: [outlook, calendar], waitHistory })).toMatchObject({ level: 8, source: 'outlook', detail: 'queue_times', fetchedOn: TODAY })
     expect(busynessFor({ date, park: 'magic_kingdom', crowdLevels: [calendar], waitHistory, waitHistoryAsOf: '2026-09-20' })).toMatchObject({ level: 10, source: 'wait_history', fetchedOn: '2026-09-20' })
     expect(busynessFor({ date, park: 'magic_kingdom', crowdLevels: [calendar] })).toMatchObject({ level: 5, source: 'crowd_level', detail: 'thrill_data', fetchedOn: '2026-09-01' })
     expect(busynessFor({ date, park: 'magic_kingdom' })).toBeNull()
@@ -352,7 +366,7 @@ describe('how busy, in order', () => {
   })
 
   it('the resort as a whole: a resort-wide figure a tier has, else the mean of the parks that tier has', () => {
-    const levels = [crowd(date, 'magic_kingdom', 8, 'ropedrop'), crowd(date, 'epcot', 4, 'ropedrop'), crowd(date, 'other', 3, 'thrill_data')]
+    const levels = [crowd(date, 'magic_kingdom', 8, 'queue_times'), crowd(date, 'epcot', 4, 'queue_times'), crowd(date, 'other', 3, 'thrill_data')]
     // The outlook has two parks and no resort-wide figure: their mean, before the calendar's resort figure is asked.
     expect(busynessFor({ date, park: 'other', crowdLevels: levels })).toMatchObject({ level: 6, source: 'outlook', detail: '2 of 4 parks' })
     expect(busynessFor({ date, park: 'rest', crowdLevels: [crowd(date, 'other', 3, 'thrill_data')] })).toMatchObject({ level: 3, source: 'crowd_level' })
@@ -377,7 +391,7 @@ describe('the calendar', () => {
       month: '2026-10',
       weather: [weather('2026-10-01', 'forecast', 90, 74, '2026-09-26', 30), weather('2026-10-12', 'subseasonal', 86, 70, '2026-09-24'), weather('2026-10-25', 'normal', 82, 65, '2026-09-01')],
       hours,
-      busyness: { crowdLevels: [crowd('2026-10-12', 'other', 7, 'ropedrop', '2026-09-20'), crowd('2026-10-25', 'magic_kingdom', 3, 'typed', '2026-09-10')] },
+      busyness: { crowdLevels: [crowd('2026-10-12', 'other', 7, 'queue_times', '2026-09-20'), crowd('2026-10-25', 'magic_kingdom', 3, 'typed', '2026-09-10')] },
       daysOff: [{ date: '2026-10-12', label: 'Fall break' }],
       schoolYearDays: [
         { schoolYear: '2026-27', which: 'first', date: '2026-08-12' },
@@ -465,7 +479,7 @@ describe('the calendar', () => {
   it('the year strip: twelve months from the month given, a sliver a day', () => {
     const strip = yearStrip({
       fromMonth: '2026-10',
-      busyness: { crowdLevels: [crowd('2026-10-12', 'other', 7, 'ropedrop', '2026-09-20'), crowd('2027-02-15', 'other', 9, 'typed', '2026-10-01')] },
+      busyness: { crowdLevels: [crowd('2026-10-12', 'other', 7, 'queue_times', '2026-09-20'), crowd('2027-02-15', 'other', 9, 'typed', '2026-10-01')] },
       blackouts: [{ from: '2027-02-14', to: '2027-02-16', label: 'Work trip' }],
       today: '2026-10-05',
     })
@@ -494,7 +508,7 @@ describe('the calendar', () => {
           crowd(date, 'magic_kingdom', 9, 'thrill_data'),
           crowd(date, 'epcot', 5, 'thrill_data'),
           crowd(date, 'epcot', 3, 'typed'),
-          crowd(date, 'animal_kingdom', 7, 'ropedrop'),
+          crowd(date, 'animal_kingdom', 7, 'queue_times'),
         ],
       },
       daysOff: [],
@@ -507,7 +521,7 @@ describe('the calendar', () => {
       { park: 'magic_kingdom', busyness: { level: 9, source: 'crowd_level', detail: 'thrill_data', fetchedOn: TODAY } },
       { park: 'epcot', busyness: { level: 3, source: 'typed', detail: 'typed', fetchedOn: TODAY } },
       { park: 'hollywood_studios', busyness: null },
-      { park: 'animal_kingdom', busyness: { level: 7, source: 'outlook', detail: 'ropedrop', fetchedOn: TODAY } },
+      { park: 'animal_kingdom', busyness: { level: 7, source: 'outlook', detail: 'queue_times', fetchedOn: TODAY } },
     ])
     // The cell's one figure is still busynessFor for the resort: here the mean of the three parks known.
     expect(cell.busyness).toMatchObject({ level: 6.3, detail: '3 of 4 parks' })

@@ -28,12 +28,15 @@ export default async function TripsCalendarPage({
   // The calendar (D29): this month unless the URL says another; a tapped day offers to start a trip there. Explore's ranking (D55) shades the strip and numbers the month.
   const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : today.slice(0, 7)
   // The month does not wait on the ranking; the year strip does (it is shaded by Explore's start steps).
-  const [explored, calendar] = await Promise.all([engine.explore({ parkDays: null, stay: null }), engine.calendarMonth(month)])
+  // All of it reads one moment (docs/data-flow.md), so what the ranking and the calendars share is read once.
+  const { explored, calendar, year } = await engine.reading(async (e) => {
+    const [explored, calendar] = await Promise.all([e.explore({ parkDays: null, stay: null }), e.calendarMonth(month)])
+    return { explored, calendar, year: await e.calendarYear('wdw', explored.startSteps) }
+  })
   const ranks: Record<string, number> = {}
   explored.top.forEach((w, i) => {
     ranks[w.startDate] ??= i + 1
   })
-  const year = await engine.calendarYear('wdw', explored.startSteps)
   const isDate = (d: string | undefined): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d)
   const tappedDay = isDate(dayParam) ? dayParam : null
   const calendarHref = (m: string, d?: string) => `/trips/calendar?month=${m}${d ? `&day=${d}` : ''}#calendar`

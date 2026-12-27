@@ -11,13 +11,19 @@
  * arrives: a connection cut part-way is what success looks like from in here,
  * while a refused connection or an unknown host means Watchtower is not there.
  *
+ * Watchtower answers only once this container has stopped, and Next.js stops
+ * only once every request has been answered, the press of the button included.
+ * Left alone, each waits for the other until Docker kills the app ten seconds
+ * later. So the wait for Watchtower ends the moment this process is told to
+ * stop (`callWatchtower`).
+ *
  * "Watchtower took the call" never meant "the build changed": a Watchtower
  * whose scope or labels leave this container out answers 200 and updates
  * nothing. So every attempt is recorded before the request goes out (through
  * the engine) and settled afterwards by comparing builds -- `settleAttempt` --
  * which is the only conclusive answer.
  *
- * The token lives in the environment only, like the reader's key: never in the
+ * The token lives in the environment only: never in the
  * database, never on a page, never in a log. Modelled on PathBrain's
  * `updates.py`.
  */
@@ -156,18 +162,25 @@ export async function callWatchtower(input: {
   image: string
   fetchImpl?: Fetch
   timeoutMs?: number
+  /** Where the stop signal arrives; a test hands in its own. */
+  stopSignal?: Pick<NodeJS.EventEmitter, 'once' | 'off'>
 }): Promise<WatchtowerCall> {
   const fetchImpl = input.fetchImpl ?? fetch
   const headers: Record<string, string> = { 'User-Agent': USER_AGENT }
   if (input.token) headers.Authorization = `Bearer ${input.token}`
   const started = Date.now()
   const elapsed = () => Date.now() - started
+  // Told to stop: Watchtower is replacing this container, so there is nothing left to wait for.
+  const stopSignal = input.stopSignal ?? process
+  const stopping = new AbortController()
+  const onStop = () => stopping.abort()
+  stopSignal.once('SIGTERM', onStop)
   try {
     const response = await fetchImpl(updateUrl(input.url, input.image), {
       method: 'POST',
       headers,
       cache: 'no-store',
-      signal: AbortSignal.timeout(input.timeoutMs ?? REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(input.timeoutMs ?? REQUEST_TIMEOUT_MS)]),
     })
     const body = (await response.text().catch(() => '')).trim().slice(0, BODY_LIMIT) || null
     return {
@@ -178,8 +191,19 @@ export async function callWatchtower(input: {
       elapsedMs: elapsed(),
     }
   } catch (error) {
+    if (stopping.signal.aborted) {
+      return {
+        outcome: 'dropped',
+        httpStatus: null,
+        body: null,
+        reason: 'this container was told to stop',
+        elapsedMs: elapsed(),
+      }
+    }
     const { kind, reason } = classifyFetchError(error)
     return { outcome: kind, httpStatus: null, body: null, reason, elapsedMs: elapsed() }
+  } finally {
+    stopSignal.off('SIGTERM', onStop)
   }
 }
 
