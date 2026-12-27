@@ -8,8 +8,9 @@
  *   endpoint, and ten years of daily archive for what is typical on a date.
  * - Park hours: ThemeParks.wiki, the four parks' ids found once from the
  *   destination's children and kept in a setting.
- * - The forward crowd outlook: Queue-Times' public crowd calendar, a page
- *   a park and month.
+ * - The crowd forecast: Parky's public API, all seven parks for 30 days,
+ *   which asks for a link on every page that shows it; past that,
+ *   Queue-Times' public crowd calendar, a page a park and month.
  * - Live waits: Queue-Times, polled every few minutes. Their data appears
  *   with "Powered by Queue-Times.com" wherever it is shown.
  *
@@ -34,13 +35,16 @@ import {
   shiftMonth,
   parseOpenMeteoDaily,
   parseOpenMeteoSeasonal,
+  parseParkyCrowds,
   parseQueueTimesParks,
+  PARKY_PARKS,
   parseQueueTimesWaits,
   parseQueueTimesCalendar,
   parseThemeParksChildren,
   parseThemeParksSchedule,
   THEMEPARKS_WDW_DESTINATION_ID,
   type CivilDate,
+  type CrowdPark,
   type Parsed,
   type ParsedOutlookLevel,
   type ParsedParkHours,
@@ -194,6 +198,19 @@ export async function fetchThemeParksHours(
 }
 
 // ---------------------------------------------------------------- the crowd outlook
+
+export const PARKY_API_URL = 'https://api.parkypass.com/v1'
+/** As far as Parky forecasts, and as many days as one request may ask for. */
+export const PARKY_DAYS = 30
+
+/** With no date named, the days start today on the park's own clock. */
+export function parkyCrowdsUrl(park: CrowdPark): string {
+  return `${PARKY_API_URL}/parks/${PARKY_PARKS[park]}/crowds?days=${PARKY_DAYS}`
+}
+
+export async function fetchParkyCrowds(park: CrowdPark, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedOutlookLevel>> {
+  return parseParkyCrowds(await getJson(parkyCrowdsUrl(park), fetchImpl, 'Parky'), park)
+}
 
 export function queueTimesCalendarUrl(parkId: string, month: string): string {
   return `https://queue-times.com/parks/${encodeURIComponent(parkId)}/calendar/${month.replace('-', '/')}`

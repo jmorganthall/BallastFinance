@@ -408,6 +408,8 @@ import {
   normalsFromArchive,
   OPEN_METEO_SOURCE,
   OUTLOOK_SOURCE,
+  PARKY_SOURCE,
+  CROWD_PARKS,
   PARK_LABELS,
   THEMEPARKS_SOURCE,
   validateMonth,
@@ -549,6 +551,7 @@ import {
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
   fetchCrowdOutlook,
+  fetchParkyCrowds,
   fetchSubseasonal,
   fetchThemeParksChildren,
   fetchThemeParksHours,
@@ -763,7 +766,9 @@ export interface ParkDataArrived {
   /** The daily forecast alone. */
   weather: SourceArrived
   hours: SourceArrived
-  /** Queue-Times' forecast, park by park. */
+  /** Parky's forecast, all seven parks. */
+  forecast: SourceArrived
+  /** Queue-Times' forecast, Disney's parks. */
   outlook: SourceArrived
   /** Thrill Data's year, for the months past the outlook. */
   calendar: SourceArrived
@@ -6763,7 +6768,7 @@ export class Engine {
       // The whole wait history, whatever the dates: read once for a page, however many months it draws.
       this.readOnce(this.alreadyRead.waits, destination, () => this.waitSources(destination)),
     ])
-    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === OUTLOOK_SOURCE), measured, ...waits })
+    return busynessSources(crowdLevels, { outlook: crowdLevels.filter((l) => l.source === PARKY_SOURCE || l.source === OUTLOOK_SOURCE), measured, ...waits })
   }
 
   /** What each park measured over the past year, for the dates nothing forecasts. */
@@ -6915,6 +6920,15 @@ export class Engine {
     }
 
     if (parts.includes('outlook')) {
+      for (const park of CROWD_PARKS) {
+        try {
+          const got = await fetchParkyCrowds(park, fetchImpl)
+          if (got.reason) note(`Crowd forecast, ${PARK_LABELS[park]}: ${got.reason}`)
+          else done.outlook += await this.recordCrowdLevels(got.rows, { destination, source: PARKY_SOURCE, fetchedOn: today })
+        } catch (error) {
+          note(`Crowd forecast, ${PARK_LABELS[park]}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       try {
         for (const park of await this.waitParks(fetchImpl, done.notes)) {
           try {
@@ -6948,7 +6962,7 @@ export class Engine {
     }
     const w = parkWeatherTable
     const h = parkHoursTable
-    const [[weather], [hours], outlook, calendar, [waits], [past]] = await Promise.all([
+    const [[weather], [hours], forecast, outlook, calendar, [waits], [past]] = await Promise.all([
       this.db
         .select({ reaches: sql<string | null>`max(${w.date})::text`, fetchedOn: sql<string | null>`max(${w.fetchedOn})::text` })
         .from(w)
@@ -6957,6 +6971,7 @@ export class Engine {
         .select({ reaches: sql<string | null>`max(${h.date})::text`, fetchedOn: sql<string | null>`max(${h.fetchedOn})::text` })
         .from(h)
         .where(eq(h.destination, destination)),
+      newest(PARKY_SOURCE),
       newest(OUTLOOK_SOURCE),
       newest('thrill_data'),
       this.db.select({ latest: sql<string | null>`max(${waitObservationsTable.observedAt})`, postings: count() }).from(waitObservationsTable),
@@ -6970,6 +6985,7 @@ export class Engine {
       calendarProblem: tried?.problem ? tried : null,
       weather: { reaches: weather?.reaches ?? null, fetchedOn: weather?.fetchedOn ?? null },
       hours: { reaches: hours?.reaches ?? null, fetchedOn: hours?.fetchedOn ?? null },
+      forecast,
       outlook,
       past: { from: past?.from ?? null, to: past?.to ?? null, parks: past?.parks ?? 0 },
       calendar,
