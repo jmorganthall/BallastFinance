@@ -34,6 +34,7 @@ import {
   monthOf,
   shiftMonth,
   parseOpenMeteoDaily,
+  parseOpenMeteoHourlyTemps,
   parseOpenMeteoRainRuns,
   parseOpenMeteoSeasonal,
   parseParkyCrowds,
@@ -97,6 +98,7 @@ export function openMeteoForecastUrl(destination: TripDestination): string {
     latitude: at.latitude.toFixed(4),
     longitude: at.longitude.toFixed(4),
     daily: 'temperature_2m_max,temperature_2m_min,weather_code',
+    hourly: 'temperature_2m',
     temperature_unit: 'fahrenheit',
     timezone: at.timezone,
     forecast_days: String(FORECAST_DAYS),
@@ -109,7 +111,7 @@ export function openMeteoRainUrl(destination: TripDestination): string {
   const q = new URLSearchParams({
     latitude: at.latitude.toFixed(4),
     longitude: at.longitude.toFixed(4),
-    daily: 'precipitation_sum',
+    hourly: 'precipitation',
     precipitation_unit: 'inch',
     timezone: at.timezone,
     forecast_days: String(FORECAST_DAYS),
@@ -144,12 +146,17 @@ export function openMeteoArchiveUrl(destination: TripDestination, from: CivilDat
   return `${OPEN_METEO_ARCHIVE_URL}?${q}`
 }
 
-export async function fetchForecast(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedWeatherDay>> {
-  return parseOpenMeteoDaily(await getJson(openMeteoForecastUrl(destination), fetchImpl, 'The weather service'))
+/** The forecast's days, and the same answer hour by hour. */
+export async function fetchForecast(
+  destination: TripDestination,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Parsed<ParsedWeatherDay> & { hourly: ReturnType<typeof parseOpenMeteoHourlyTemps> }> {
+  const json = await getJson(openMeteoForecastUrl(destination), fetchImpl, 'The weather service')
+  return { ...parseOpenMeteoDaily(json), hourly: parseOpenMeteoHourlyTemps(json) }
 }
 
-/** Each day's chance of rain, over the whole day. */
-export async function fetchRainChance(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<ReturnType<typeof parseOpenMeteoRainRuns>> {
+/** Every forecast run's rain, hour by hour. */
+export async function fetchRainRuns(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<ReturnType<typeof parseOpenMeteoRainRuns>> {
   return parseOpenMeteoRainRuns(await getJson(openMeteoRainUrl(destination), fetchImpl, 'The rain service'))
 }
 

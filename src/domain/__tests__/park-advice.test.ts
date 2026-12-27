@@ -74,7 +74,7 @@ describe('around the picks', () => {
   })
 
   it('hops for the evening, saying when it is busier, or for quiet, and starts elsewhere when that is what the hours say', () => {
-    const at = (park: ThemePark, busyness: number | null, closes: string | null, opens = '09:00') => ({ park, busyness, source: null, hours: closes ? { destination: 'wdw' as const, date: '2027-02-02', park, opens, closes, earlyEntry: null, extendedEvening: null, source: 'typed', fetchedOn: TODAY } : null, open: true, versus: null })
+    const at = (park: ThemePark, busyness: number | null, closes: string | null, opens = '09:00') => ({ park, busyness, source: null, hours: closes ? { destination: 'wdw' as const, date: '2027-02-02', park, opens, closes, earlyEntry: null, extendedEvening: null, source: 'typed', fetchedOn: TODAY } : null, open: true, weather: null, versus: null })
     const ask = (...parks: ReturnType<typeof at>[]) => recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'animal_kingdom', parks }], visited: new Set(PARKS), priorities: DEFAULT_PARK_PRIORITIES }).get('x')
     expect(ask(at('animal_kingdom', 5, '18:00'), at('magic_kingdom', 5, '22:00'))).toEqual({ park: 'magic_kingdom', when: 'then', answer: "I'd go on to Magic Kingdom", why: "it's open till 10 pm, after Animal Kingdom closes at 6 pm" })
     expect(ask(at('animal_kingdom', 7, '18:00'), at('epcot', 3, '18:00'))?.why).toBe("it's quieter, at 3 against 7")

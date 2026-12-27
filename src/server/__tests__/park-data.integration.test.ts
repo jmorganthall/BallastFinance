@@ -13,7 +13,7 @@ import { and, eq, gte, lte, or } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine, EngineError } from '@/server/engine'
-import { addDays, busynessFor, shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
+import { addDays, busynessFor, shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation, weatherBetween } from '@/domain'
 
 const url = process.env.DATABASE_URL
 /** The parks Queue-Times lists at the two resorts, as its own list names them. */
@@ -128,11 +128,12 @@ describeDb('park data', () => {
 
   it('"Refresh park data" stores what each fake source answered, finds the park ids once, and says what it could not read', async () => {
     const asked: string[] = []
+    const hourStamps = [27, 28].flatMap((d) => Array.from({ length: 24 }, (_, h) => `2026-09-${d}T${String(h).padStart(2, '0')}:00`))
     const fake = (async (url: string) => {
       asked.push(url)
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
-      if (url.startsWith('https://api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], temperature_2m_max: [90, 88], temperature_2m_min: [74, 72] } })
-      if (url.startsWith('https://ensemble-api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_sum_member${i}`, [i < 3 ? 0.2 : 0, i < 6 ? 0.2 : 0]])) } })
+      if (url.startsWith('https://api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], temperature_2m_max: [90, 88], temperature_2m_min: [74, 72] }, hourly: { time: hourStamps, temperature_2m: hourStamps.map((t) => (t.includes('T14') ? 90 : 75)) } })
+      if (url.startsWith('https://ensemble-api.open-meteo.com/')) return json({ hourly: { time: hourStamps, ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_member${i}`, hourStamps.map((t) => ((t === '2026-09-27T04:00' && i < 3) || (t === '2026-09-28T13:00' && i < 6) ? 0.2 : 0))])) } })
       if (url.startsWith('https://seasonal-api.open-meteo.com/')) return json({ daily: { time: ['2026-09-28', '2026-10-20'], temperature_2m_max_member01: [86, 84], temperature_2m_max_member02: [88, 86], temperature_2m_min_member01: [70, 66], temperature_2m_min_member02: [72, 68] } })
       if (url.startsWith('https://archive-api.open-meteo.com/')) return json({ daily: { time: ['2016-10-25', '2017-10-25', '2016-11-30'], temperature_2m_max: [80, 84, 76], temperature_2m_min: [62, 66, 55] } })
       if (url.endsWith('/children')) return json({ children: [{ id: 'mk', name: 'Magic Kingdom Park', entityType: 'PARK' }, { id: 'ep', name: 'EPCOT', entityType: 'PARK' }] })
@@ -161,6 +162,12 @@ describeDb('park data', () => {
     // The chance of rain is the day's, from its own read.
     expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.date} ${r.precipChance}%`)).toEqual(['2026-09-27 30%', '2026-09-28 60%'])
     expect((await engine.parkDataArrived()).rainOwed).toBe(false)
+    // The hours are kept too: rain at 3 in the morning is not rain while a park is open.
+    const hourly = await engine.hourlyWeather({ from: '2026-09-27', to: '2026-09-28' })
+    expect(hourly.map((h) => [h.date, h.rainRuns.length, weatherBetween(h, '09:00', '21:00')])).toEqual([
+      ['2026-09-27', 10, { highF: 90, precipChance: 0 }],
+      ['2026-09-28', 10, { highF: 90, precipChance: 60 }],
+    ])
     // The rain read alone failing keeps the highs and lows, says nothing about rain, says why, and is owed at the next start.
     const noRain = (async (url: string) => (url.startsWith('https://ensemble-api.') ? new Response('busy', { status: 503 }) : fake(url))) as unknown as typeof fetch
     const dry = await engine.refreshParkData({ fetchImpl: noRain, parts: ['weather'] })

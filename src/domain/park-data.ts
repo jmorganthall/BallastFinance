@@ -52,6 +52,7 @@ import { pickLevel, THEME_PARKS, isUniversalPark, UNIVERSAL_PARKS, TripPlanError
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
 import { stayWords, type DayPrice } from './night-cost'
+import { HOURS_IN_DAY, MIN_RAIN_RUNS, rainChanceBetween } from './park-hours-weather'
 
 // ---------------------------------------------------------------- facts
 
@@ -927,40 +928,89 @@ export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The daily block had no readable days.' }
 }
 
-/** Rain that counts, in inches: the least the weather services call measurable, and what a chance of rain means on a forecast. */
-export const MEASURABLE_RAIN_INCHES = 0.01
-/** Fewer forecast runs than this for a date says nothing about its chance of rain. */
-export const MIN_RAIN_RUNS = 10
+/** An hourly answer's block, or why there is none. */
+function hourlyBlock(json: unknown, who: string): { block: Record<string, unknown>; times: unknown[] } | { reason: string } {
+  if (!isRecord(json)) return { reason: `The ${who} service did not answer with JSON.` }
+  if (typeof json.error !== 'undefined' && json.error) return { reason: `The ${who} service refused: ${typeof json.reason === 'string' ? json.reason : 'no reason given'}.` }
+  const hourly = json.hourly
+  if (!isRecord(hourly) || !Array.isArray(hourly.time)) return { reason: 'The answer had no hourly block.' }
+  return { block: hourly, times: hourly.time }
+}
+
+const hourOf = (v: unknown): number | null => {
+  const hour = typeof v === 'string' ? /T(\d{2}):00/.exec(v)?.[1] : undefined
+  return hour === undefined ? null : Number(hour)
+}
+
+/** A day may miss one hour and still be read: the hour the clocks skip, or the last one of the last day. */
+const HOURS_ENOUGH = HOURS_IN_DAY - 1
+
+/** The forecast's temperature at each hour, per date: {hourly: {time: [...], temperature_2m: [...]}}. A skipped hour takes the one before it. */
+export function parseOpenMeteoHourlyTemps(json: unknown): Parsed<{ date: CivilDate; tempsF: number[] }> {
+  const read = hourlyBlock(json, 'weather')
+  if ('reason' in read) return { rows: [], reason: read.reason }
+  const series = Array.isArray(read.block.temperature_2m) ? read.block.temperature_2m : []
+  const days = new Map<CivilDate, Map<number, number>>()
+  read.times.forEach((t, i) => {
+    const date = civil(t)
+    const hour = hourOf(t)
+    const temp = finite(series[i])
+    if (!date || hour === null || temp === null || temp < -50 || temp > 130) return
+    const day = days.get(date) ?? new Map<number, number>()
+    days.set(date, day.set(hour, wholeDegrees(temp)))
+  })
+  const rows = [...days].flatMap(([date, byHour]) => {
+    if (byHour.size < HOURS_ENOUGH) return []
+    const tempsF: number[] = []
+    for (let h = 0; h < HOURS_IN_DAY; h++) tempsF.push(byHour.get(h) ?? tempsF[h - 1] ?? byHour.get(h + 1) ?? 0)
+    return [{ date, tempsF }]
+  })
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The hourly block had no whole day.' }
+}
 
 /**
- * The chance of rain over a whole day, from Open-Meteo's ensemble endpoint:
- * the same forecast run many times over, one series of daily totals in
- * inches a run (precipitation_sum_member01_ncep_gefs05, ...), every model
- * asked for together. The chance is the share of runs with measurable rain
- * at any time that day. The forecast endpoint's own figure is the chance in
- * the day's wettest single hour, which reads far too dry: 18% on a day when
- * half the runs had rain (January 5, 2027, checked December 27, 2026).
+ * Every forecast run's rain, hour by hour, from Open-Meteo's ensemble
+ * endpoint: the same forecast run many times over, one hourly series in
+ * inches a run (precipitation_member01_ncep_gefs05, ...), every model asked
+ * for together. A figure stamped 10:00 is the rain of the hour before it, so
+ * it is kept as the hour from 9, and one stamped midnight as the last hour of
+ * the day before. A run counts for a date only when it has the whole day.
+ *
+ * The chance of rain is worked out from these (rainChanceBetween), over the
+ * whole day or a park's open hours. The forecast endpoint's own figure is the
+ * chance in the day's wettest single hour, which reads far too dry: 18% on a
+ * day when half the runs had rain (January 5, 2027, checked December 27, 2026).
  */
-export function parseOpenMeteoRainRuns(json: unknown): Parsed<{ date: CivilDate; precipChance: number }> {
-  if (!isRecord(json)) return { rows: [], reason: 'The rain service did not answer with JSON.' }
-  if (typeof json.error !== 'undefined' && json.error) return { rows: [], reason: `The rain service refused: ${typeof json.reason === 'string' ? json.reason : 'no reason given'}.` }
-  const daily = json.daily
-  if (!isRecord(daily) || !Array.isArray(daily.time)) return { rows: [], reason: 'The answer had no daily block.' }
-  const runs = Object.entries(daily).flatMap(([key, series]) => (key.startsWith('precipitation_sum') && Array.isArray(series) ? [series] : []))
-  const rows: { date: CivilDate; precipChance: number }[] = []
-  daily.time.forEach((t, i) => {
+export function parseOpenMeteoRainRuns(json: unknown): Parsed<{ date: CivilDate; rainRuns: number[][] }> {
+  const read = hourlyBlock(json, 'rain')
+  if ('reason' in read) return { rows: [], reason: read.reason }
+  const slots = read.times.map((t) => {
     const date = civil(t)
-    const totals = runs.flatMap((run) => finite(run[i]) ?? [])
-    if (!date || totals.length < MIN_RAIN_RUNS) return
-    const wet = totals.filter((inches) => inches >= MEASURABLE_RAIN_INCHES).length
-    rows.push({ date, precipChance: Math.round((wet / totals.length) * 100) })
+    const hour = hourOf(t)
+    if (!date || hour === null) return null
+    return hour === 0 ? { date: addDays(date, -1), hour: HOURS_IN_DAY - 1 } : { date, hour: hour - 1 }
   })
+  const days = new Map<CivilDate, number[][]>()
+  for (const [key, series] of Object.entries(read.block)) {
+    if (!key.startsWith('precipitation') || !Array.isArray(series)) continue
+    const run = new Map<CivilDate, { hours: number[]; seen: Set<number> }>()
+    slots.forEach((slot, i) => {
+      const inches = finite(series[i])
+      if (!slot || inches === null) return
+      const day = run.get(slot.date) ?? { hours: Array<number>(HOURS_IN_DAY).fill(0), seen: new Set<number>() }
+      day.hours[slot.hour] = (day.hours[slot.hour] ?? 0) + Math.max(0, Math.round(inches * 1000))
+      day.seen.add(slot.hour)
+      run.set(slot.date, day)
+    })
+    for (const [date, day] of run) if (day.seen.size >= HOURS_ENOUGH) days.set(date, [...(days.get(date) ?? []), day.hours])
+  }
+  const rows = [...days].flatMap(([date, rainRuns]) => (rainRuns.length >= MIN_RAIN_RUNS ? [{ date, rainRuns }] : []))
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'No date had enough forecast runs to give a chance of rain.' }
 }
 
-/** The forecast's days with each day's chance of rain laid on; a day without one says nothing about rain. */
-export function withRainChance(days: readonly ParsedWeatherDay[], chances: readonly { date: CivilDate; precipChance: number }[]): ParsedWeatherDay[] {
-  const byDate = new Map(chances.map((c) => [c.date, c.precipChance]))
+/** The forecast's days with each day's own chance of rain laid on; a day without its runs says nothing about rain. */
+export function withRainChance(days: readonly ParsedWeatherDay[], rain: readonly { date: CivilDate; rainRuns: number[][] }[]): ParsedWeatherDay[] {
+  const byDate = new Map(rain.map((r) => [r.date, rainChanceBetween(r.rainRuns, 0, HOURS_IN_DAY)]))
   return days.map((day) => ({ ...day, precipChance: byDate.get(day.date) ?? null }))
 }
 

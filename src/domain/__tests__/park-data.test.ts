@@ -29,7 +29,9 @@ import {
   normalsForDates,
   normalsFromArchive,
   parseOpenMeteoDaily,
+  parseOpenMeteoHourlyTemps,
   parseOpenMeteoRainRuns,
+  rainChanceBetween,
   withRainChance,
   parseOpenMeteoSeasonal,
   parseQueueTimesParks,
@@ -63,24 +65,42 @@ const weather = (date: string, horizon: ParkWeather['horizon'], highF: number, l
 const crowd = (date: string, park: CrowdLevel['park'], level: number, source = 'thrill_data', fetchedOn = TODAY): CrowdLevel => ({ destination: 'wdw', date, park, level, source, fetchedOn })
 
 describe('the weather', () => {
-  it('says the chance of rain over the whole day: the share of forecast runs with measurable rain', () => {
-    // Open-Meteo's real answer for the trip, December 27, 2026: 31 American and 51 European runs.
+  it('reads every forecast run by the hour, and says the chance of rain over the whole day', () => {
+    // Open-Meteo's real answer for two trip days, December 27, 2026: 31 American and 51 European runs.
     const json: unknown = JSON.parse(readFileSync(new URL('./fixtures/open-meteo-rain-2026-12-27.json', import.meta.url), 'utf8'))
     const read = parseOpenMeteoRainRuns(json)
     expect(read.reason).toBeNull()
+    expect(read.rows.map((r) => [r.date, r.rainRuns.length])).toEqual([['2027-01-04', 82], ['2027-01-05', 82]])
     // The same day's wettest single hour was 18%, which is what Ballast used to say.
-    expect(read.rows.find((r) => r.date === '2027-01-05')).toEqual({ date: '2027-01-05', precipChance: 50 })
-    expect(read.rows.find((r) => r.date === '2027-01-02')).toEqual({ date: '2027-01-02', precipChance: 2 })
+    expect(withRainChance([{ date: '2027-01-05', highF: 67, lowF: 63, precipChance: null }], read.rows)[0]!.precipChance).toBe(61)
+    // While a park is open from 9 to 9, less of it falls.
+    const jan5 = read.rows[1]!
+    expect(rainChanceBetween(jan5.rainRuns, 9, 21)).toBe(48)
   })
 
-  it('counts a trace as dry, leaves out a date with too few runs, and lays the rest on the forecast', () => {
-    const daily = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_sum_member${i}`, [i < 3 ? 0.01 : 0.009, i < 9 ? 1 : null]]))
-    const read = parseOpenMeteoRainRuns({ daily: { time: ['2026-09-27', '2026-09-28'], ...daily } })
-    expect(read.rows).toEqual([{ date: '2026-09-27', precipChance: 30 }])
+  it('puts an hour of rain in the hour it fell, midnight in the day before, and leaves out a day with too few runs', () => {
+    const time = [...Array.from({ length: 24 }, (_, h) => `2026-09-27T${String(h).padStart(2, '0')}:00`), '2026-09-28T00:00', '2026-09-28T01:00']
+    // Stamped 10:00, so it fell from 9 to 10; stamped the next midnight, so from 11 at night.
+    const run = (wet: boolean) => time.map((t) => (wet && (t === '2026-09-27T10:00' || t === '2026-09-28T00:00') ? 0.02 : 0))
+    const series = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_member${i}`, run(i < 3)]))
+    const read = parseOpenMeteoRainRuns({ hourly: { time, ...series } })
+    expect(read.rows.map((r) => r.date)).toEqual(['2026-09-27'])
+    expect(read.rows[0]!.rainRuns[0]!.flatMap((r, h) => (r > 0 ? [h] : []))).toEqual([9, 23])
     const day = { highF: 90, lowF: 74, precipChance: null }
     expect(withRainChance([{ date: '2026-09-27', ...day }, { date: '2026-09-28', ...day }], read.rows).map((d) => d.precipChance)).toEqual([30, null])
+    expect(parseOpenMeteoRainRuns({ hourly: { time, precipitation: run(true) } }).rows).toEqual([])
     expect(parseOpenMeteoRainRuns({ error: true, reason: 'busy' }).reason).toBe('The rain service refused: busy.')
     expect(parseOpenMeteoRainRuns('<html>').rows).toEqual([])
+  })
+
+  it('reads the temperature at each hour, filling the one hour the clocks skip', () => {
+    const at = (date: string, skip?: number) => Array.from({ length: 24 }, (_, h) => h).filter((h) => h !== skip).map((h) => ({ t: `${date}T${String(h).padStart(2, '0')}:00`, f: 60 + h / 2 }))
+    const hours = [...at('2027-03-14', 2), ...at('2027-03-15').slice(0, 5)]
+    const read = parseOpenMeteoHourlyTemps({ hourly: { time: hours.map((h) => h.t), temperature_2m: hours.map((h) => h.f) } })
+    expect(read.rows.map((r) => r.date)).toEqual(['2027-03-14'])
+    expect(read.rows[0]!.tempsF.slice(0, 5)).toEqual([60, 61, 61, 62, 62])
+    expect(read.rows[0]!.tempsF).toHaveLength(24)
+    expect(parseOpenMeteoHourlyTemps({ daily: {} }).reason).toBe('The answer had no hourly block.')
   })
 
   it('reads the Open-Meteo daily block to whole degrees, skipping a day with a null, and never its wettest-hour chance of rain', () => {
