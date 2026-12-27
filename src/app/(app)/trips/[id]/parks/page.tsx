@@ -30,7 +30,7 @@ import {
 import { applyParkDayPlanAction, saveParkPrioritiesAction, setTripParkHopperAction } from '@/server/actions'
 import { requireEngine } from '@/server/session'
 import { input, primaryButton, sectionTitle, smallButton } from '../../shared'
-import { DayCard, dayName } from './day-card'
+import { DayCard, dayName, HopLine } from './day-card'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,7 +53,7 @@ function UsePlan({ tripId, plan, editable, label }: { tripId: string; plan: Park
         {label}
       </button>
       <p className={`mt-1 ${fine}`}>
-        Sets {changes} {changes === 1 ? 'day' : 'days'}. You can still change any day until its Lightning Lane is booked.
+        Sets {changes} {changes === 1 ? 'day' : 'days'}. You can still change any day until its Lightning Lane is booked. Park hops are added day by day, below.
       </p>
     </form>
   )
@@ -98,7 +98,7 @@ function ParkHopper({ tripId, hopper, editable }: { tripId: string; hopper: Trip
           <h3 className="font-semibold">{has ? `You have Park Hopper${whose}` : 'Do you have Park Hopper?'}</h3>
           <p className={soft}>
             {has ? 'A day can have more than one Disney park. Pick the first one, then tap “+ Add” beside the next.' : 'With it, a day can have more than one Disney park.'}
-            {hopper.said ? '' : has ? " That's what you usually buy." : ' You can also just add a second park to a day.'}
+            {hopper.said ? '' : has ? " That's what you usually buy." : " Say yes and I'll suggest a park to hop to each day."}
           </p>
         </div>
         {editable ? (
@@ -238,6 +238,11 @@ export default async function SettleParksPage({ params, searchParams }: { params
                     <span className="min-w-0 grow basis-48">
                       <span className="font-medium">{PARK_LABELS[a.park]}</span>
                       <span className={`block ${fine}`}>{a.reasons.join(', ')}</span>
+                      {a.hop ? (
+                        <span className="mt-1 block text-xs">
+                          <HopLine hop={a.hop} />
+                        </span>
+                      ) : null}
                     </span>
                     {a.yours ? (
                       <span className="rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs">{a.agrees && a.yours === PARK_LABELS[a.park] ? 'You picked this too' : `You picked ${a.yours}`}</span>

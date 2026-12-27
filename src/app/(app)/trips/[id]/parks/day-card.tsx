@@ -19,6 +19,7 @@ import {
   weekdayName,
   worseWords,
   type DayAdvice,
+  type HopAdvice,
   type ParkDayComparison,
   type ParkOnDay,
   type ParkPick,
@@ -67,17 +68,35 @@ function Verdict({ versus, crowdsKnown }: { versus: VersusPlan; crowdsKnown: boo
 const ORDER = ['First', 'Then', 'Then', 'Then']
 
 /** One button that changes the day's parks. */
-function PickButton({ tripId, day, park, how, label, children, accent = false }: { tripId: string; day: ParkDayComparison; park: TripPark; how: ParkPick; label: string; children: string; accent?: boolean }) {
+function PickButton({ tripId, day, park, how, label, children, then, accent = false }: { tripId: string; day: ParkDayComparison; park: TripPark; how: ParkPick; label: string; children: string; then?: TripPark; accent?: boolean }) {
   return (
     <form action={pickParkAction} className="shrink-0">
       <input type="hidden" name="trip_id" value={tripId} />
       <input type="hidden" name="day_id" value={day.dayId} />
       <input type="hidden" name="park" value={park} />
       <input type="hidden" name="how" value={how} />
+      {then ? <input type="hidden" name="then" value={then} /> : null}
       <button type="submit" aria-label={label} className={`${smallButton} min-h-11 ${accent ? 'border-[var(--color-accent)] text-[var(--color-accent)]' : ''}`}>
         {children}
       </button>
     </form>
+  )
+}
+
+/** "Park hop?" answered, wherever Ballast says what it would do. */
+export function HopLine({ hop }: { hop: HopAdvice }) {
+  return (
+    <span className="block">
+      Park hop?{' '}
+      {hop.park ? (
+        <>
+          I&apos;d go on to <span className="font-medium">{PARK_LABELS[hop.park]}</span>
+        </>
+      ) : (
+        "I'd stay put"
+      )}
+      : {hop.why}.
+    </span>
   )
 }
 
@@ -262,17 +281,29 @@ export function DayCard({
           <p className={fine}>{day.proposed.reasons.join(', ')}</p>
           {!settled && !day.undecided ? <p className="mt-1 text-xs">The day is set to {PARK_LABELS[day.current]} from an earlier plan. You haven&apos;t picked it yourself.</p> : null}
           {advice.differs ? <p className="mt-1 text-xs">{advice.differs}</p> : null}
+          {advice.hop ? (
+            <div className="mt-2 border-t border-dashed border-[var(--color-line)] pt-2">
+              <HopLine hop={advice.hop} />
+              {editable && advice.hop.park ? (
+                <div className="mt-2">
+                  <PickButton tripId={tripId} day={day} park={day.proposed.park} then={advice.hop.park} how="only" label={`Yes to both, ${PARK_LABELS[day.proposed.park]} then ${PARK_LABELS[advice.hop.park]} on ${dayName(day.date)}`}>
+                    Yes, do both
+                  </PickButton>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
-      {advice.hop ? (
-        <div className="mt-2 flex items-center gap-3 rounded-lg border border-dashed border-[var(--color-ahead)] px-3 py-2 text-sm">
-          <p className="min-w-0 flex-1">
-            You have Park Hopper, so I&apos;d go on to <span className="font-medium">{PARK_LABELS[advice.hop.park]}</span> after: {advice.hop.why}.
-          </p>
-          {editable ? (
-            <PickButton tripId={tripId} day={day} park={advice.hop.park} how="then" label={`Go on to ${PARK_LABELS[advice.hop.park]} on ${dayName(day.date)}, as suggested`}>
-              Add it
-            </PickButton>
+      {advice.hop && !day.proposed ? (
+        <div className="mt-2 rounded-lg border border-dashed border-[var(--color-ahead)] px-3 py-2 text-sm">
+          <HopLine hop={advice.hop} />
+          {editable && advice.hop.park ? (
+            <div className="mt-2">
+              <PickButton tripId={tripId} day={day} park={advice.hop.park} how="then" label={`Go on to ${PARK_LABELS[advice.hop.park]} on ${dayName(day.date)}, as suggested`}>
+                Add it
+              </PickButton>
+            </div>
           ) : null}
         </div>
       ) : null}
