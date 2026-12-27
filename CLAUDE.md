@@ -1210,7 +1210,12 @@ principles, and they are non-negotiable.
   Universal park: Disney's Park Hopper covers Disney's four parks only. A
   day with two parks is one park day and both parks count as visited; a
   Lightning Lane is held by any of the day's parks. Handing a day back
-  clears the later parks. Taking Park Hopper off changes no day:
+  clears the later parks. With Park Hopper both kinds of advice answer "Park
+  hop?" on every day at a Disney park (`recommendHops`): must dos get the days
+  and a would-like park with none is fitted in by a hop, each on its best day;
+  else a park open 90 minutes or more later or two levels quieter; else it says
+  to stay put, or that it is too soon to say. "Yes, do both" takes a day's
+  park and its hop in one press (`dayWithBoth`). Taking Park Hopper off changes no day:
   `hopsWithoutHopper` says so under "What this plan is missing".
   Every day card shows all seven parks in one row format (`ParkRow`, facts
   from `ParkDayComparison.parks` and `.universal`), under Disney, Universal
@@ -1413,7 +1418,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1518 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1520 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

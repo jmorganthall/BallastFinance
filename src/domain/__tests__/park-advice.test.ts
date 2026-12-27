@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { inParkChoice } from '../in-park'
-import { checkHops, dayWithPick, hopsWithoutHopper, parkAdvice, mayAddParks, tripHopper, type TripHopper } from '../park-advice'
-import { compareParkDays, planParkDays, type ParkDayPlanInput, type ThemePark } from '../park-day-plan'
+import { checkHops, dayWithBoth, dayWithPick, hopsWithoutHopper, parkAdvice, mayAddParks, recommendHops, tripHopper, type TripHopper } from '../park-advice'
+import { compareParkDays, DEFAULT_PARK_PRIORITIES, planParkDays, type ParkDayPlanInput, type ThemePark } from '../park-day-plan'
 import { dayParks, type CrowdLevel, type TripDay, type TripPark, type TripReservation } from '../trip-plan'
 
 const TODAY = '2026-12-27'
@@ -47,14 +47,43 @@ describe('around the picks', () => {
     expect(got.days.d5!.differs).toBeNull()
   })
 
-  it('with Park Hopper, a picked day goes on to a park with no day, a must do first, and never without it', () => {
+  it('with Park Hopper, a day goes on to a park with no day of its own, a must do first, and never without it', () => {
     const picked = input([day(1, 'travel'), mine(2, 'magic_kingdom'), mine(3, 'epcot'), day(4, 'travel')])
     expect(adviceFor(picked).days.d2!.hop).toBeNull()
     expect(adviceFor(picked, EVERYONE).days.d2!.hop).toMatchObject({ park: 'hollywood_studios' })
     const must = { ...picked, priorities: { magic_kingdom: 'would_like', epcot: 'would_like', hollywood_studios: 'would_like', animal_kingdom: 'must_do', universal_studios: 'would_like', islands_of_adventure: 'would_like', epic_universe: 'would_like' } as const }
     expect(adviceFor(must, EVERYONE).days.d2!.hop?.park).toBe('animal_kingdom')
-    // Every park has a day already: nothing to add.
-    expect(adviceFor(input(swap(mine(2, 'magic_kingdom'))), EVERYONE).days.d2!.hop).toBeNull()
+    // Every park has a day already, and nothing is quieter: stay put, and say so.
+    expect(adviceFor(input(swap(mine(2, 'magic_kingdom'))), EVERYONE).days.d2!.hop).toMatchObject({ park: null })
+    // A second park already there: nothing to add.
+    expect(adviceFor(input(swap(mine(2, 'magic_kingdom', ['epcot']))), EVERYONE).days.d2!.hop).toBeNull()
+  })
+
+  it('with too few days, must dos keep the days and the parks they would like come by a hop, each once, in both kinds of advice', () => {
+    const like = { magic_kingdom: 'must_do', epcot: 'would_like', hollywood_studios: 'must_do', animal_kingdom: 'would_like', universal_studios: 'would_like', islands_of_adventure: 'would_like', epic_universe: 'would_like' } as const
+    const short = input([day(1, 'travel'), day(2), day(3), day(4, 'travel')], { priorities: like })
+    const got = adviceFor(short, EVERYONE)
+    expect(got.onMyOwn.map((a) => a.park).sort()).toEqual(['hollywood_studios', 'magic_kingdom'])
+    expect(got.onMyOwn.map((a) => a.hop?.park).sort()).toEqual(['animal_kingdom', 'epcot'])
+    // EPCOT is quietest on the 3rd, so that is the day it is hopped to.
+    expect(got.days.d3!.hop).toMatchObject({ park: 'epcot', why: expect.stringContaining("you'd like it and it has no day of its own") })
+    expect(got.days.d2!.hop?.park).toBe('animal_kingdom')
+    // Skipped, it is never said; without Park Hopper nothing is.
+    expect(adviceFor({ ...short, priorities: { ...like, epcot: 'skip', animal_kingdom: 'skip' } }, EVERYONE).onMyOwn.every((a) => a.hop?.park !== 'epcot' && a.hop?.park !== 'animal_kingdom')).toBe(true)
+    expect(adviceFor(short).onMyOwn.every((a) => a.hop === null)).toBe(true)
+  })
+
+  it('hops for the evening, saying when it is busier, or for quiet, unless it closes too early for that', () => {
+    const at = (park: ThemePark, busyness: number | null, closes: string | null) => ({ park, busyness, source: null, hours: closes ? { destination: 'wdw' as const, date: '2027-02-02', park, opens: '09:00', closes, earlyEntry: null, extendedEvening: null, source: 'typed', fetchedOn: TODAY } : null, open: true, versus: null })
+    const ask = (...parks: ReturnType<typeof at>[]) => recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'animal_kingdom', parks }], visited: new Set(PARKS), priorities: DEFAULT_PARK_PRIORITIES }).get('x')
+    expect(ask(at('animal_kingdom', 5, '18:00'), at('magic_kingdom', 5, '22:00'))).toEqual({ park: 'magic_kingdom', answer: "I'd go on to Magic Kingdom", why: "it's open till 10 pm, after Animal Kingdom closes at 6 pm" })
+    expect(ask(at('animal_kingdom', 7, '18:00'), at('epcot', 3, '18:00'))?.why).toBe("it's quieter, at 3 against 7")
+    expect(ask(at('animal_kingdom', 4, '19:00'), at('magic_kingdom', 8, '23:00'))).toMatchObject({ park: 'magic_kingdom', why: "it's open till 11 pm, after Animal Kingdom closes at 7 pm, though it's busier that day, at 8 against 4" })
+    expect(ask(at('animal_kingdom', 5, '20:00'), at('magic_kingdom', 4, '20:30'))).toMatchObject({ park: null, answer: "I'd stay put" })
+    expect(ask(at('animal_kingdom', 6, '22:00'), at('epcot', 4, '19:00'))?.park).toBeNull()
+    expect(ask(at('animal_kingdom', null, null), at('magic_kingdom', null, null))).toMatchObject({ park: null, answer: "It's too soon to say" })
+    // A rest day or a Universal day has nowhere to hop from.
+    expect(recommendHops({ days: [{ dayId: 'x', date: '2027-02-02', from: 'rest', parks: [at('epcot', 1, null)] }], visited: new Set(), priorities: DEFAULT_PARK_PRIORITIES }).size).toBe(0)
   })
 })
 
@@ -71,6 +100,7 @@ describe('more than one park in a day', () => {
     expect(dayParks(both)).toEqual(['magic_kingdom', 'epcot'])
     expect(dayWithPick(both, 'magic_kingdom', 'drop')).toEqual({ park: 'epcot', plan: { parkChosen: true, alsoParks: [] } })
     expect(dayWithPick(both, 'animal_kingdom', 'only')).toEqual({ park: 'animal_kingdom', plan: { parkChosen: true, alsoParks: [] } })
+    expect(dayWithBoth(both, 'animal_kingdom', 'epcot')).toEqual({ park: 'animal_kingdom', plan: { parkChosen: true, alsoParks: ['epcot'] } })
     expect(() => dayWithPick(both, 'epcot', 'then')).toThrow(/already/)
     expect(() => dayWithPick(mine(2, 'epcot'), 'epcot', 'drop')).toThrow(/only thing/)
   })

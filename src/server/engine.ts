@@ -431,6 +431,7 @@ import {
   TRIP_PARKS,
   checkHops,
   dayParks,
+  dayWithBoth,
   dayWithPick,
   hopsWithoutHopper,
   parkAdvice,
@@ -4863,10 +4864,10 @@ export class Engine {
     })
   }
 
-  /** A tap on the parks page: this park and nothing else, this one after what the day has, or this one off the day. */
-  async pickDayPark(tripId: Id, dayId: Id, park: TripPark, how: ParkPick): Promise<void> {
+  /** A tap on the parks page: this park and nothing else, this one after what the day has, or this one off the day. `then` takes a park and the hop after it together. */
+  async pickDayPark(tripId: Id, dayId: Id, park: TripPark, how: ParkPick, then: TripPark | null = null): Promise<void> {
     const day = await this.dayInTrip(this.db, tripId, dayId)
-    await this.updateTripDay(tripId, dayId, dayWithPick(day, park, how))
+    await this.updateTripDay(tripId, dayId, then ? dayWithBoth(day, park, then) : dayWithPick(day, park, how))
   }
 
   /** Whether this trip has Park Hopper: priced on the trip, or what the household usually buys for the people going. */
