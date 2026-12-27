@@ -1235,10 +1235,15 @@ principles, and they are non-negotiable.
   Thrill Data address is asked once a run, a second apart (`politely`). How
   the last try went is kept (`crowd_calendar_try`), and Data collection says
   why when it brought nothing.
-- **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
-  `/trips/[id]` too, and a form on those pages then saves but never leaves the
-  page (Next 15.5, seen Dec 27, 2026). Each tab has its own, all exporting
-  `(find)/loading.tsx`; the `(find)` group only gives Find one of its own.
+- **No `loading.tsx` over a page that saves a form.** Next 15.5 then saves it
+  and now and then shows a blank page, or never leaves the old one (seen Dec
+  27, 2026, on a trip's pages, Preferences, Data collection and Find; it does
+  not happen every time, so press a few times against `next build` before
+  trusting a try). On Trips only Calendar and `/trips/window` have one, both
+  exporting `trips/working-it-out.tsx`; one in `trips/` itself would cover
+  `/trips/[id]` too. Find has a form, so its page wraps itself in a
+  `Suspense` with the same screen. `src/__tests__/trips-loading.test.ts`
+  holds it.
 - **There is no AI reader any more** (removed Dec 27, 2026 at Josh's
   request; it was PRD §16, D27). It wanted `READER_API_KEY` in the
   environment, which nobody had asked for. A district's PDF or web page is
@@ -1363,7 +1368,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1494 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1496 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does
