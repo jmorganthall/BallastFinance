@@ -71,7 +71,7 @@ export interface ParkWeather {
   /** Whole degrees Fahrenheit. */
   highF: number
   lowF: number
-  /** 0-100, or nothing when the horizon does not say. */
+  /** 0-100, the chance of measurable rain at any time that day, or nothing when the horizon does not say. */
   precipChance: number | null
   horizon: WeatherHorizon
   source: string
@@ -906,10 +906,12 @@ const civil = (v: unknown): CivilDate | null => (typeof v === 'string' && /^\d{4
 
 /**
  * Open-Meteo's daily block, forecast or archive alike:
- * {daily: {time: [...], temperature_2m_max: [...], temperature_2m_min: [...], precipitation_probability_max?: [...]}}.
+ * {daily: {time: [...], temperature_2m_max: [...], temperature_2m_min: [...]}}.
  * Temperatures are read as the unit that was asked for (Fahrenheit) and
  * rounded to whole degrees; a day with a null in either temperature is
- * skipped. Anything else is nothing with a reason.
+ * skipped. Anything else is nothing with a reason. The chance of rain is
+ * never read here: Open-Meteo's daily figure is the day's wettest single
+ * hour, not the day (parseOpenMeteoRainRuns reads the day).
  */
 export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
   if (!isRecord(json)) return { rows: [], reason: 'The weather service did not answer with JSON.' }
@@ -918,7 +920,6 @@ export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
   if (!isRecord(daily) || !Array.isArray(daily.time)) return { rows: [], reason: 'The answer had no daily block.' }
   const highs = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : []
   const lows = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min : []
-  const rain = Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max : null
   const rows: ParsedWeatherDay[] = []
   daily.time.forEach((t, i) => {
     const date = civil(t)
@@ -926,10 +927,46 @@ export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
     const low = finite(lows[i])
     if (!date || high === null || low === null) return
     if (high < -50 || high > 130 || low < -50 || low > 130) return
-    const chance = rain ? finite(rain[i]) : null
-    rows.push({ date, highF: wholeDegrees(high), lowF: wholeDegrees(Math.min(low, high)), precipChance: chance === null ? null : Math.max(0, Math.min(100, Math.round(chance))) })
+    rows.push({ date, highF: wholeDegrees(high), lowF: wholeDegrees(Math.min(low, high)), precipChance: null })
   })
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The daily block had no readable days.' }
+}
+
+/** Rain that counts, in inches: the least the weather services call measurable, and what a chance of rain means on a forecast. */
+export const MEASURABLE_RAIN_INCHES = 0.01
+/** Fewer forecast runs than this for a date says nothing about its chance of rain. */
+export const MIN_RAIN_RUNS = 10
+
+/**
+ * The chance of rain over a whole day, from Open-Meteo's ensemble endpoint:
+ * the same forecast run many times over, one series of daily totals in
+ * inches a run (precipitation_sum_member01_ncep_gefs05, ...), every model
+ * asked for together. The chance is the share of runs with measurable rain
+ * at any time that day. The forecast endpoint's own figure is the chance in
+ * the day's wettest single hour, which reads far too dry: 18% on a day when
+ * half the runs had rain (January 5, 2027, checked December 27, 2026).
+ */
+export function parseOpenMeteoRainRuns(json: unknown): Parsed<{ date: CivilDate; precipChance: number }> {
+  if (!isRecord(json)) return { rows: [], reason: 'The rain service did not answer with JSON.' }
+  if (typeof json.error !== 'undefined' && json.error) return { rows: [], reason: `The rain service refused: ${typeof json.reason === 'string' ? json.reason : 'no reason given'}.` }
+  const daily = json.daily
+  if (!isRecord(daily) || !Array.isArray(daily.time)) return { rows: [], reason: 'The answer had no daily block.' }
+  const runs = Object.entries(daily).flatMap(([key, series]) => (key.startsWith('precipitation_sum') && Array.isArray(series) ? [series] : []))
+  const rows: { date: CivilDate; precipChance: number }[] = []
+  daily.time.forEach((t, i) => {
+    const date = civil(t)
+    const totals = runs.flatMap((run) => finite(run[i]) ?? [])
+    if (!date || totals.length < MIN_RAIN_RUNS) return
+    const wet = totals.filter((inches) => inches >= MEASURABLE_RAIN_INCHES).length
+    rows.push({ date, precipChance: Math.round((wet / totals.length) * 100) })
+  })
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'No date had enough forecast runs to give a chance of rain.' }
+}
+
+/** The forecast's days with each day's chance of rain laid on; a day without one says nothing about rain. */
+export function withRainChance(days: readonly ParsedWeatherDay[], chances: readonly { date: CivilDate; precipChance: number }[]): ParsedWeatherDay[] {
+  const byDate = new Map(chances.map((c) => [c.date, c.precipChance]))
+  return days.map((day) => ({ ...day, precipChance: byDate.get(day.date) ?? null }))
 }
 
 /**

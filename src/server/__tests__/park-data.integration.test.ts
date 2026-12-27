@@ -131,7 +131,8 @@ describeDb('park data', () => {
     const fake = (async (url: string) => {
       asked.push(url)
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
-      if (url.startsWith('https://api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], temperature_2m_max: [90, 88], temperature_2m_min: [74, 72], precipitation_probability_max: [30, 60] } })
+      if (url.startsWith('https://api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], temperature_2m_max: [90, 88], temperature_2m_min: [74, 72] } })
+      if (url.startsWith('https://ensemble-api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_sum_member${i}`, [i < 3 ? 0.2 : 0, i < 6 ? 0.2 : 0]])) } })
       if (url.startsWith('https://seasonal-api.open-meteo.com/')) return json({ daily: { time: ['2026-09-28', '2026-10-20'], temperature_2m_max_member01: [86, 84], temperature_2m_max_member02: [88, 86], temperature_2m_min_member01: [70, 66], temperature_2m_min_member02: [72, 68] } })
       if (url.startsWith('https://archive-api.open-meteo.com/')) return json({ daily: { time: ['2016-10-25', '2017-10-25', '2016-11-30'], temperature_2m_max: [80, 84, 76], temperature_2m_min: [62, 66, 55] } })
       if (url.endsWith('/children')) return json({ children: [{ id: 'mk', name: 'Magic Kingdom Park', entityType: 'PARK' }, { id: 'ep', name: 'EPCOT', entityType: 'PARK' }] })
@@ -157,6 +158,15 @@ describeDb('park data', () => {
     expect(done.outlook).toBe(18) // Parky's two days for six parks, then Queue-Times' September and October for three
     expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd forecast, EPCOT: Parky answered 429', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503', ...['Universal Studios', 'Islands of Adventure', 'Epic Universe'].map((name) => `${name} hours: The park service answered 404`)].sort())
     expect(await engine.themeParkIds()).toEqual([{ park: 'magic_kingdom', id: 'mk', name: 'Magic Kingdom Park' }, { park: 'epcot', id: 'ep', name: 'EPCOT' }])
+    // The chance of rain is the day's, from its own read.
+    expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.date} ${r.precipChance}%`)).toEqual(['2026-09-27 30%', '2026-09-28 60%'])
+    expect((await engine.parkDataArrived()).rainOwed).toBe(false)
+    // The rain read alone failing keeps the highs and lows, says nothing about rain, says why, and is owed at the next start.
+    const noRain = (async (url: string) => (url.startsWith('https://ensemble-api.') ? new Response('busy', { status: 503 }) : fake(url))) as unknown as typeof fetch
+    const dry = await engine.refreshParkData({ fetchImpl: noRain, parts: ['weather'] })
+    expect(dry.weatherByHorizon.forecast).toBe(2)
+    expect(dry.notes).toEqual(['Chance of rain: The rain service answered 503'])
+    expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.highF} ${r.precipChance}`)).toEqual(['90 null', '88 null'])
     const normals = (await engine.parkWeather({ from: '2026-10-25', to: '2027-11-30' })).filter((r) => r.horizon === 'normal')
     expect(normals.map((r) => `${r.date} ${r.highF}/${r.lowF}`)).toEqual(['2026-10-25 82/64', '2026-11-30 76/55', '2027-10-25 82/64', '2027-11-30 76/55'])
     expect((await engine.crowdLevels('wdw', '2026-10-20', '2026-10-20')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['magic_kingdom 6 queue_times', 'epcot 5 queue_times', 'hollywood_studios 7 queue_times'])

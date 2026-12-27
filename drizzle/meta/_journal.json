@@ -302,6 +302,13 @@
       "when": 1798334464187,
       "tag": "0042_trip_park_hopper",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798334524187,
+      "tag": "0043_rain_for_the_day",
+      "breakpoints": true
     }
   ]
 }

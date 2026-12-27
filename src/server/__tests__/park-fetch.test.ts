@@ -20,6 +20,7 @@ import {
   fetchThemeParksSchedule,
   openMeteoArchiveUrl,
   openMeteoForecastUrl,
+  openMeteoRainUrl,
   openMeteoSeasonalUrl,
   parkDataFetchEnabled,
   queueTimesWaitsUrl,
@@ -46,7 +47,10 @@ describe('the switch and the URLs', () => {
 
   it('asks Open-Meteo for Fahrenheit at the park point on the park clock', () => {
     expect(openMeteoForecastUrl('wdw')).toBe(
-      'https://api.open-meteo.com/v1/forecast?latitude=28.3852&longitude=-81.5639&daily=temperature_2m_max%2Ctemperature_2m_min%2Cprecipitation_probability_max%2Cweather_code&temperature_unit=fahrenheit&timezone=America%2FNew_York&forecast_days=16',
+      'https://api.open-meteo.com/v1/forecast?latitude=28.3852&longitude=-81.5639&daily=temperature_2m_max%2Ctemperature_2m_min%2Cweather_code&temperature_unit=fahrenheit&timezone=America%2FNew_York&forecast_days=16',
+    )
+    expect(openMeteoRainUrl('wdw')).toBe(
+      'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=28.3852&longitude=-81.5639&daily=precipitation_sum&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=16&models=gfs05%2Cecmwf_ifs025',
     )
     expect(openMeteoSeasonalUrl('wdw')).toBe(
       'https://seasonal-api.open-meteo.com/v1/seasonal?latitude=28.3852&longitude=-81.5639&daily=temperature_2m_max%2Ctemperature_2m_min&temperature_unit=fahrenheit&timezone=America%2FNew_York',
@@ -63,11 +67,11 @@ describe('the switch and the URLs', () => {
 })
 
 describe('the weather adapters', () => {
-  const daily = { daily: { time: ['2026-09-27'], temperature_2m_max: [91.4], temperature_2m_min: [74.5], precipitation_probability_max: [45] } }
+  const daily = { daily: { time: ['2026-09-27'], temperature_2m_max: [91.4], temperature_2m_min: [74.5], weather_code: [3] } }
 
   it('fetches the forecast with the app User-Agent and no origin or referer, and reads it', async () => {
     const seen: Seen[] = []
-    expect(await fetchForecast('wdw', answering(daily, 200, seen))).toEqual({ rows: [{ date: '2026-09-27', highF: 91, lowF: 75, precipChance: 45 }], reason: null })
+    expect(await fetchForecast('wdw', answering(daily, 200, seen))).toEqual({ rows: [{ date: '2026-09-27', highF: 91, lowF: 75, precipChance: null }], reason: null })
     expect(seen[0]!.url).toBe(openMeteoForecastUrl('wdw'))
     expect(seen[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
     expect(seen[0]!.headers.accept).toBe('application/json')
