@@ -17,7 +17,6 @@ import {
   saveReferencePricesAction,
   saveSchoolCalendarSourcesAction,
 } from '@/server/actions'
-import { readerEnabled } from '@/server/reader'
 import {
   dollarsForInput,
   homeIsLocated,
@@ -81,7 +80,6 @@ export default async function TripsSettingsPage({
     engine.referencePrices(),
   ])
   const today = engine.today()
-  const readerOn = readerEnabled()
   const stale = prices.filter((p) => referenceFreshness(p, today).stale)
 
   return (
@@ -155,7 +153,6 @@ export default async function TripsSettingsPage({
                 {pendingCalendar.schoolYear ? ` for ${pendingCalendar.schoolYear}` : ''}, {dayOffSourceName(pendingCalendar.source)} on{' '}
                 {humanDate(pendingCalendar.readOn)}. Look them over; nothing is a day off until you keep
                 them.
-                {pendingCalendar.source.startsWith('read:') ? ' The reader can misread a table, so check the dates against the document.' : ''}
               </p>
               {(pendingCalendar.yearDays ?? []).length > 0 ? (
                 <ul className="mt-2 text-sm">
@@ -276,11 +273,8 @@ export default async function TripsSettingsPage({
 
             <h3 className="mt-6 text-sm font-semibold">Where the calendar is</h3>
             <p className="mb-2 text-xs leading-snug text-[var(--color-ink-soft)]">
-              A district&apos;s calendar feed is read straight in. A PDF or a web page has no fixed shape, so those go to the
-              reader, which shows you what it found before anything is kept.
-              {readerOn
-                ? ''
-                : ' The reader is off on this machine: add a reader key in the environment to read PDFs and pages.'}
+              A district&apos;s calendar feed (.ics) is read straight in and shown to you before anything is kept. If the district
+              only has a PDF or a web page, type its days off above.
             </p>
             {calendarSources.length > 0 ? (
               <ul className="mb-4 divide-y divide-[var(--color-line)]">
@@ -294,7 +288,7 @@ export default async function TripsSettingsPage({
                     </span>
                     <form action={readSchoolCalendarSourceAction}>
                       <input type="hidden" name="source_index" value={i} />
-                      <button type="submit" className={smallButton} disabled={s.kind !== 'ical' && !readerOn}>
+                      <button type="submit" className={smallButton} disabled={s.kind !== 'ical'}>
                         Read it
                       </button>
                     </form>
@@ -316,7 +310,7 @@ export default async function TripsSettingsPage({
                   <label className="block text-xs text-[var(--color-ink-soft)]">
                     Kind
                     <select name="source_kind" defaultValue={s.kind} className={input}>
-                      {(Object.keys(SOURCE_KIND_WORDS) as SchoolCalendarSourceKind[]).map((kind) => (
+                      {(s.kind === 'ical' ? (['ical'] as const) : (['ical', s.kind] as const)).map((kind) => (
                         <option key={kind} value={kind}>
                           {SOURCE_KIND_WORDS[kind]}
                         </option>

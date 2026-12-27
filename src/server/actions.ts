@@ -1784,17 +1784,6 @@ export async function saveBlackoutDatesAction(formData: FormData): Promise<void>
   redirect(done.message ? `/trips/preferences?error=${encodeURIComponent(done.message)}#blackout` : '/trips/preferences?saved=1#blackout')
 }
 
-/** Where the park data comes from: the crowd outlook's address and the wait feed's park names. */
-export async function saveParkDataSourcesAction(formData: FormData): Promise<void> {
-  const { engine } = await requireEngine()
-  const parks = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom'] as const
-  const waitParkNames: Record<string, string> = {}
-  for (const park of parks) waitParkNames[park] = String(formData.get(`wait_name_${park}`) ?? '')
-  const done = await tripRefusalOf(() => engine.setParkDataSources({ outlookUrl: String(formData.get('outlook_url') ?? ''), waitParkNames }))
-  afterWrite()
-  redirect(done.message ? `/trips/data?error=${encodeURIComponent(done.message)}#sources` : '/trips/data?saved=1#sources')
-}
-
 // -- planning a trip (D22, D23)
 
 export async function useWeekAction(formData: FormData): Promise<void> {
@@ -1888,16 +1877,9 @@ export async function checkCrowdsAction(formData: FormData): Promise<void> {
   }
   const trip = (await engine.listTrips()).find((t) => t.id === tripId)
   if (!trip) backToTrip(tripId, 'No such trip.')
-  const outcome = await checkCrowdsParsersFirst(engine, { destination: trip.destination, months: monthsOf(trip) })
+  const outcome = await engine.checkCrowds({ destination: trip.destination, months: monthsOf(trip) })
   if (!outcome.ok) backToTrip(tripId, `No crowd calendar could be read. ${outcome.notes.join(' ')} Type how busy each day is instead.`)
   backToTrip(tripId, null, 'crowds=1')
-}
-
-/** The crowd calendars by their parsers, and the reader only once they gave nothing (D27). */
-async function checkCrowdsParsersFirst(engine: Engine, input: { destination: TripDestination; months: string[] }) {
-  const first = await engine.checkCrowds(input, { fallbackToReader: false })
-  if (first.ok) return first
-  return engine.checkCrowds(input, { fallbackToReader: true })
 }
 
 /** A crowd pull is kept or put aside from a trip, or from the calendar on /trips when no trip is named. */
@@ -2048,7 +2030,6 @@ export async function rebuildTimelineAction(formData: FormData): Promise<void> {
 /** Which Trips page each section lives on (D69): the anchor names the section, and the page is the tab that holds it. */
 const TRIPS_PAGE_OF: Record<string, string> = {
   '#night-cost': '/trips/data',
-  '#sources': '/trips/data',
   '#dvc-api': '/trips/data',
   '#park-data': '/trips/data',
   '#school': '/trips/settings',
@@ -2124,9 +2105,7 @@ export async function saveSchoolCalendarSourcesAction(formData: FormData): Promi
 }
 
 /**
- * "Read it" on a calendar source (D25, D27). Structured first: the parser
- * path runs on its own, and only when it came back with nothing is the
- * engine asked again with the reader allowed. What was read waits on the
+ * "Read it" on a calendar source (D25). What was read waits on the
  * Trips page for the person to keep or not.
  */
 export async function readSchoolCalendarSourceAction(formData: FormData): Promise<void> {
@@ -2134,11 +2113,7 @@ export async function readSchoolCalendarSourceAction(formData: FormData): Promis
   const { tripFetchEnabled } = await import('@/server/trip-fetch')
   const index = Number(formData.get('source_index'))
   if (!tripFetchEnabled()) backToTrips('Looking things up is switched off on this machine (TRIP_FETCH=off). Type the days off instead.', 'saved=1', '#school')
-  const done = await tripRefusalOf(async () => {
-    const first = await engine.readSchoolCalendarSource(index, { fallbackToReader: false })
-    if (first.ok) return first
-    return engine.readSchoolCalendarSource(index, { fallbackToReader: true })
-  })
+  const done = await tripRefusalOf(() => engine.readSchoolCalendarSource(index))
   if (done.message !== null) backToTrips(done.message, 'saved=1', '#school')
   if (!done.value.ok) backToTrips(`Nothing could be read. ${done.value.notes.join(' ')}`, 'saved=1', '#school')
   backToTrips(null, 'read=1', '#school')
@@ -2240,8 +2215,7 @@ export async function useDatesAction(formData: FormData): Promise<void> {
 }
 
 /**
- * "Check what DVC brokers have" (D26, D27): the broker parsers first, on
- * their own; the reader only when every one of them came back empty. What
+ * "Check what DVC brokers have" (D26). What
  * came back waits on the trip screen for the person to keep or not.
  */
 export async function checkDvcListingsAction(formData: FormData): Promise<void> {
@@ -2249,11 +2223,7 @@ export async function checkDvcListingsAction(formData: FormData): Promise<void> 
   const { tripFetchEnabled } = await import('@/server/trip-fetch')
   const tripId = String(formData.get('trip_id'))
   if (!tripFetchEnabled()) backToTrip(tripId, 'Looking things up is switched off on this machine (TRIP_FETCH=off).')
-  const done = await tripRefusalOf(async () => {
-    const first = await engine.checkDvcListings(tripId, { fallbackToReader: false })
-    if (first.ok) return first
-    return engine.checkDvcListings(tripId, { fallbackToReader: true })
-  })
+  const done = await tripRefusalOf(() => engine.checkDvcListings(tripId))
   if (done.message !== null) backToTrip(tripId, done.message)
   if (!done.value.ok) backToTrip(tripId, `No broker page could be read. ${done.value.notes.join(' ')}`)
   backToTrip(tripId, null, 'dvc=1')
@@ -2279,18 +2249,17 @@ export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const done = await engine.refreshParkData()
   const w = done.weatherByHorizon
   const typical = done.typicalKept ? 'typical days kept from this month' : `${w.normal} typical days`
-  const outlook = (await engine.outlookUrl()) === '' ? '' : `; ${done.outlook} park-days of crowd outlook`
-  const stored = `Stored ${w.forecast} forecast days, ${w.subseasonal} seasonal-outlook days and ${typical}; ${done.hours} park-days of hours${outlook}.`
+  const stored = `Stored ${w.forecast} forecast days, ${w.subseasonal} seasonal-outlook days and ${typical}; ${done.hours} park-days of hours; ${done.outlook} park-days of crowd outlook.`
   // How busy (D42): the crowd calendars for the month shown and the next, held for a person to keep.
   const notes = [...done.notes]
   let crowdsHeld = false
   if (tripFetchEnabled()) {
     const shown = /^\d{4}-\d{2}$/.test(month) ? month : engine.today().slice(0, 7)
-    const crowds = await checkCrowdsParsersFirst(engine, { destination: 'wdw', months: [shown, shiftMonth(shown, 1)] })
+    const crowds = await engine.checkCrowds({ destination: 'wdw', months: [shown, shiftMonth(shown, 1)] })
     if (crowds.ok) {
       crowdsHeld = true
-      notes.push(`How busy: ${crowds.count} park-days read, waiting for you to keep them.`)
-    } else notes.push(`How busy: no crowd calendar could be read. ${crowds.notes.join(' ')}`)
+      notes.push(`How busy past the outlook: ${crowds.count} park-days read, waiting for you to keep them.`)
+    } else notes.push(`How busy past the outlook: no crowd calendar could be read. ${crowds.notes.join(' ')}`)
   } else notes.push('How busy: looking things up is switched off on this machine (TRIP_FETCH=off).')
   if (done.weather + done.hours + done.outlook === 0 && !crowdsHeld) back(`Nothing could be fetched. ${notes.join(' ')}`, query.toString())
   query.set('refreshed', notes.length > 0 ? `${stored} ${notes.join(' ')}` : stored)

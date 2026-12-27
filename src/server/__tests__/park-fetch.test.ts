@@ -13,7 +13,8 @@ import {
   fetchForecast,
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
-  fetchRopeDropOutlook,
+  fetchCrowdOutlook,
+  fetchThemeParksHours,
   fetchSubseasonal,
   fetchThemeParksChildren,
   fetchThemeParksSchedule,
@@ -107,22 +108,66 @@ describe('the park hours adapters', () => {
   })
 })
 
+/** Answers by address, so a test can say which months a service has. */
+const byUrl = (pages: Record<string, string>, asked: string[], status = 404) =>
+  (async (url: string) => {
+    asked.push(url)
+    return pages[url] === undefined ? new Response('nothing', { status }) : new Response(pages[url])
+  }) as unknown as typeof fetch
+
+describe('park hours past the first month', () => {
+  const day = (date: string, closes = '21') => ({ date, type: 'OPERATING', openingTime: `${date}T09:00:00-05:00`, closingTime: `${date}T${closes}:00:00-05:00` })
+  const base = 'https://api.themeparks.wiki/v1/entity/mk/schedule'
+  const near = JSON.stringify({ schedule: [day('2026-12-27'), day('2027-01-25')] })
+
+  it('asks month by month from where the plain schedule stops, until a month is empty', async () => {
+    const asked: string[] = []
+    const pages = {
+      [base]: near,
+      [`${base}/2027/01`]: JSON.stringify({ schedule: [day('2027-01-25', '22'), day('2027-01-31')] }),
+      [`${base}/2027/02`]: JSON.stringify({ schedule: [day('2027-02-28')] }),
+      [`${base}/2027/03`]: JSON.stringify({ schedule: [] }),
+    }
+    const got = await fetchThemeParksHours('mk', '2026-12-27', byUrl(pages, asked))
+    expect(got.rows.map((r) => `${r.date} ${r.closes}`)).toEqual(['2026-12-27 21:00', '2027-01-25 22:00', '2027-01-31 21:00', '2027-02-28 21:00'])
+    expect(got.stopped).toBeNull()
+    expect(asked).toEqual([base, `${base}/2027/01`, `${base}/2027/02`, `${base}/2027/03`])
+  })
+
+  it('keeps the days it has when a later month fails, and says so', async () => {
+    const got = await fetchThemeParksHours('mk', '2026-12-27', byUrl({ [base]: near }, [], 503))
+    expect(got.rows).toHaveLength(2)
+    expect(got.stopped).toBe('The park service answered 503 for 2027-01; the days before it are kept.')
+  })
+})
+
 describe('the crowd outlook adapter', () => {
-  it('reads the link from the setting, refuses one that is not a web address, and reads what comes back defensively', async () => {
-    const seen: Seen[] = []
-    const json = { parks: [{ name: 'Magic Kingdom', days: [{ date: '2027-06-12', crowd_level: 7 }] }] }
-    expect(await fetchRopeDropOutlook('https://ropedropplanner.com/api/x.json', answering(json, 200, seen))).toEqual({ rows: [{ date: '2027-06-12', park: 'magic_kingdom', level: 7 }], reason: null })
-    expect(seen[0]!.url).toBe('https://ropedropplanner.com/api/x.json')
-    expect(await fetchRopeDropOutlook('ftp://nope', answering(json))).toEqual({ rows: [], reason: 'The outlook link is not a web address.' })
-    expect((await fetchRopeDropOutlook('https://ropedropplanner.com/api/x.json', answering({ ok: true }))).reason).toContain('Nothing in the outlook')
-    await expect(fetchRopeDropOutlook('https://ropedropplanner.com/api/x.json', answering('', 429))).rejects.toThrow('429')
+  const mk = { park: 'magic_kingdom' as const, id: '6', name: 'Disney Magic Kingdom' }
+  const month = (path: string, percent: number) => `<a class="calendar-day" href="/parks/6/calendar/${path}"><span class='calendar-day-percent'>${percent}<small>%</small></span></a>`
+  const at = (path: string) => `https://queue-times.com/parks/6/calendar/${path}`
+
+  it('reads a page a month from this one, and stops at the first with no days', async () => {
+    const asked: string[] = []
+    const pages = { [at('2026/12')]: month('2026/12/28', 88), [at('2027/01')]: month('2027/01/02', 45), [at('2027/02')]: '<html></html>' }
+    expect(await fetchCrowdOutlook(mk, '2026-12-27', byUrl(pages, asked))).toEqual({
+      rows: [
+        { date: '2026-12-28', park: 'magic_kingdom', level: 9 },
+        { date: '2027-01-02', park: 'magic_kingdom', level: 5 },
+      ],
+      reason: null,
+    })
+    expect(asked).toEqual([at('2026/12'), at('2027/01'), at('2027/02')])
+  })
+
+  it('throws when the first page is refused', async () => {
+    await expect(fetchCrowdOutlook(mk, '2026-12-27', byUrl({}, [], 403))).rejects.toThrow('403')
   })
 })
 
 describe('the live waits adapters', () => {
   it('finds the parks by name under the group and reads a park', async () => {
-    const parks = [{ id: 16, name: 'Walt Disney World', parks: [{ id: 6, name: 'Magic Kingdom' }, { id: 5, name: 'Epcot' }] }]
-    const got = await fetchQueueTimesParks({ magic_kingdom: 'Magic Kingdom', epcot: 'Epcot', hollywood_studios: "Disney's Hollywood Studios" }, 'Walt Disney World', answering(parks))
+    const parks = [{ id: 16, name: 'Walt Disney Attractions', parks: [{ id: 6, name: 'Magic Kingdom' }, { id: 5, name: 'Epcot' }] }]
+    const got = await fetchQueueTimesParks({ magic_kingdom: 'Magic Kingdom', epcot: 'Epcot', hollywood_studios: "Disney's Hollywood Studios" }, answering(parks))
     expect(got.rows.map((r) => r.id)).toEqual(['6', '5'])
     expect(got.missing).toEqual(["Disney's Hollywood Studios"])
     const waits = { lands: [{ id: 1, name: 'Tomorrowland', rides: [{ id: 101, name: 'Space Mountain', is_open: true, wait_time: 45, last_updated: '2026-09-26T14:05:12.000Z' }] }] }
