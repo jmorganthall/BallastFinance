@@ -24,8 +24,9 @@ import {
   stayOnNight,
   type ParkDayPlan,
   type ParkPriorities,
+  type TripHopper,
 } from '@/domain'
-import { applyParkDayPlanAction, saveParkPrioritiesAction } from '@/server/actions'
+import { applyParkDayPlanAction, saveParkPrioritiesAction, setTripParkHopperAction } from '@/server/actions'
 import { requireEngine } from '@/server/session'
 import { input, primaryButton, sectionTitle, smallButton } from '../../shared'
 import { DayCard, dayName } from './day-card'
@@ -54,6 +55,38 @@ function UsePlan({ tripId, plan, editable, label }: { tripId: string; plan: Park
         Sets {changes} {changes === 1 ? 'day' : 'days'}. You can still change any day until its Lightning Lane is booked.
       </p>
     </form>
+  )
+}
+
+/** Asked where the days are picked, for this trip alone. */
+function ParkHopper({ tripId, hopper, editable }: { tripId: string; hopper: TripHopper; editable: boolean }) {
+  const has = hopper.who !== 'nobody'
+  const whose = hopper.who === 'some' ? ` for ${hopper.names.join(' and ')} only` : ''
+  return (
+    <Card className="mb-4">
+      <div id="park-hopper" className="flex scroll-mt-4 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 grow basis-64">
+          <h3 className="font-semibold">{has ? `You have Park Hopper${whose}` : 'Do you have Park Hopper?'}</h3>
+          <p className={soft}>
+            {has ? 'A day can have more than one Disney park. Pick the first one, then tap “+ Add” beside the next.' : 'With it, a day can have more than one Disney park.'}
+            {hopper.said ? '' : has ? " That's what you usually buy." : ' You can also just add a second park to a day.'}
+          </p>
+        </div>
+        {editable ? (
+          <form action={setTripParkHopperAction} className="flex gap-2">
+            <input type="hidden" name="trip_id" value={tripId} />
+            {(['yes', 'no'] as const).map((answer) => {
+              const on = answer === 'yes' ? has : !has && hopper.said
+              return (
+                <button key={answer} type="submit" name="park_hopper" value={answer} aria-pressed={on} aria-label={answer === 'yes' ? 'Yes, this trip has Park Hopper' : 'No Park Hopper on this trip'} className={`${smallButton} min-h-11 min-w-16 ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold' : ''}`}>
+                  {answer === 'yes' ? 'Yes' : 'No'}
+                </button>
+              )
+            })}
+          </form>
+        ) : null}
+      </div>
+    </Card>
   )
 }
 
@@ -212,21 +245,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
       <h2 id="days" className={sectionTitle}>
         Day by day
       </h2>
-      <p className={`mb-3 ${fine}`}>
-        {advice.hopper.who === 'nobody' ? (
-          <>
-            One park a day, because this trip doesn&apos;t have Park Hopper. To go to more than one, choose it under{' '}
-            <Link href="/trips/preferences#usual-party" className="text-[var(--color-accent)] underline underline-offset-4">
-              Preferences
-            </Link>{' '}
-            or type its price on this trip.
-          </>
-        ) : (
-          <>
-            You have Park Hopper{advice.hopper.who === 'some' ? ` for ${advice.hopper.names.join(' and ')} only` : ''}: once a day has a park, &ldquo;Then here&rdquo; adds another. It goes between Disney&apos;s four parks, not to Universal.
-          </>
-        )}
-      </p>
+      <ParkHopper tripId={trip.id} hopper={advice.hopper} editable={editable} />
       {days.length === 0 ? (
         <Card>
           <p className={soft}>No days still to come.</p>

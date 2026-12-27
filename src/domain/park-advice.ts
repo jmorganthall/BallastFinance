@@ -31,26 +31,36 @@ export interface TripHopper {
   who: 'everyone' | 'some' | 'nobody'
   /** Who has it, when only some do. */
   names: string[]
+  /** Somebody said so for this trip, yes or no. Otherwise it is read off its price or the usual choice. */
+  said: boolean
 }
 
 /**
- * Whether this trip has Park Hopper: a price typed for it on the trip means
- * everyone; else what the household usually buys, person by person for the
- * people going.
+ * Whether this trip has Park Hopper: what somebody said for this trip; else a
+ * price typed for it on the trip means everyone; else what the household
+ * usually buys, person by person for the people going. A yes keeps the usual
+ * person by person when only some of them have it.
  */
 export function tripHopper(input: {
+  said: boolean | null
   travelers: readonly TripTraveler[]
   people: readonly Pick<Person, 'id' | 'parkHopper'>[]
   addOns: Pick<TripAddOns, 'parkHopper'>
   lines: readonly Pick<TripLine, 'label' | 'quantity' | 'unitAmountCents'>[]
 }): TripHopper {
-  if (input.lines.some((l) => l.label === PARK_HOPPER_LINE_LABEL && l.quantity > 0 && l.unitAmountCents > 0)) return { who: 'everyone', names: [] }
+  if (input.said === false) return { who: 'nobody', names: [], said: true }
+  const said = input.said === true
+  if (input.lines.some((l) => l.label === PARK_HOPPER_LINE_LABEL && l.quantity > 0 && l.unitAmountCents > 0)) return { who: 'everyone', names: [], said }
   const own = new Map(input.people.map((p) => [p.id, p.parkHopper]))
   const party = input.travelers.filter((t) => t.band !== 'infant').map((t) => ({ name: t.name, band: t.band, driver: t.driver, parkHopper: own.get(t.personId) === true }))
   const hops = hopsFor(party, input.addOns.parkHopper)
   const names = party.filter((_, i) => hops[i]).map((t) => t.name)
-  return names.length === 0 ? { who: 'nobody', names } : names.length === party.length ? { who: 'everyone', names: [] } : { who: 'some', names }
+  if (names.length === 0) return { who: said ? 'everyone' : 'nobody', names: [], said }
+  return names.length === party.length ? { who: 'everyone', names: [], said } : { who: 'some', names, said }
 }
+
+/** Another park can go on a day unless somebody said this trip has no Park Hopper. Where nobody has said, adding one is how they say yes. */
+export const mayAddParks = (hopper: TripHopper): boolean => hopper.who !== 'nobody' || !hopper.said
 
 // ---------------------------------------------------------------- picking a day's parks
 
@@ -75,7 +85,7 @@ export function checkHops(day: Pick<TripDay, 'park' | 'plan'>, hopper: TripHoppe
   const parks = dayParks(day)
   if (parks.length < 2) return
   if (!parks.every(isThemePark)) throw new TripPlanError("Park Hopper goes between Disney's four parks only.")
-  if (hopper.who === 'nobody') throw new TripPlanError('More than one park in a day needs Park Hopper, and this trip does not have it. Pick it under Preferences, or type its price on the trip.')
+  if (!mayAddParks(hopper)) throw new TripPlanError('More than one park in a day needs Park Hopper, and you said this trip does not have it. Change that under Park Hopper on this page first.')
 }
 
 // ---------------------------------------------------------------- on my own
@@ -171,5 +181,5 @@ export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, compariso
 /** Days with more than one park on a trip that has no Park Hopper any more. */
 export function hopsWithoutHopper(days: readonly TripDay[], hopper: TripHopper): string[] {
   const hops = hopper.who === 'nobody' ? days.filter((d) => dayParks(d).length > 1) : []
-  return hops.length === 0 ? [] : [`${hops.map((d) => dayName(d.date)).join(', ')} ${hops.length === 1 ? 'has' : 'have'} more than one park, but this trip no longer has Park Hopper.`]
+  return hops.length === 0 ? [] : [`${hops.map((d) => dayName(d.date)).join(', ')} ${hops.length === 1 ? 'has' : 'have'} more than one park, but this trip doesn't have Park Hopper.`]
 }

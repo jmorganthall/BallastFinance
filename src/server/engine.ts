@@ -4844,6 +4844,8 @@ export class Engine {
       }
       validateDayInputs(after)
       if (hopper) checkHops(after, hopper)
+      // Going to a second park says the trip has Park Hopper, when nobody had said.
+      if (hopper?.who === 'nobody') await this.sayParkHopper(tx, tripId, true)
       if (dayParks(after).join() !== dayParks(before).join()) {
         // A Lightning Lane holds its day at its park: with one in each of two parks, either will do.
         const reservations = await this.reservationsOf(tx, tripId)
@@ -4870,7 +4872,19 @@ export class Engine {
   async tripHopper(tripId: Id): Promise<TripHopper> {
     const trip = await this.tripInHousehold(this.db, tripId)
     const [people, addOns, variants] = await Promise.all([this.people(), this.tripAddOns(), this.variantsWithLines(tripId)])
-    return tripHopper({ travelers: trip.travelers, people, addOns, lines: planningVariant(trip, variants)?.lines ?? [] })
+    return tripHopper({ said: trip.parkHopper, travelers: trip.travelers, people, addOns, lines: planningVariant(trip, variants)?.lines ?? [] })
+  }
+
+  /** "Do you have Park Hopper?" for this trip. A day already holding two parks is left as it is, and the page says so. */
+  async setTripParkHopper(tripId: Id, has: boolean): Promise<void> {
+    await this.db.transaction(async (tx) => this.sayParkHopper(tx, tripId, has))
+  }
+
+  private async sayParkHopper(tx: Conn, tripId: Id, has: boolean): Promise<void> {
+    const trip = await this.tripForPlanning(tx, tripId)
+    if (trip.parkHopper === has) return
+    await tx.update(tripsTable).set({ parkHopper: has }).where(eq(tripsTable.id, tripId))
+    await this.recordTripChange(tx, { trip_id: tripId, before: { park_hopper: trip.parkHopper }, after: { park_hopper: has } })
   }
 
   /**
@@ -8458,6 +8472,7 @@ function toTrip(r: typeof tripsTable.$inferSelect, travelers: TripTraveler[]): T
     retiredAt: (r.retiredAt as CivilDate | null) ?? null,
     lockedOn: r.lockedOn,
     parkDaysWanted: r.parkDaysWanted,
+    parkHopper: r.parkHopper,
   }
 }
 

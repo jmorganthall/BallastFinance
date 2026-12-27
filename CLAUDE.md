@@ -1195,9 +1195,13 @@ principles, and they are non-negotiable.
   Ballast would do is dashed. A day's first park is `trip_days.park`; any
   after it are `trip_days.plan.alsoParks` (plan JSON, no migration), always
   read through `dayParks(day)`. More than one needs Park Hopper, which is
-  never asked again: `tripHopper` reads it (a price typed on the trip's Park
+  asked on the parks page for that trip (`trips.park_hopper`, migration 0042,
+  null until somebody says; `Engine.setTripParkHopper`). `tripHopper` reads
+  it: what was said for the trip; else a price typed on the trip's Park
   Hopper line is everyone; else the usual add-ons through `hopsFor` for the
-  people going), and `checkHops` refuses a second park without it, and any
+  people going. While nobody has said, "+ Add" is offered anyway, and adding a
+  second park records the yes in the same transaction (`mayAddParks`); every
+  day says how to add one. `checkHops` refuses a second park after a no, and any
   Universal park: Disney's Park Hopper covers Disney's four parks only. A
   day with two parks is one park day and both parks count as visited; a
   Lightning Lane is held by any of the day's parks. Handing a day back
@@ -1404,7 +1408,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1506 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1513 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

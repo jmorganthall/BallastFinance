@@ -108,13 +108,24 @@ describeDb('settling the parks', () => {
     await db.delete(schema.households).where(eq(schema.households.id, neighbour!.id))
   })
 
-  it('with Park Hopper a day holds more than one park; without it the second is refused, and handing the day back clears it', async () => {
+  it('adding a second park says the trip has Park Hopper; a no refuses it, and handing the day back clears it', async () => {
     const trip = await engine.createTrip({ name: 'Hopping', startDate: '2027-04-07', endDate: '2027-04-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
     const day = async () => (await engine.listTripDays(trip.id)).find((d) => d.date === '2027-04-08')!
     const { id } = await day()
     await engine.pickDayPark(trip.id, id, 'epcot', 'only')
+    // A no is a no.
+    await engine.setTripParkHopper(trip.id, false)
     await expect(engine.pickDayPark(trip.id, id, 'magic_kingdom', 'then')).rejects.toThrow(/needs Park Hopper/)
-    await engine.setTripAddOns({ ...(await engine.tripAddOns()), parkHopper: 'everyone' })
+    await engine.setTripParkHopper(trip.id, true)
+    expect(await engine.tripHopper(trip.id)).toEqual({ who: 'everyone', names: [], said: true })
+    // Where nobody has said, adding the park says it.
+    const unsaid = await engine.createTrip({ name: 'Not said', startDate: '2027-04-07', endDate: '2027-04-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
+    const other = (await engine.listTripDays(unsaid.id)).find((d) => d.date === '2027-04-08')!.id
+    await engine.pickDayPark(unsaid.id, other, 'epcot', 'only')
+    await expect(engine.pickDayPark(unsaid.id, other, 'epic_universe', 'then')).rejects.toThrow(/Disney's four parks/)
+    expect(await engine.tripHopper(unsaid.id)).toEqual({ who: 'nobody', names: [], said: false })
+    await engine.pickDayPark(unsaid.id, other, 'magic_kingdom', 'then')
+    expect(await engine.tripHopper(unsaid.id)).toEqual({ who: 'everyone', names: [], said: true })
     await engine.pickDayPark(trip.id, id, 'magic_kingdom', 'then')
     expect(dayParks(await day())).toEqual(['epcot', 'magic_kingdom'])
     // Notes keep both parks; a Lightning Lane at the second is happy where it is.
@@ -125,8 +136,8 @@ describeDb('settling the parks', () => {
     const view = (await engine.parkSettleView(trip.id))!
     expect(view.advice).toMatchObject({ picked: 1, hopper: { who: 'everyone' } })
     expect(view.advice.onMyOwn.find((a) => a.dayId === id)?.yours).toBe('EPCOT, then Magic Kingdom')
-    await engine.setTripAddOns({ ...(await engine.tripAddOns()), parkHopper: 'nobody' })
-    expect((await engine.parkSettleView(trip.id))!.gaps[0]).toMatch(/no longer has Park Hopper/)
+    await engine.setTripParkHopper(trip.id, false)
+    expect((await engine.parkSettleView(trip.id))!.gaps[0]).toMatch(/doesn't have Park Hopper/)
     // A booking holds the day; once it is gone the day can be handed back.
     await expect(engine.updateTripDay(trip.id, id, { plan: { parkChosen: false } })).rejects.toThrow(/Lightning Lane is booked/)
     await engine.removeReservation(trip.id, booked.id)
