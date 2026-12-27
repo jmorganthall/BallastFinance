@@ -5,6 +5,7 @@
  */
 
 import type { ReactNode } from 'react'
+import { StayForm } from '@/components/stay-put'
 import { Card, Hint, Pill } from '@/components/ui'
 import {
   busynessStep,
@@ -18,6 +19,9 @@ import {
   ownWeather,
   PARK_LABELS,
   shortDate,
+  USUAL_CROWD_STEP,
+  USUAL_PLACES,
+  usualCrowd,
   WEATHER_HORIZON_WORDS,
   weekdayName,
   worseWords,
@@ -32,9 +36,10 @@ import {
   type TripPark,
   type TripReservation,
   type TripStay,
+  type UsualPlace,
   type VersusPlan,
 } from '@/domain'
-import { bookedLightningLaneAction, moveParkAction, pickParkAction, removeReservationAction } from '@/server/actions'
+import { bookedLightningLaneAction, moveParkAction, pickParkAction, removeReservationHereAction } from '@/server/actions'
 import { clockWords } from '../../park-calendar'
 import { input, smallButton } from '../../shared'
 import { DayControls, Icon, SwapLine } from './day-controls'
@@ -73,7 +78,7 @@ const ORDER = ['First', 'Then', 'Then', 'Then']
 /** One button that changes the day's parks. */
 function PickButton({ tripId, day, park, how, label, children, then, accent = false }: { tripId: string; day: ParkDayComparison; park: TripPark; how: ParkPick; label: string; children: ReactNode; then?: TripPark; accent?: boolean }) {
   return (
-    <form action={pickParkAction} className="shrink-0">
+    <StayForm action={pickParkAction} className="shrink-0">
       <input type="hidden" name="trip_id" value={tripId} />
       <input type="hidden" name="day_id" value={day.dayId} />
       <input type="hidden" name="park" value={park} />
@@ -82,7 +87,7 @@ function PickButton({ tripId, day, park, how, label, children, then, accent = fa
       <button type="submit" aria-label={label} className={`${smallButton} min-h-11 ${accent ? 'border-[var(--color-accent)] text-[var(--color-accent)]' : ''}`}>
         {children}
       </button>
-    </form>
+    </StayForm>
   )
 }
 
@@ -107,6 +112,12 @@ function OpenWeather({ on }: { on: ParkOnDay<TicketedPark> }) {
   )
 }
 
+const rowLook = (chosen: boolean) => `flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-2 py-2 ${chosen ? 'bg-[var(--color-accent-soft)]' : ''}`
+
+function BusySquare({ step }: { step: number }) {
+  return <span className="inline-block h-3 w-3 rounded-sm align-middle" style={{ background: `var(--color-busy-${step})` }} aria-hidden />
+}
+
 /** One park on one day: the same row for every park, whoever runs it. */
 function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOnDay<TicketedPark>; day: ParkDayComparison; tripId: string; priorities: ParkPriorities; editable: boolean; canHop: boolean }) {
   const mine = day.state === 'yours' || day.state === 'locked'
@@ -117,7 +128,7 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
   const hoppable = editable && canHop && day.held !== 'locked' && place < 0 && on.open && isThemePark(on.park)
   const name = PARK_LABELS[on.park]
   return (
-    <li className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-2 py-2 ${chosen ? 'bg-[var(--color-accent-soft)]' : ''}`}>
+    <li className={rowLook(chosen)}>
       <div className="min-w-0 grow basis-44">
         <p className={`text-sm ${chosen ? 'font-semibold' : ''}`}>
           {chosen && several ? <span className="mr-1.5 text-xs font-normal text-[var(--color-ink-soft)]">{ORDER[place]}</span> : null}
@@ -129,7 +140,7 @@ function ParkRow({ on, day, tripId, priorities, editable, canHop }: { on: ParkOn
             'how busy: not known'
           ) : (
             <>
-              <span className="inline-block h-3 w-3 rounded-sm align-middle" style={{ background: `var(--color-busy-${busynessStep(on.busyness)})` }} aria-hidden /> busy {on.busyness} ({crowdWord(on.busyness)}
+              <BusySquare step={busynessStep(on.busyness)} /> busy {on.busyness} ({crowdWord(on.busyness)}
               {on.source === 'last_year' ? ', from last year' : ''})
             </>
           )}
@@ -188,15 +199,37 @@ function HopHint({ day, hopper }: { day: ParkDayComparison; hopper: TripHopper }
 
 const groupTitle = 'mt-3 px-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]'
 
+/** Disney Springs and CityWalk, in the same row as a park. Nobody publishes a level for them, so it is the usual pattern in a word, with no number. */
+function PlaceRow({ place, day, tripId, editable }: { place: UsualPlace; day: ParkDayComparison; tripId: string; editable: boolean }) {
+  const chosen = day.state === 'yours' && day.current === place
+  const usual = usualCrowd(place, day.date)
+  return (
+    <li className={rowLook(chosen)}>
+      <div className="min-w-0 grow basis-44">
+        <p className={`text-sm ${chosen ? 'font-semibold' : ''}`}>{PARK_LABELS[place]}</p>
+        <p className={fine}>
+          <BusySquare step={USUAL_CROWD_STEP[usual]} /> usually {usual}
+        </p>
+      </div>
+      {editable && day.held === null && !chosen ? (
+        <div className="ml-auto">
+          <PickButton tripId={tripId} day={day} park={place} how="only" label={`Pick ${PARK_LABELS[place]} for ${dayName(day.date)}`}>
+            Pick
+          </PickButton>
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
 /** A day with no park: a tap each, the one picked marked. */
 function NoPark({ day, tripId }: { day: ParkDayComparison; tripId: string }) {
   return (
-    <form action={pickParkAction}>
+    <StayForm action={pickParkAction}>
       <input type="hidden" name="trip_id" value={tripId} />
       <input type="hidden" name="day_id" value={day.dayId} />
-      <h4 className={groupTitle}>No park</h4>
-      <div className="mt-1 flex flex-wrap gap-2 px-2">
-        {(['disney_springs', 'citywalk', 'water_park', 'rest', 'travel'] as const).map((park) => {
+      <div className="mt-2 flex flex-wrap gap-2 px-2">
+        {(['water_park', 'rest', 'travel'] as const).map((park) => {
           const chosen = day.state === 'yours' && day.current === park
           return (
             <button key={park} type="submit" name="park" value={park} aria-pressed={chosen} aria-label={`${PARK_LABELS[park]} on ${dayName(day.date)}`} className={`${smallButton} min-h-11 ${chosen ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold' : ''}`}>
@@ -205,7 +238,7 @@ function NoPark({ day, tripId }: { day: ParkDayComparison; tripId: string }) {
           )
         })}
       </div>
-    </form>
+    </StayForm>
   )
 }
 
@@ -261,7 +294,7 @@ export function DayCard({
           {stay ? <p className={fine}>Sleeping at {stay.name}</p> : null}
         </div>
         {mine || (settled && editable) ? (
-          <DayControls tripId={tripId} day={day} held={day.held} editable={editable} from="day" />
+          <DayControls tripId={tripId} day={day} held={day.held} editable={editable} />
         ) : day.state === 'off' ? (
           <Pill tone="neutral">{PARK_LABELS[day.current]}</Pill>
         ) : settled ? (
@@ -289,7 +322,7 @@ export function DayCard({
                   Move {PARK_LABELS[advice.better.park]} here from {dayName(advice.better.from)}
                 </p>
                 {editable ? (
-                  <form action={moveParkAction} className="shrink-0">
+                  <StayForm action={moveParkAction} className="shrink-0">
                     <input type="hidden" name="trip_id" value={tripId} />
                     <input type="hidden" name="day_id" value={day.dayId} />
                     <input type="hidden" name="from_day_id" value={advice.better.fromDayId} />
@@ -297,7 +330,7 @@ export function DayCard({
                     <button type="submit" className={`${smallButton} min-h-11`}>
                       Yes, move it
                     </button>
-                  </form>
+                  </StayForm>
                 ) : null}
               </div>
               <p className={fine}>{advice.better.why}</p>
@@ -370,6 +403,12 @@ export function DayCard({
           <ul className="space-y-1">{day.universal.map(row)}</ul>
         </details>
       )}
+      <h4 className={groupTitle}>No park</h4>
+      <ul className="mt-1 space-y-1">
+        {USUAL_PLACES.map((place) => (
+          <PlaceRow key={place} place={place} day={day} tripId={tripId} editable={editable} />
+        ))}
+      </ul>
       {editable && day.held === null ? <NoPark day={day} tripId={tripId} /> : null}
 
       {others.length > 0 ? (
@@ -386,14 +425,13 @@ export function DayCard({
             {r.confirmation ? ` · #${r.confirmation}` : ''}
           </p>
           {editable ? (
-            <form action={removeReservationAction}>
+            <StayForm action={removeReservationHereAction}>
               <input type="hidden" name="trip_id" value={tripId} />
               <input type="hidden" name="reservation_id" value={r.id} />
-              <input type="hidden" name="back" value="parks" />
               <button type="submit" className={quiet}>
                 Not booked after all
               </button>
-            </form>
+            </StayForm>
           ) : null}
         </div>
       ))}
@@ -401,7 +439,7 @@ export function DayCard({
       {editable && day.state !== 'locked' && day.state !== 'off' ? (
         <details className="mt-2">
           <summary className="flex min-h-11 cursor-pointer items-center text-sm text-[var(--color-accent)]">I booked Lightning Lane for this day</summary>
-          <form action={bookedLightningLaneAction} className="mt-2 space-y-2">
+          <StayForm action={bookedLightningLaneAction} className="mt-2 space-y-2">
             <input type="hidden" name="trip_id" value={tripId} />
             <input type="hidden" name="day_id" value={day.dayId} />
             <input type="hidden" name="date" value={day.date} />
@@ -429,7 +467,7 @@ export function DayCard({
             <button type="submit" className={`${smallButton} min-h-11`}>
               Hold this day at that park
             </button>
-          </form>
+          </StayForm>
         </details>
       ) : null}
     </Card>

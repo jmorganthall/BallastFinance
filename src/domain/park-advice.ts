@@ -231,7 +231,12 @@ export interface OnMyOwnDay extends Pick<ParkDayAssignment, 'dayId' | 'date' | '
   yours: string | null
   /** The picked day is held: by a person's lock, or by a booked Lightning Lane. */
   held: ParkDayComparison['held']
-  agrees: boolean
+  /**
+   * The sign beside the day. same: they picked the park Ballast would, a hop besides or not.
+   * consider: they picked something else and can still change it. Null means neither: no pick
+   * yet, or a different one that is locked in, held by a Lightning Lane, a travel day or gone.
+   */
+  sign: 'same' | 'consider' | null
   /** With Park Hopper: where else Ballast would go; null without it, and on a day that is not at a Disney park. */
   hop: HopAdvice | null
 }
@@ -321,6 +326,12 @@ export interface SwapSide {
 }
 
 /** Picked days still to come that nobody has locked in: only these are moved or swapped. */
+const signOf = (park: TripPark, pick: ParkDayComparison | undefined, changeable: ReadonlySet<string>): OnMyOwnDay['sign'] => {
+  if (!pick) return null
+  if (pick.places.includes(park)) return 'same'
+  return changeable.has(pick.dayId) ? 'consider' : null
+}
+
 const freePicks = (picks: readonly ParkDayComparison[], today: CivilDate) => picks.filter((d) => d.state === 'yours' && d.held === null && d.current !== 'travel' && compareDates(d.date, today) >= 0)
 
 const factsOn = (day: ParkDayComparison): ParkOnDay<TicketedPark>[] => [...day.parks, ...day.universal]
@@ -429,6 +440,7 @@ export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, compariso
   }
 
   const free = freePicks(picks, input.today)
+  const changeable = new Set(free.map((d) => d.dayId))
   const moves = betterThanPicked(comparison, free, input)
   // One piece of advice about a day at a time: a park already better moved to an open day is not also swapped.
   const moving = new Set([...moves.values()].map((m) => m.fromDayId))
@@ -449,7 +461,7 @@ export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, compariso
     hopper,
     onMyOwn: own.assignments.map((a) => {
       const pick = pickOn.get(a.dayId)
-      return { dayId: a.dayId, date: a.date, park: a.park, reasons: a.reasons, yours: pick ? dayParksWords(pick.places) : null, held: pick?.held ?? null, agrees: pick !== undefined && pick.places.includes(a.park), hop: ownHops.get(a.dayId) ?? null }
+      return { dayId: a.dayId, date: a.date, park: a.park, reasons: a.reasons, yours: pick ? dayParksWords(pick.places) : null, held: pick?.held ?? null, sign: signOf(a.park, pick, changeable), hop: ownHops.get(a.dayId) ?? null }
     }),
     picked: picks.filter((d) => compareDates(d.date, input.today) >= 0).length,
     swaps,

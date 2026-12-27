@@ -1276,6 +1276,26 @@ principles, and they are non-negotiable.
   booking, a hotel at the other resort) is "Worth a look", the catch said.
   `swapDayParks` and `moveDayPark` write both days in one transaction. The
   icons are `parks/day-controls.tsx`, each named for a screen reader.
+- **One icon at the far left says how a day's pick compares** (asked for by
+  the household on Dec 27, 2026; not yet in the PRD). In "If I was planning
+  this trip" (`OnMyOwnDay.sign`): a green check where they picked the park
+  Ballast would, a hop besides or not, and nothing more is said; an amber
+  mark and "You: <pick>" where it differs and can still be changed; the pick
+  alone where the day is held or gone; nothing before a pick.
+- **A tap on the parks page saves without moving the page** (asked for by the
+  household on Dec 27, 2026; not yet in the PRD). Its forms are `StayForm`
+  inside `StayPut` (`src/components/stay-put.tsx`): the action answers with
+  what went wrong or null (`stayHere` in `actions.ts`) and never redirects,
+  what was tapped stays at the same height on the screen however much changed
+  above it, and "Saved" or the problem shows at the bottom of the screen. A
+  new form on that page is a `StayForm`, never a plain form with a redirect.
+- **Disney Springs and CityWalk say "usually quiet", never a level** (asked for
+  by the household on Dec 27, 2026, by day and not by hour; not yet in the
+  PRD). Nobody publishes crowds for either by date, so `usualCrowd` in
+  `src/domain/usual-crowds.ts` is a pattern by weekday and season from two
+  guides that cite no data. It has a park's row, with the colour of its word
+  and "usually" to mark it, and no number: nobody publishes one. It
+  is not comparable with a park's 1 to 10: no plan, swap or score reads it.
 - **Locking a trip in is how a person says "this is what we're doing"** (asked
   for by the household on Dec 26, 2026; not yet in the PRD).
   `/trips/[id]/lock` takes the dates and every hotel; `Engine.lockInTrip`
@@ -1469,7 +1489,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1530 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1533 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

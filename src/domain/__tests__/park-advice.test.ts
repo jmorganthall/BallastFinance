@@ -31,8 +31,14 @@ describe('on my own', () => {
 
   it('says beside each day what the person picked', () => {
     const got = adviceFor(input(swap(mine(2, 'epcot'), mine(5, 'animal_kingdom'))))
-    expect(got.onMyOwn.map((a) => [a.yours, a.agrees])).toEqual([['EPCOT', false], [null, false], [null, false], ['Animal Kingdom', true]])
+    expect(got.onMyOwn.map((a) => [a.yours, a.sign])).toEqual([['EPCOT', 'consider'], [null, null], [null, null], ['Animal Kingdom', 'same']])
     expect(got.picked).toBe(2)
+    // A hop besides still agrees; a locked day is never nudged, nor one already gone.
+    const signs = (day: TripDay, today?: string) => adviceFor(input(swap(day), today ? { today } : {})).onMyOwn.map((a) => a.sign)
+    expect(signs(mine(5, 'epcot', ['animal_kingdom']))[3]).toBe('same')
+    const other = mine(2, 'epcot')
+    expect(signs({ ...other, plan: { ...other.plan, locked: true } })[0]).toBeNull()
+    expect(signs(other, '2027-02-04')[0]).toBeNull()
   })
 })
 
