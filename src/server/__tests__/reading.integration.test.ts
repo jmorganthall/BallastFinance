@@ -6,7 +6,7 @@
  * kind of snapshot.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
@@ -58,6 +58,24 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
     expect(await holds(engine)).toBe(25000)
   })
 
+  it('reads the wait history once for a page however many months it draws, and again for the next page', async () => {
+    const waits = vi.spyOn(Engine.prototype, 'waitHistory')
+    try {
+      const months = ['2026-10', '2026-11', '2026-12']
+      const together = await engine.reading((page) => Promise.all(months.map((m) => page.calendarMonth(m))))
+      expect(waits).toHaveBeenCalledTimes(1)
+      await engine.reading((page) => page.calendarMonth(months[0]!))
+      expect(waits).toHaveBeenCalledTimes(2)
+      // Outside a page nothing is kept: a job that writes and reads again must see what it wrote.
+      const apart = []
+      for (const m of months) apart.push(await engine.calendarMonth(m))
+      expect(waits).toHaveBeenCalledTimes(5)
+      expect(together).toEqual(apart)
+    } finally {
+      waits.mockRestore()
+    }
+  })
+
   it('refuses a write inside a page’s read', async () => {
     await expect(
       engine.reading((page) => page.confirmBalance({ reserveAccountId: accountId, amountCents: 1 })),
@@ -99,6 +117,7 @@ describeDb('one snapshot per page, and the whole household in the export', () =>
         'settings',
         'trip_days',
         'trip_lines',
+        'trip_park_priorities',
         'trip_people',
         'trip_reservations',
         'trip_tasks',

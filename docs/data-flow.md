@@ -80,6 +80,7 @@ On the next page drawn after a fact changes. Nothing waits for a job, and no num
 | --- | --- | --- |
 | Mark "Set the transfer to $Y" done | `set_weekly_transfer` issued and confirmed together | the run-forward, from the transfer after the day it is marked done; the status; the to-dos |
 | Mark a one-time move or a move between accounts done | the move (both sides together, for a move between) | money today, until the next count |
+| Undo a Done on This week (D62) | `event_undone` for each instruction the press recorded | every figure and to-do, as if it had never been pressed |
 | Record what an account holds (typed, or "It's $X"; asked for only after money went out, D58) | `balance_confirmed` | money today starts from the count; earlier moves and spends are inside it |
 | Record a spend, finish a round, save back up, undo | `spend_recorded` · `round_finished` · `round_saved_back_up` · `event_undone` | money today, the round open now, the weekly amount |
 | Add or edit a plan or a part | rows, plus a `line_item_*` event | the requirements, so the weekly amount and every to-do |
@@ -132,9 +133,11 @@ None feeds a money figure, and none is copied and kept in sync by hand:
 - Settings append (migration 0027): a change is a new row, never an edit, and the latest
   written is the setting.
 - One snapshot per page: This week, the plans list, a plan's page, Debts, a debt's page,
-  Share out and the digest read through `Engine.reading`, an engine bound to one
-  read-only, repeatable-read transaction, so a write landing while a page is read is seen
-  by none of its figures until the next page drawn. The same layers test fails if a
+  Share out, Find, the trips calendar and the digest read through `Engine.reading`, an
+  engine bound to one read-only, repeatable-read transaction, so a write landing while a
+  page is read is seen by none of its figures until the next page drawn. Inside one, a
+  large read several parts share (the wait history, the points charts, the resort list)
+  is done once (`readOnce`); outside one nothing is kept. The same layers test fails if a
   screen, a component or a route reads the database other than through the engine.
 - The export (`/api/export`, `Engine.exportAll`) is every table the household owns plus
   the whole event log, read in one snapshot. Rows made before Phase 4 may have no

@@ -317,40 +317,40 @@ export async function deletePackageAction(formData: FormData): Promise<void> {
 }
 
 /**
- * "Yes, the bank moves this" for a derived transfer to-do (D35): the amount
- * the person says the recurring transfer is now set to. From then on the
- * run-forward uses it. A box left as junk changes nothing.
+ * "Done" on a savings to-do (D62). The form names the to-do it was shown;
+ * the figure is the button's when "Done: it's $X" was pressed, else what was
+ * typed, and an empty box records nothing. This week then says what was
+ * recorded (with Undo), or that the page was out of date and nothing was.
  */
-export async function confirmTransferAction(formData: FormData): Promise<void> {
+export async function markTodoDoneAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { parseAmountOrNull } = await import('@/domain')
-  const perWeekCents = parseAmountOrNull(String(formData.get('amount') ?? ''))
-  if (perWeekCents === null || perWeekCents < 0) return
-  await engine.confirmTransfer({
-    reserveAccountId: String(formData.get('reserve_account_id') ?? ''),
-    perWeekCents,
+  const { doneAmountFromForm, DONE_ITS_FIELD } = await import('@/domain')
+  const { EngineError } = await import('@/server/engine')
+  const amountCents = doneAmountFromForm({
+    typed: formData.get('amount') === null ? null : String(formData.get('amount')),
+    its: formData.get(DONE_ITS_FIELD) === null ? null : String(formData.get(DONE_ITS_FIELD)),
   })
+  const key = String(formData.get('todo') ?? '')
+  if (amountCents === null) redirect(`/?nothing=${encodeURIComponent(key)}#todo`)
+  let target: string
+  try {
+    const result = await engine.markTodoDone({
+      key,
+      amountCents,
+      seenPressId: String(formData.get('seen') ?? '') || null,
+    })
+    target =
+      result.status === 'recorded'
+        ? `/?done=${result.groupId}${result.newTodoKeys.length ? `&new=${encodeURIComponent(result.newTodoKeys.join(','))}` : ''}#todo`
+        : `/?already=${result.press?.groupId ?? 'unknown'}${result.stillToDo ? '&still=1' : ''}#todo`
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+    target = `/?done_error=${encodeURIComponent(error.message)}#todo`
+  }
   afterWrite()
+  redirect(target)
 }
 
-/** "Yes, I moved it" for the one-time move the position asks for (D35). */
-export async function confirmMoveInAction(formData: FormData): Promise<void> {
-  const { engine } = await requireEngine()
-  const { parseAmountOrNull } = await import('@/domain')
-  const amountCents = parseAmountOrNull(String(formData.get('amount') ?? ''))
-  if (amountCents === null || amountCents <= 0) return
-  await engine.confirmMoveIn({
-    reserveAccountId: String(formData.get('reserve_account_id') ?? ''),
-    amountCents,
-  })
-  afterWrite()
-}
-
-/**
- * "Yes, I moved it" for spare money from one account into one that is Short
- * (D40): the move out and the move in recorded together, at the amount in
- * the box. A box left as junk changes nothing.
- */
 /**
  * "Done" on moving what plans put on cards into the bills account, or on
  * paying the card for it (paid on credit). The amount is the to-do's; the
@@ -405,17 +405,19 @@ export async function saveBillsAccountAction(formData: FormData): Promise<void> 
   redirect(onThisWeek ? '/' : '/settings?saved=1')
 }
 
-export async function confirmMoveBetweenAction(formData: FormData): Promise<void> {
+/** Undo a press from Done lately (D62). */
+export async function undoDoneAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
-  const { parseAmountOrNull } = await import('@/domain')
-  const amountCents = parseAmountOrNull(String(formData.get('amount') ?? ''))
-  if (amountCents === null || amountCents <= 0) return
-  await engine.confirmMoveBetween({
-    fromAccountId: String(formData.get('from_account_id') ?? ''),
-    toAccountId: String(formData.get('reserve_account_id') ?? ''),
-    amountCents,
-  })
+  const { EngineError } = await import('@/server/engine')
+  let target = '/?undone=1#todo'
+  try {
+    await engine.undoDone(String(formData.get('group') ?? ''))
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+    target = `/?done_error=${encodeURIComponent(error.message)}#todo`
+  }
   afterWrite()
+  redirect(target)
 }
 
 export async function createReserveAccountAction(formData: FormData): Promise<void> {
@@ -1295,6 +1297,12 @@ function backToTrip(tripId: string, message: string | null, query: string = 'sav
   redirect(message ? `/trips/${tripId}?error=${encodeURIComponent(message)}` : `/trips/${tripId}?${query}`)
 }
 
+/** Back to the trip's "settle your parks" page. */
+function backToParks(tripId: string, message: string | null, anchor: string = ''): never {
+  afterWrite()
+  redirect(`/trips/${tripId}/parks?${message ? `error=${encodeURIComponent(message)}` : `saved=1${anchor}`}`)
+}
+
 /** An engine or domain refusal becomes a message on the page; anything else is a real fault. */
 async function tripRefusalOf<T>(run: () => Promise<T>): Promise<{ value: T; message: null } | { value: null; message: string }> {
   const { TripDataError, TripPlanError, MoneyError, DateError } = await import('@/domain')
@@ -1830,17 +1838,6 @@ export async function saveBlackoutDatesAction(formData: FormData): Promise<void>
   redirect(done.message ? `/trips/preferences?error=${encodeURIComponent(done.message)}#blackout` : '/trips/preferences?saved=1#blackout')
 }
 
-/** Where the park data comes from: the crowd outlook's address and the wait feed's park names. */
-export async function saveParkDataSourcesAction(formData: FormData): Promise<void> {
-  const { engine } = await requireEngine()
-  const parks = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom'] as const
-  const waitParkNames: Record<string, string> = {}
-  for (const park of parks) waitParkNames[park] = String(formData.get(`wait_name_${park}`) ?? '')
-  const done = await tripRefusalOf(() => engine.setParkDataSources({ outlookUrl: String(formData.get('outlook_url') ?? ''), waitParkNames }))
-  afterWrite()
-  redirect(done.message ? `/trips/data?error=${encodeURIComponent(done.message)}#sources` : '/trips/data?saved=1#sources')
-}
-
 // -- planning a trip (D22, D23)
 
 export async function useWeekAction(formData: FormData): Promise<void> {
@@ -1883,6 +1880,7 @@ export async function letPlanChooseDayAction(formData: FormData): Promise<void> 
   const tripId = String(formData.get('trip_id'))
   const dayId = String(formData.get('day_id'))
   const done = await tripRefusalOf(() => engine.updateTripDay(tripId, dayId, { plan: { parkChosen: false } }))
+  if (formData.get('back') === 'parks') backToParks(tripId, done.message, `#day-${dayId}`)
   backToTrip(tripId, done.message, `saved=1#day-${dayId}`)
 }
 
@@ -1901,7 +1899,57 @@ export async function applyParkDayPlanAction(formData: FormData): Promise<void> 
     if (dayId && park && isThemePark(park as TripPark)) shown.push({ dayId, park: park as ThemePark })
   }
   const done = await tripRefusalOf(() => engine.applyParkDayPlan(tripId, shown))
+  if (formData.get('back') === 'parks') backToParks(tripId, done.message)
   backToTrip(tripId, done.message, 'saved=1#days')
+}
+
+/** How much each park matters on this trip: must do, would like, or skip. */
+export async function saveParkPrioritiesAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { parkPrioritiesFromFields } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const done = await tripRefusalOf(() => engine.setParkPriorities(tripId, parkPrioritiesFromFields((park) => String(formData.get(`priority_${park}`) ?? ''))))
+  backToParks(tripId, done.message, '#days')
+}
+
+/** A park picked for a day on the parks page: the person's pick, kept and planned around. */
+export async function pickParkAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const dayId = String(formData.get('day_id'))
+  const done = await tripRefusalOf(async () => {
+    const park = THEME_PARKS.find((p) => p === formData.get('park'))
+    if (!park) throw new TripPlanError('Pick one of the four parks.')
+    await engine.updateTripDay(tripId, dayId, { park, plan: { parkChosen: true } })
+  })
+  backToParks(tripId, done.message, `#day-${dayId}`)
+}
+
+/** "It's booked" on the parks page: the day's Lightning Lane as an ordinary reservation, which holds the day at that park. */
+export async function bookedLightningLaneAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { THEME_PARKS, TripPlanError } = await import('@/domain')
+  const tripId = String(formData.get('trip_id'))
+  const date = String(formData.get('date') ?? '')
+  const done = await tripRefusalOf(async () => {
+    assertCivilDate(date)
+    const park = THEME_PARKS.find((p) => p === formData.get('park'))
+    if (!park) throw new TripPlanError('Pick the park the Lightning Lane is for.')
+    await engine.addReservation(tripId, {
+      date,
+      time: null,
+      kind: 'lightning_lane',
+      name: String(formData.get('name') ?? '') || 'Lightning Lane',
+      park,
+      confirmation: String(formData.get('confirmation') ?? '').trim() || null,
+      party: Number(formData.get('party') ?? '1'),
+      perPersonCents: null,
+      lineId: null,
+      note: null,
+    })
+  })
+  backToParks(tripId, done.message, `#day-${String(formData.get('day_id'))}`)
 }
 
 export async function typeCrowdLevelAction(formData: FormData): Promise<void> {
@@ -1934,16 +1982,9 @@ export async function checkCrowdsAction(formData: FormData): Promise<void> {
   }
   const trip = (await engine.listTrips()).find((t) => t.id === tripId)
   if (!trip) backToTrip(tripId, 'No such trip.')
-  const outcome = await checkCrowdsParsersFirst(engine, { destination: trip.destination, months: monthsOf(trip) })
+  const outcome = await engine.checkCrowds({ destination: trip.destination, months: monthsOf(trip) })
   if (!outcome.ok) backToTrip(tripId, `No crowd calendar could be read. ${outcome.notes.join(' ')} Type how busy each day is instead.`)
   backToTrip(tripId, null, 'crowds=1')
-}
-
-/** The crowd calendars by their parsers, and the reader only once they gave nothing (D27). */
-async function checkCrowdsParsersFirst(engine: Engine, input: { destination: TripDestination; months: string[] }) {
-  const first = await engine.checkCrowds(input, { fallbackToReader: false })
-  if (first.ok) return first
-  return engine.checkCrowds(input, { fallbackToReader: true })
 }
 
 /** A crowd pull is kept or put aside from a trip, or from the calendar on /trips when no trip is named. */
@@ -2031,6 +2072,7 @@ export async function removeReservationAction(formData: FormData): Promise<void>
   const { engine } = await requireEngine()
   const tripId = String(formData.get('trip_id'))
   const done = await tripRefusalOf(() => engine.removeReservation(tripId, String(formData.get('reservation_id'))))
+  if (formData.get('back') === 'parks') backToParks(tripId, done.message)
   backToTrip(tripId, done.message, 'saved=1#reservations')
 }
 
@@ -2094,7 +2136,6 @@ export async function rebuildTimelineAction(formData: FormData): Promise<void> {
 /** Which Trips page each section lives on (D69): the anchor names the section, and the page is the tab that holds it. */
 const TRIPS_PAGE_OF: Record<string, string> = {
   '#night-cost': '/trips/data',
-  '#sources': '/trips/data',
   '#dvc-api': '/trips/data',
   '#park-data': '/trips/data',
   '#school': '/trips/settings',
@@ -2170,9 +2211,7 @@ export async function saveSchoolCalendarSourcesAction(formData: FormData): Promi
 }
 
 /**
- * "Read it" on a calendar source (D25, D27). Structured first: the parser
- * path runs on its own, and only when it came back with nothing is the
- * engine asked again with the reader allowed. What was read waits on the
+ * "Read it" on a calendar source (D25). What was read waits on the
  * Trips page for the person to keep or not.
  */
 export async function readSchoolCalendarSourceAction(formData: FormData): Promise<void> {
@@ -2180,11 +2219,7 @@ export async function readSchoolCalendarSourceAction(formData: FormData): Promis
   const { tripFetchEnabled } = await import('@/server/trip-fetch')
   const index = Number(formData.get('source_index'))
   if (!tripFetchEnabled()) backToTrips('Looking things up is switched off on this machine (TRIP_FETCH=off). Type the days off instead.', 'saved=1', '#school')
-  const done = await tripRefusalOf(async () => {
-    const first = await engine.readSchoolCalendarSource(index, { fallbackToReader: false })
-    if (first.ok) return first
-    return engine.readSchoolCalendarSource(index, { fallbackToReader: true })
-  })
+  const done = await tripRefusalOf(() => engine.readSchoolCalendarSource(index))
   if (done.message !== null) backToTrips(done.message, 'saved=1', '#school')
   if (!done.value.ok) backToTrips(`Nothing could be read. ${done.value.notes.join(' ')}`, 'saved=1', '#school')
   backToTrips(null, 'read=1', '#school')
@@ -2286,8 +2321,7 @@ export async function useDatesAction(formData: FormData): Promise<void> {
 }
 
 /**
- * "Check what DVC brokers have" (D26, D27): the broker parsers first, on
- * their own; the reader only when every one of them came back empty. What
+ * "Check what DVC brokers have" (D26). What
  * came back waits on the trip screen for the person to keep or not.
  */
 export async function checkDvcListingsAction(formData: FormData): Promise<void> {
@@ -2295,11 +2329,7 @@ export async function checkDvcListingsAction(formData: FormData): Promise<void> 
   const { tripFetchEnabled } = await import('@/server/trip-fetch')
   const tripId = String(formData.get('trip_id'))
   if (!tripFetchEnabled()) backToTrip(tripId, 'Looking things up is switched off on this machine (TRIP_FETCH=off).')
-  const done = await tripRefusalOf(async () => {
-    const first = await engine.checkDvcListings(tripId, { fallbackToReader: false })
-    if (first.ok) return first
-    return engine.checkDvcListings(tripId, { fallbackToReader: true })
-  })
+  const done = await tripRefusalOf(() => engine.checkDvcListings(tripId))
   if (done.message !== null) backToTrip(tripId, done.message)
   if (!done.value.ok) backToTrip(tripId, `No broker page could be read. ${done.value.notes.join(' ')}`)
   backToTrip(tripId, null, 'dvc=1')
@@ -2311,6 +2341,27 @@ export async function checkDvcListingsAction(formData: FormData): Promise<void> 
  * person's fact, so nothing waits to be kept. What each source said comes
  * back as a line on the screen.
  */
+/**
+ * "Check now" on the in-park page: ask the wait feed once and come back to
+ * the same day and park. The page says what each posting's age is, so this
+ * only says when the feed could not be reached.
+ */
+export async function checkWaitsAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { parkDataFetchEnabled } = await import('@/server/park-fetch')
+  const { checkWaits } = await import('@/server/wait-check')
+  const query = new URLSearchParams()
+  for (const key of ['date', 'park']) {
+    const value = String(formData.get(key) ?? '')
+    if (value) query.set(key, value)
+  }
+  if (parkDataFetchEnabled()) {
+    const done = await checkWaits(engine)
+    query.set('checked', done.failed ? 'failed' : 'yes')
+  }
+  redirect(`/trips/${encodeURIComponent(String(formData.get('trip_id') ?? ''))}/today?${query}#waits`)
+}
+
 export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { parkDataFetchEnabled } = await import('@/server/park-fetch')
@@ -2325,18 +2376,17 @@ export async function refreshParkDataAction(formData: FormData): Promise<void> {
   const done = await engine.refreshParkData()
   const w = done.weatherByHorizon
   const typical = done.typicalKept ? 'typical days kept from this month' : `${w.normal} typical days`
-  const outlook = (await engine.outlookUrl()) === '' ? '' : `; ${done.outlook} park-days of crowd outlook`
-  const stored = `Stored ${w.forecast} forecast days, ${w.subseasonal} seasonal-outlook days and ${typical}; ${done.hours} park-days of hours${outlook}.`
+  const stored = `Stored ${w.forecast} forecast days, ${w.subseasonal} seasonal-outlook days and ${typical}; ${done.hours} park-days of hours; ${done.outlook} park-days of crowd outlook.`
   // How busy (D42): the crowd calendars for the month shown and the next, held for a person to keep.
   const notes = [...done.notes]
   let crowdsHeld = false
   if (tripFetchEnabled()) {
     const shown = /^\d{4}-\d{2}$/.test(month) ? month : engine.today().slice(0, 7)
-    const crowds = await checkCrowdsParsersFirst(engine, { destination: 'wdw', months: [shown, shiftMonth(shown, 1)] })
+    const crowds = await engine.checkCrowds({ destination: 'wdw', months: [shown, shiftMonth(shown, 1)] })
     if (crowds.ok) {
       crowdsHeld = true
-      notes.push(`How busy: ${crowds.count} park-days read, waiting for you to keep them.`)
-    } else notes.push(`How busy: no crowd calendar could be read. ${crowds.notes.join(' ')}`)
+      notes.push(`How busy past the outlook: ${crowds.count} park-days read, waiting for you to keep them.`)
+    } else notes.push(`How busy past the outlook: no crowd calendar could be read. ${crowds.notes.join(' ')}`)
   } else notes.push('How busy: looking things up is switched off on this machine (TRIP_FETCH=off).')
   if (done.weather + done.hours + done.outlook === 0 && !crowdsHeld) back(`Nothing could be fetched. ${notes.join(' ')}`, query.toString())
   query.set('refreshed', notes.length > 0 ? `${stored} ${notes.join(' ')}` : stored)
@@ -2637,6 +2687,8 @@ export async function checkForUpdatesAction(): Promise<void> {
 
 export interface UpdateNowResult {
   started: boolean
+  /** Watchtower finished and answered while this build was still running, so it most likely changed nothing. */
+  answered: boolean
   message: string
 }
 
@@ -2649,7 +2701,7 @@ export async function updateNowAction(): Promise<UpdateNowResult> {
   const { engine } = await requireEngine()
   const config = selfUpdateConfig()
   if (!selfUpdateOffered() || !config.url) {
-    return { started: false, message: 'Updates through Watchtower are not set up.' }
+    return { started: false, answered: false, message: 'Updates through Watchtower are not set up.' }
   }
   const token = watchtowerToken()
   const attemptId = await engine.recordUpdateAttempt({
@@ -2667,15 +2719,18 @@ export async function updateNowAction(): Promise<UpdateNowResult> {
     elapsedMs: call.elapsedMs,
     verdict: failed ? 'failed' : undefined,
   })
+  // Started: this container is stopping, or about to. Drawing the page again
+  // would only hold up the stop, and the new build draws it afresh anyway.
+  if (call.outcome === 'dropped') return { started: true, answered: false, message: 'Updating' }
   afterWrite()
   if (call.outcome === 'rejected') {
     const hint = call.httpStatus === 401 || call.httpStatus === 403 ? ' — check WATCHTOWER_TOKEN' : ''
-    return { started: false, message: `Watchtower turned it down (HTTP ${call.httpStatus})${hint}. Nothing was updated.` }
+    return { started: false, answered: true, message: `Watchtower turned it down (HTTP ${call.httpStatus})${hint}. Nothing was updated.` }
   }
   if (call.outcome === 'unreachable') {
-    return { started: false, message: `Could not reach Watchtower at ${config.url}: ${call.reason}. Nothing was updated.` }
+    return { started: false, answered: false, message: `Could not reach Watchtower at ${config.url}: ${call.reason}. Nothing was updated.` }
   }
-  return { started: true, message: 'Updating — back in a minute' }
+  return { started: true, answered: true, message: 'Updating' }
 }
 
 export interface UpdateConnectionTest {

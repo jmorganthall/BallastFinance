@@ -18,7 +18,7 @@ import { addDays, compareDates, minDate, type CivilDate } from './dates'
 import type { Cents } from './money'
 import type { Id } from './types'
 import type { WayLodging } from './night-cost'
-import { busynessFor, type Busyness, type BusynessSources } from './park-data'
+import { blendWeather, busynessFor, splitWeather, type BlendedWeather, type Busyness, type BusynessSources, type ParkWeather } from './park-data'
 import {
   contingencyBasisPoints,
   defaultLines,
@@ -253,7 +253,17 @@ export function cutDays(trip: Pick<Trip, 'startDate' | 'endDate'>, existing: rea
  * park and "somewhere else" are not park-ticket days.
  */
 export function laidOutParkDays(days: readonly Pick<TripDay, 'park' | 'plan'>[]): number {
-  return days.filter((d) => THEME_PARKS.includes(d.park) || (d.park === 'rest' && !d.plan.parkChosen)).length
+  return days.filter(isParkDay).length
+}
+
+/** One such day: a theme park, or a day still open to the park plan. */
+export function isParkDay(day: Pick<TripDay, 'park' | 'plan'>): boolean {
+  return THEME_PARKS.includes(day.park) || needsPark(day)
+}
+
+/** A park day with no park yet: the "rest" a new day starts as, which nobody picked by hand. */
+export function needsPark(day: Pick<TripDay, 'park' | 'plan'>): boolean {
+  return day.park === 'rest' && !day.plan.parkChosen
 }
 
 // ---------------------------------------------------------------- what to book, and when
@@ -275,17 +285,60 @@ export const RENTAL_BALANCE_DAYS = 60
 export const FLIGHTS_DAYS = 120
 export const TICKETS_DAYS = 60
 export const MEMORY_MAKER_DAYS = 3
+/** How long before Lightning Lane booking opens the parks are asked to be settled. */
+export const SETTLE_PARKS_LEAD_DAYS = 3
+
+/** The to-do that asks for the parks to be settled; it is there exactly while one still needs a park. */
+export const SETTLE_PARKS_KEY = 'settle_parks'
+
+export const LIGHTNING_LANE_PASS_NAMES = { multi_pass: 'Lightning Lane Multi Pass', premier: 'Lightning Lane Premier Pass' } as const
+
+export interface LightningLaneWindow {
+  opensOn: CivilDate
+  /** 7 for a stay at a Disney resort (rented DVC points are one), 3 for everyone else. */
+  daysBefore: number
+  /** What the days are counted back from: check-in, taken as the trip's first day, or the first park day. */
+  countedFrom: 'check_in' | 'first_park_day'
+  pass: 'multi_pass' | 'premier'
+}
+
+/**
+ * When Lightning Lane booking opens for this way of doing the trip, or null
+ * when it buys none. Disney opens it at 7 AM Eastern: for a guest of a
+ * Disney resort 7 days before check-in, for everyone else 3 days before the
+ * first ticket day, and both for the whole stay (checked 2026-12-27). With
+ * no days given, the trip's first day stands in for the first park day.
+ */
+export function lightningLaneWindow(trip: Pick<Trip, 'startDate'>, choices: TripVariant['choices'] | null, days: readonly TripDay[] = []): LightningLaneWindow | null {
+  if (!choices || choices.lightningLane === 'none') return null
+  const pass = choices.lightningLane
+  if (choices.lodging === 'disney_resort' || choices.lodging === 'dvc_rental') {
+    return { opensOn: addDays(trip.startDate, -LIGHTNING_LANE_RESORT_DAYS), daysBefore: LIGHTNING_LANE_RESORT_DAYS, countedFrom: 'check_in', pass }
+  }
+  const first = days.filter(isParkDay).reduce<CivilDate | null>((best, d) => (best === null ? d.date : minDate(best, d.date)), null)
+  return { opensOn: addDays(first ?? trip.startDate, -LIGHTNING_LANE_OTHER_DAYS), daysBefore: LIGHTNING_LANE_OTHER_DAYS, countedFrom: 'first_park_day', pass }
+}
+
+/** Where a to-do is done in Ballast: the parks page for the one about parks, else the trip's to-do list. */
+export function taskHref(task: Pick<TripTask, 'key' | 'tripId'>): string {
+  return task.key === SETTLE_PARKS_KEY ? `/trips/${task.tripId}/parks` : `/trips/${task.tripId}#to-do`
+}
 
 /**
  * The booking timeline (D22): what Disney and the rest open or ask for, and
  * when, for the way of doing it that is chosen. A date already gone is kept
  * as it is -- it shows as overdue, which is the truth -- never moved to
  * today. Without a way chosen yet, only what every trip needs is listed.
+ *
+ * A Lightning Lane ties the family to that park on that day, so while a day
+ * still needs a park the timeline asks for the parks to be settled a few
+ * days before booking opens. With no days given nothing is known to need one.
  */
 export function bookingTimeline(
   trip: Pick<Trip, 'startDate' | 'endDate'>,
   variant: Pick<TripVariant, 'choices'> | null,
   today: CivilDate,
+  days: readonly TripDay[] = [],
 ): GeneratedTask[] {
   const start = trip.startDate
   const before = (days: number) => addDays(start, -days)
@@ -310,9 +363,12 @@ export function bookingTimeline(
   if (!c || c.parkDays > 0) push('tickets', 'buy', 'Buy the park tickets', before(TICKETS_DAYS), 'tickets')
   if (c?.lodging === 'rental') push('rental_balance', 'pay', 'Pay the other half of the rental', before(RENTAL_BALANCE_DAYS), 'lodging')
   if (resort) push('resort_balance', 'pay', 'Pay the rest of the Disney resort room', before(RESORT_BALANCE_DAYS), 'lodging')
-  if (c && c.lightningLane !== 'none') {
-    const name = c.lightningLane === 'premier' ? 'Lightning Lane Premier Pass' : 'Lightning Lane Multi Pass'
-    push('lightning_lane', 'buy', `Buy ${name}`, before(resort ? LIGHTNING_LANE_RESORT_DAYS : LIGHTNING_LANE_OTHER_DAYS), 'lightning_lane')
+  const window = lightningLaneWindow(trip, c, days)
+  if (window) {
+    if (days.some(needsPark) && compareDates(start, today) >= 0) {
+      push(SETTLE_PARKS_KEY, 'do', 'Settle which park is which day, before Lightning Lane booking opens', addDays(window.opensOn, -SETTLE_PARKS_LEAD_DAYS), null)
+    }
+    push('lightning_lane', 'buy', `Buy ${LIGHTNING_LANE_PASS_NAMES[window.pass]}`, window.opensOn, 'lightning_lane')
   }
   push('memory_maker', 'buy', 'Buy Memory Maker', before(MEMORY_MAKER_DAYS), 'photos')
 
@@ -617,6 +673,8 @@ export interface DayView {
   /** The resort as a whole, to the nearest whole level, for a day whose own park has no figure. */
   resortLevel: number | null
   quietest: { park: TripPark; level: number } | null
+  /** The day's weather from the closest horizon that has it, saying which (blendWeather, D28); null while nothing is known for the date. */
+  weather: BlendedWeather | null
   reservations: TripReservation[]
 }
 
@@ -633,7 +691,7 @@ export function sortReservations(reservations: readonly TripReservation[]): Trip
 
 /**
  * Each date of the trip as the screen shows it: the park picked, how busy it
- * is, the quietest park that day, and what is booked. A day with no row yet
+ * is, the quietest park that day, the weather, and what is booked. A day with no row yet
  * (a trip made before days existed) still appears, empty.
  */
 export function dayPlan(
@@ -642,8 +700,10 @@ export function dayPlan(
   reservations: readonly TripReservation[],
   crowdLevels: readonly CrowdLevel[],
   busyness?: BusynessSources,
+  weather: readonly ParkWeather[] = [],
 ): DayView[] {
   const sources = busynessSources(crowdLevels, busyness)
+  const horizons = splitWeather(weather)
   const byDate = new Map(days.map((d) => [d.date, d]))
   const count = Math.max(0, compareDates(trip.endDate, trip.startDate))
   const out: DayView[] = []
@@ -665,6 +725,7 @@ export function dayPlan(
       level: own,
       resortLevel: whole === null ? null : Math.round(whole),
       quietest,
+      weather: blendWeather({ ...horizons, date }),
       reservations: sortReservations(reservations.filter((r) => r.date === date)),
     })
   }

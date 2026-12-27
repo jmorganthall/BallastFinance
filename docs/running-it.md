@@ -127,8 +127,8 @@ Watchtower is set up (below).
 With `docker-compose.ghcr.yml` (the published image) and a Watchtower on the box, the
 update notice gets an **Update now** button. It asks Watchtower to pull the new image
 and recreate the Ballast container (`POST /v1/update?image=ghcr.io/jmorganthall/ballastfinance`,
-so nothing else Watchtower watches is touched); the page says "Updating — back in a
-minute" and reloads itself when the new build answers.
+so nothing else Watchtower watches is touched); the page says when it is
+downloading and when it is restarting and reloads itself when the new build answers.
 
 1. Run Watchtower with `--http-api-update` and `WATCHTOWER_HTTP_API_TOKEN=<a long
    random string>`, and publish its port 8080 on the host. Turning the API on stops

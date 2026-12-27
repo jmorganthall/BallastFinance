@@ -1,11 +1,11 @@
 /**
- * When to go, against a real database (PRD §16 D25-D27): the school
+ * When to go, against a real database (PRD §16 D25-D26): the school
  * calendar is the household's own and another household sees none of it,
  * an import is safe to repeat and leaves typed days alone, the best weeks
  * for a trip respect a typed crowd level and a blackout, a calendar read
- * from a feed or by the reader waits to be kept, DVC listings are kept and
- * read back, and a pull that found nothing asks the reader only when told
- * to. No network: every fetch and the reader are fakes.
+ * from a feed waits to be kept, DVC listings are kept and
+ * read back, and a pull that found nothing says why. No network: every
+ * fetch is a fake.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -14,7 +14,6 @@ import { and, eq } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine, EngineError } from '@/server/engine'
-import type { readStructured } from '@/server/reader'
 import { type Traveler } from '@/domain'
 
 const url = process.env.DATABASE_URL
@@ -33,7 +32,6 @@ describeDb('when to go', () => {
     { name: 'Josh', band: 'adult', driver: false },
     { name: 'Ada', band: 'child', driver: false },
   ]
-  const readerEnv = { READER_API_KEY: 'k', READER_MODEL: 'test/model' }
 
   // In the order they were recorded: without it the rows come back in heap order, which other files' writes can change.
   const events = (kind: 'school_calendar_changed' | 'trip_changed') =>
@@ -115,7 +113,7 @@ describeDb('when to go', () => {
   it('"Read it" on a feed holds what the feed listed until it is kept, and keeps it with the feed as its source', async () => {
     const ics = ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'DTSTART;VALUE=DATE:20270405', 'DTEND;VALUE=DATE:20270406', 'SUMMARY:Teacher Institute', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
     const fake = (async () => new Response(ics)) as unknown as typeof fetch
-    expect(await engine.readSchoolCalendarSource(0, { fallbackToReader: false, fetchImpl: fake })).toEqual({ ok: true, count: 1 })
+    expect(await engine.readSchoolCalendarSource(0, { fetchImpl: fake })).toEqual({ ok: true, count: 1 })
     const pending = await engine.pendingSchoolCalendar()
     expect(pending).toMatchObject({ label: 'District', source: 'ical', sourceUrl: 'https://district.example/calendar.ics', schoolYear: null, items: [{ date: '2027-04-05', label: 'Teacher Institute' }], readOn: TODAY })
     expect((await engine.schoolDaysOff()).some((d) => d.date === '2027-04-05')).toBe(false)
@@ -127,45 +125,25 @@ describeDb('when to go', () => {
     await expect(engine.keepSchoolCalendar()).rejects.toThrow(/nothing waiting/)
   })
 
-  it('a feed that reads as nothing is nothing with a reason, and the reader is asked only when the action says so', async () => {
+  it('a feed that reads as nothing is nothing with a reason, and holds nothing', async () => {
     const login = (async () => new Response('<html>Sign in</html>')) as unknown as typeof fetch
-    let readerCalls = 0
-    const read = (async () => {
-      readerCalls += 1
-      return { ok: true as const, value: { schoolYear: '2026-27', daysOff: [{ date: '2027-05-28', label: 'Last day' }] }, model: 'test/model', sourceUrl: null, chars: 1 }
-    }) as unknown as typeof readStructured
-    expect(await engine.readSchoolCalendarSource(0, { fallbackToReader: false, fetchImpl: login, read, env: readerEnv })).toEqual({ ok: false, notes: ['District: nothing in the feed read as a day off.'] })
-    expect(readerCalls).toBe(0)
-    // Told to fall back but the reader is off: a plain notice, no call.
-    expect(await engine.readSchoolCalendarSource(0, { fallbackToReader: true, fetchImpl: login, read, env: {} })).toEqual({
-      ok: false,
-      notes: ['District: nothing in the feed read as a day off.', 'Add a reader key in the environment to read PDFs and pages.'],
-    })
-    expect(readerCalls).toBe(0)
-    expect(await engine.readSchoolCalendarSource(0, { fallbackToReader: true, fetchImpl: login, read, env: readerEnv })).toEqual({ ok: true, count: 1 })
-    expect(readerCalls).toBe(1)
-    expect(await engine.pendingSchoolCalendar()).toMatchObject({ source: 'read:test/model', items: [{ date: '2027-05-28', label: 'Last day' }] })
-    expect(await engine.keepSchoolCalendar()).toEqual({ added: 1, removed: 0, yearDays: 0 })
-    expect((await engine.schoolDaysOff()).find((d) => d.date === '2027-05-28')).toMatchObject({ source: 'read:test/model', sourceUrl: 'https://district.example/calendar.ics' })
+    expect(await engine.readSchoolCalendarSource(0, { fetchImpl: login })).toEqual({ ok: false, notes: ['District: nothing in the feed read as a day off.'] })
+    expect(await engine.pendingSchoolCalendar()).toBeNull()
   })
 
-  it('a PDF source has no parser: nothing without the fallback, the reader with it', async () => {
+  it('a PDF link saved before only feeds could be read is not fetched, and says to type the days', async () => {
     await engine.setSchoolCalendarSources([{ label: 'District PDF', url: 'https://district.example/calendar.pdf', kind: 'pdf' }])
     let fetched = 0
     const fake = (async () => {
       fetched += 1
       return new Response('x')
     }) as unknown as typeof fetch
-    const read = (async () => ({ ok: false as const, reason: "The reader's answer did not fit: daysOff.0.date: a real calendar date.", sourceUrl: null })) as unknown as typeof readStructured
-    expect(await engine.readSchoolCalendarSource(0, { fallbackToReader: false, fetchImpl: fake, read, env: readerEnv })).toEqual({
+    expect(await engine.readSchoolCalendarSource(0, { fetchImpl: fake })).toEqual({
       ok: false,
-      notes: ['District PDF: a PDF has no fixed shape, so only the reader can read it.'],
+      notes: ["District PDF: a PDF cannot be read. Type the days off, or link the district's calendar feed."],
     })
     expect(fetched).toBe(0)
-    const got = await engine.readSchoolCalendarSource(0, { fallbackToReader: true, fetchImpl: fake, read, env: readerEnv })
-    expect(got).toEqual({ ok: false, notes: ['District PDF: a PDF has no fixed shape, so only the reader can read it.', "The reader's answer did not fit: daysOff.0.date: a real calendar date."] })
-    expect(await engine.pendingSchoolCalendar()).toBeNull()
-    await expect(engine.readSchoolCalendarSource(3, { fallbackToReader: false })).rejects.toThrow(/No such calendar source/)
+    await expect(engine.readSchoolCalendarSource(3)).rejects.toThrow(/No such calendar source/)
   })
 
   it('the best weeks for a trip: a typed quiet level lifts a week, a blackout drops one, and the reasons say why', async () => {
@@ -220,7 +198,7 @@ describeDb('when to go', () => {
       { resort: 'Elsewhere', room: 'Studio', checkIn: '2027-08-01', nights: 3, points: 50, price: 950 },
     ])}</script>`
     const fake = (async () => new Response(page)) as unknown as typeof fetch
-    expect(await engine.checkDvcListings(tripId, { fallbackToReader: false, fetchImpl: fake })).toEqual({ ok: true, count: 2 })
+    expect(await engine.checkDvcListings(tripId, { fetchImpl: fake })).toEqual({ ok: true, count: 2 })
     const pending = await engine.pendingDvcPull()
     expect(pending).toMatchObject({ source: 'dvc_rental_store', label: 'DVC Rental Store', from: '2027-02-10', to: '2027-02-17', seenOn: TODAY })
     expect(pending!.listings).toHaveLength(2)
@@ -243,32 +221,13 @@ describeDb('when to go', () => {
     await expect(engine.recordDvcListings([{ resort: 'X', room: 'Y', checkIn: '2027-02-12', nights: 0, points: null, priceCents: null }], { source: 's', sourceUrl: 'https://x', seenOn: TODAY })).rejects.toThrow(/nights/)
   })
 
-  it('a broker page that reads as nothing asks the reader only with the fallback, and what it read is kept with "read:<model>"', async () => {
+  it('a broker page that reads as nothing is nothing with the reasons', async () => {
     const login = (async () => new Response('<html>Please sign in</html>')) as unknown as typeof fetch
-    let readerCalls = 0
-    const read = (async () => {
-      readerCalls += 1
-      return {
-        ok: true as const,
-        value: { listings: [{ resort: 'Riviera', room: 'Tower Studio', checkIn: '2027-02-13', nights: 2, points: 40, priceCents: 76000 }, { resort: 'Far', room: 'Studio', checkIn: '2027-09-01', nights: 2, points: 40, priceCents: 76000 }] },
-        model: 'test/model',
-        sourceUrl: null,
-        chars: 1,
-      }
-    }) as unknown as typeof readStructured
-    const nothing = await engine.checkDvcListings(tripId, { fallbackToReader: false, fetchImpl: login, read, env: readerEnv })
-    expect(nothing).toEqual({
+    expect(await engine.checkDvcListings(tripId, { fetchImpl: login })).toEqual({
       ok: false,
       notes: ['DVC Rental Store: Nothing on the page read as a list of DVC rooms.', 'DVC Rental Store confirmed reservations: Nothing on the page read as a list of DVC rooms.'],
     })
-    expect(readerCalls).toBe(0)
-    expect(await engine.checkDvcListings(tripId, { fallbackToReader: true, fetchImpl: login, read, env: {} })).toMatchObject({ ok: false, notes: expect.arrayContaining(['Add a reader key in the environment to read pages the app cannot.']) })
-    expect(readerCalls).toBe(0)
-    expect(await engine.checkDvcListings(tripId, { fallbackToReader: true, fetchImpl: login, read, env: readerEnv })).toEqual({ ok: true, count: 1 })
-    expect(readerCalls).toBe(1)
-    expect(await engine.pendingDvcPull()).toMatchObject({ source: 'read:test/model', listings: [{ resort: 'Riviera', checkIn: '2027-02-13' }] })
-    expect(await engine.keepDvcPull()).toBe(1)
-    expect((await engine.dvcListings('2027-02-13', '2027-02-13'))[0]).toMatchObject({ source: 'read:test/model', resort: 'Riviera' })
-    await expect(other.checkDvcListings(tripId, { fallbackToReader: false, fetchImpl: login })).rejects.toThrow(EngineError)
+    expect(await engine.pendingDvcPull()).toBeNull()
+    await expect(other.checkDvcListings(tripId, { fetchImpl: login })).rejects.toThrow(EngineError)
   })
 })

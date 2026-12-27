@@ -37,6 +37,7 @@ import {
   QUEUE_TIMES_ATTRIBUTION,
   WEATHER_HORIZON_WORDS,
   weekdayName,
+  type BlendedWeather,
   type CalendarCell,
   type CalendarMonth,
   type CalendarTripDay,
@@ -84,6 +85,22 @@ export function clockWords(time: string): string {
   const [h, m] = time.split(':').map(Number) as [number, number]
   const hour = h % 12 === 0 ? 12 : h % 12
   return `${hour}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
+}
+
+/** A day's high and low, its chance of rain when the horizon says, and which horizon it is with its age. A trip's day card says it too. */
+export function WeatherWords({ weather, today }: { weather: BlendedWeather | null; today: string }) {
+  if (!weather) return <span className="text-[var(--color-ink-soft)]">No weather for this date yet.</span>
+  return (
+    <>
+      <strong>
+        {weather.highF}° / {weather.lowF}°
+      </strong>
+      {weather.precipChance !== null ? `, ${weather.precipChance}% chance of rain` : ''}{' '}
+      <span className="text-[var(--color-ink-soft)]">
+        ({WEATHER_HORIZON_WORDS[weather.horizon]}, {dataAge(weather.fetchedOn, today)})
+      </span>
+    </>
+  )
 }
 
 /** The busy bar on a card-coloured track, so the scale's contrast holds on a tinted day, and its number. Find's date grid draws it too. */
@@ -213,19 +230,7 @@ export function ParkCalendar({
             </h4>
             <ul className="mt-1 space-y-1">
               <li>
-                {cell.weather ? (
-                  <>
-                    <strong>
-                      {cell.weather.highF}° / {cell.weather.lowF}°
-                    </strong>
-                    {cell.weather.precipChance !== null ? `, ${cell.weather.precipChance}% chance of rain` : ''}{' '}
-                    <span className="text-[var(--color-ink-soft)]">
-                      ({WEATHER_HORIZON_WORDS[cell.weather.horizon]}, {dataAge(cell.weather.fetchedOn, today)})
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-[var(--color-ink-soft)]">No weather for this date yet.</span>
-                )}
+                <WeatherWords weather={cell.weather} today={today} />
               </li>
               <li>
                 {cell.busyness ? (
