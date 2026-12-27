@@ -164,13 +164,18 @@ import {
   DEFAULT_TRANSFER_WEEKDAY,
   isWeekday,
   ledgerOf,
+  donePressesOf,
+  newestPressOn,
+  todoAccountIds,
+  todoKey,
+  type DoneEventRow,
+  type DonePress,
   commitOpenings,
   debtTopUps,
   householdView,
   type HouseholdView,
   onItsWayOf,
   type Ledger,
-  type RecordedEvent,
   type Weekday,
   findShortfalls,
   formatCents,
@@ -519,6 +524,16 @@ import {
   fetchThemeParksHours,
   HOURS_DAYS_AHEAD,
 } from '@/server/park-fetch'
+
+/** What a Done on This week did (D62). */
+export type TodoDoneResult =
+  | { status: 'recorded'; groupId: Id; newTodoKeys: string[] }
+  /**
+   * The page was out of date and nothing was recorded: `press` is the one made
+   * since (null when the to-do left the list some other way), `stillToDo`
+   * whether the to-do is still in the list.
+   */
+  | { status: 'already'; press: DonePress | null; stillToDo: boolean }
 
 /** One instruction recorded as asked and done at once (D35). */
 interface DoneInstructionInput {
@@ -2119,18 +2134,29 @@ export class Engine {
     return this.inSnapshot((tx) => this.ledgerFrom(tx))
   }
 
+  /** The household's events of these kinds as recorded, in no order, with who recorded each. */
+  private async recordedEvents(db: Conn, kinds: readonly (typeof LEDGER_EVENT_KINDS)[number][]): Promise<DoneEventRow[]> {
+    const rows = await db
+      .select({
+        id: events.id,
+        kind: events.kind,
+        on: events.occurredAt,
+        recordedAtMicros: sql<string>`(extract(epoch from ${events.recordedAt}) * 1000000)::bigint::text`,
+        actorUserId: events.actorUserId,
+        payload: events.payload,
+      })
+      .from(events)
+      .where(and(eq(events.householdId, this.householdId), inArray(events.kind, kinds)))
+    return rows.map((row) => ({
+      ...row,
+      on: row.on as CivilDate,
+      payload: (row.payload ?? {}) as Record<string, unknown>,
+    }))
+  }
+
   private async ledgerFrom(db: Conn): Promise<Ledger> {
     const [recorded, lineItems, debts] = await Promise.all([
-      db
-        .select({
-          id: events.id,
-          kind: events.kind,
-          on: events.occurredAt,
-          recordedAtMicros: sql<string>`(extract(epoch from ${events.recordedAt}) * 1000000)::bigint::text`,
-          payload: events.payload,
-        })
-        .from(events)
-        .where(and(eq(events.householdId, this.householdId), inArray(events.kind, LEDGER_EVENT_KINDS))),
+      this.recordedEvents(db, LEDGER_EVENT_KINDS),
       db
         .select({ id: lineItemsTable.id, reserveAccountId: lineItemsTable.reserveAccountId })
         .from(lineItemsTable)
@@ -2147,15 +2173,7 @@ export class Engine {
         .where(eq(debtsTable.householdId, this.householdId)),
     ])
     return ledgerOf({
-      events: recorded.map(
-        (row): RecordedEvent => ({
-          id: row.id,
-          kind: row.kind,
-          on: row.on as CivilDate,
-          recordedAtMicros: row.recordedAtMicros,
-          payload: (row.payload ?? {}) as Record<string, unknown>,
-        }),
-      ),
+      events: recorded,
       lineItems,
       debts: debts.map((d) => ({
         ...d,
@@ -2235,12 +2253,12 @@ export class Engine {
    * confirmation together, at the amount the person says the bank moves.
    * From then on the run-forward uses it.
    */
-  async confirmTransfer(input: { reserveAccountId: Id; perWeekCents: Cents }): Promise<void> {
+  async confirmTransfer(input: { reserveAccountId: Id; perWeekCents: Cents }): Promise<{ groupId: Id }> {
     const account = await this.assertCanWriteAccount(input.reserveAccountId)
     if (!Number.isInteger(input.perWeekCents) || input.perWeekCents < 0) {
       throw new EngineError('A weekly transfer is zero or more, in whole cents')
     }
-    await this.recordDoneInstruction({
+    return this.recordDoneInstruction({
       type: 'set_weekly_transfer',
       amountCents: input.perWeekCents,
       targetId: account.id,
@@ -2253,12 +2271,12 @@ export class Engine {
    * recorded as a catch-up move asked and done at once, which the next read
    * carries as money in the account until the next count (D34).
    */
-  async confirmMoveIn(input: { reserveAccountId: Id; amountCents: Cents }): Promise<void> {
+  async confirmMoveIn(input: { reserveAccountId: Id; amountCents: Cents }): Promise<{ groupId: Id }> {
     const account = await this.assertCanWriteAccount(input.reserveAccountId)
     if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
       throw new EngineError('A move is more than zero, in whole cents')
     }
-    await this.recordDoneInstruction({
+    return this.recordDoneInstruction({
       type: 'one_time_move',
       purpose: 'catch_up',
       amountCents: input.amountCents,
@@ -2279,7 +2297,7 @@ export class Engine {
     fromAccountId: Id
     toAccountId: Id
     amountCents: Cents
-  }): Promise<void> {
+  }): Promise<{ groupId: Id }> {
     if (input.fromAccountId === input.toAccountId) {
       throw new EngineError('A move between accounts needs two different accounts')
     }
@@ -2288,7 +2306,7 @@ export class Engine {
     if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
       throw new EngineError('A move is more than zero, in whole cents')
     }
-    await this.recordDoneInstructions([
+    return this.recordDoneInstructions([
       {
         type: 'one_time_move_out',
         amountCents: input.amountCents,
@@ -2307,13 +2325,18 @@ export class Engine {
     ])
   }
 
-  private async recordDoneInstruction(input: DoneInstructionInput): Promise<void> {
-    await this.recordDoneInstructions([input])
+  private async recordDoneInstruction(input: DoneInstructionInput): Promise<{ groupId: Id }> {
+    return this.recordDoneInstructions([input])
   }
 
-  /** Each instruction asked and done at once; several are recorded in one transaction. */
-  private async recordDoneInstructions(inputs: readonly DoneInstructionInput[]): Promise<void> {
+  /**
+   * Each instruction asked and done at once; several are recorded in one
+   * transaction. One press is one group (D62): every instruction it records
+   * carries the same `group_id`, which Done lately lists and Undo takes back.
+   */
+  private async recordDoneInstructions(inputs: readonly DoneInstructionInput[]): Promise<{ groupId: Id }> {
     const today = this.today()
+    const groupId = randomUUID()
     await this.db.transaction(async (tx) => {
       for (const input of inputs) {
         const instructionId = randomUUID()
@@ -2332,6 +2355,7 @@ export class Engine {
             ends_on: null,
             purpose: input.purpose ?? null,
             available_on: null,
+            group_id: groupId,
           },
         })
         await tx.insert(events).values({
@@ -2344,6 +2368,97 @@ export class Engine {
         })
       }
     })
+    return { groupId }
+  }
+
+  /**
+   * "Done" on a savings to-do (D62). The form names the to-do it was shown
+   * (`todoKey`) and the newest press on its accounts the page knew of. When
+   * the to-do has left the list, or a newer press has touched its accounts,
+   * the page was out of date: nothing is recorded and that press is named.
+   * Else the person's figure is recorded as that to-do's kind, and the to-dos
+   * the list did not have before come back. The lists before and after are
+   * read inside the recording transaction, one press at a time per household,
+   * so a double tap finds the first press already there.
+   */
+  async markTodoDone(input: { key: string; amountCents: Cents; seenPressId: Id | null }): Promise<TodoDoneResult> {
+    return this.onePressAtATime(async (engine) => {
+      const before = await engine.position()
+      const todo = before.todos.find((t) => todoKey(t) === input.key)
+      const newest = newestPressOn(await engine.donePresses(), todo ? todoAccountIds(todo) : input.key.split(':').slice(1))
+      const newer = newest && newest.groupId !== input.seenPressId ? newest : null
+      if (!todo || newer) return { status: 'already', press: newer, stillToDo: todo !== undefined }
+      const { groupId } =
+        todo.kind === 'set_transfer'
+          ? await engine.confirmTransfer({ reserveAccountId: todo.accountId, perWeekCents: input.amountCents })
+          : todo.kind === 'move_in'
+            ? await engine.confirmMoveIn({ reserveAccountId: todo.accountId, amountCents: input.amountCents })
+            : await engine.confirmMoveBetween({
+                fromAccountId: todo.fromAccountId,
+                toAccountId: todo.accountId,
+                amountCents: input.amountCents,
+              })
+      const had = new Set(before.todos.map(todoKey))
+      const after = await engine.position()
+      return { status: 'recorded', groupId, newTodoKeys: after.todos.map(todoKey).filter((k) => !had.has(k)) }
+    })
+  }
+
+  /** Run a Done or an Undo with no other from this household under way: a second one waits, then sees the first. */
+  private async onePressAtATime<T>(run: (engine: Engine) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'todo_done:' + this.householdId}))`)
+      return run(this.within(tx))
+    })
+  }
+
+  /** What was marked done on This week in the last week, newest first, with whether each can be undone (D62). */
+  async donePresses(): Promise<DonePress[]> {
+    const [rows, transferWeekday] = await Promise.all([
+      this.recordedEvents(this.db, ['instruction_issued', 'instruction_confirmed', 'event_undone', 'balance_confirmed']),
+      this.transferWeekday(),
+    ])
+    return donePressesOf({ rows, today: this.today(), transferWeekday })
+  }
+
+  /**
+   * Undo a press from Done lately (D62): an `event_undone` for each of its
+   * instructions, in one transaction, after which the ledger reads them as
+   * never recorded. Either spouse may undo, on any account they could have
+   * marked it done on; never once the next transfer day has come or an
+   * account it touched has been counted since.
+   */
+  async undoDone(groupId: Id): Promise<void> {
+    await this.onePressAtATime(async (engine) => {
+      const press = (await engine.donePresses()).find((p) => p.groupId === groupId)
+      if (!press) throw new EngineError('That is no longer in Done lately. It may already have been undone.')
+      if (!press.undoable) {
+        throw new EngineError(
+          'It can no longer be undone: the transfer day has come or the account has been counted since. Record what the bank shows instead.',
+        )
+      }
+      for (const accountId of press.accountIds) await engine.assertCanWriteAccount(accountId)
+      await engine.recordUndone(press)
+    })
+  }
+
+  /** An `event_undone` for each instruction a press recorded. */
+  private async recordUndone(press: DonePress): Promise<void> {
+    await this.db.insert(events).values(
+      press.lines.map((line) => ({
+        householdId: this.householdId,
+        kind: 'event_undone' as const,
+        occurredAt: this.today(),
+        actorUserId: this.actorUserId,
+        source: 'manual' as const,
+        payload: {
+          event_id: line.issuedEventId,
+          kind: 'instruction_issued',
+          instruction_id: line.instructionId,
+          group_id: press.groupId,
+        },
+      })),
+    )
   }
 
 
