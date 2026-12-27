@@ -53,6 +53,7 @@ import {
   trips as tripsTable,
   people as peopleTable,
   tripParkPriorities as tripParkPrioritiesTable,
+  tripStays as tripStaysTable,
   tripPeople as tripPeopleTable,
 } from '@/db/schema'
 import { createHash, randomUUID } from 'node:crypto'
@@ -426,6 +427,15 @@ import {
   planGaps,
   lockedPark,
   lightningLaneWindow,
+  bookedStays,
+  checkStays,
+  movedEnds,
+  parkDaysAsked,
+  resolveResort,
+  universalDays,
+  UNIVERSAL_PARKS,
+  type TripStay,
+  type TripStayInput,
   isThemePark,
   parkPrioritiesFrom,
   validateParkPriorities,
@@ -782,6 +792,8 @@ export interface TripPlanView {
   pendingDvcPull: DvcPull | null
   /** Which park, which day: the proposal beside the current choice (D32). */
   parkDayPlan: ParkDayPlan
+  /** The hotels booked, once the trip is locked in. */
+  stays: TripStay[]
 }
 
 /** Everything the trip screen shows: facts, plus each way's price tag from the derivation module. */
@@ -938,9 +950,9 @@ export class Engine {
     ])
     // A trip's own facts hang off the trip, and its lines off its ways of doing it.
     const tripIds = trips.map((t) => t.id)
-    const [variants, days, reservations, tasks, tripPeople, parkPriorities] =
+    const [variants, days, reservations, tasks, tripPeople, parkPriorities, stays] =
       tripIds.length === 0
-        ? [[], [], [], [], [], []]
+        ? [[], [], [], [], [], [], []]
         : await Promise.all([
             this.db.select().from(tripVariantsTable).where(inArray(tripVariantsTable.tripId, tripIds)),
             this.db.select().from(tripDaysTable).where(inArray(tripDaysTable.tripId, tripIds)),
@@ -948,6 +960,7 @@ export class Engine {
             this.db.select().from(tripTasksTable).where(inArray(tripTasksTable.tripId, tripIds)),
             this.db.select().from(tripPeopleTable).where(inArray(tripPeopleTable.tripId, tripIds)),
             this.db.select().from(tripParkPrioritiesTable).where(inArray(tripParkPrioritiesTable.tripId, tripIds)),
+            this.db.select().from(tripStaysTable).where(inArray(tripStaysTable.tripId, tripIds)),
           ])
     const variantIds = variants.map((v) => v.id)
     const lines =
@@ -970,6 +983,7 @@ export class Engine {
       people,
       trip_people: tripPeople,
       trip_park_priorities: parkPriorities,
+      trip_stays: stays,
       school_days_off: schoolDaysOff,
       school_year_days: schoolYearDays,
       lodging_quotes: lodgingQuotes,
@@ -4299,38 +4313,112 @@ export class Engine {
     tripId: Id,
     patch: Partial<{ name: string; startDate: CivilDate; endDate: CivilDate; travelers: readonly TripPersonPick[]; car: TripCarChoice; home: HomeLocation | null }>,
   ): Promise<void> {
+    await this.db.transaction(async (tx) => this.changeTrip(tx, tripId, patch, false))
+  }
+
+  /** The change itself, inside the caller's transaction. Only locking a trip in may move the dates of one already locked. */
+  private async changeTrip(tx: Conn, tripId: Id, patch: Parameters<Engine['updateTrip']>[1], lockingIn: boolean): Promise<void> {
+    const before = await this.tripForWrite(tx, tripId)
+    const { car: carChoice, travelers: picks, ...rest } = patch
+    const after: Trip = {
+      ...before,
+      ...rest,
+      car: carChoice ? tripCarFromChoice(carChoice, before.car) : before.car,
+      name: (patch.name ?? before.name).trim(),
+      travelers: picks ? await this.travelersFor(tx, picks) : before.travelers,
+    }
+    validateTripInputs(after)
+    if (!lockingIn && (after.startDate !== before.startDate || after.endDate !== before.endDate)) assertDatesOpen(before)
+    if (after.car?.source === 'vehicle') await this.vehicleFor(tx, after.car.vehicleId)
+    if (after.home) validateHomeLocation(after.home)
+    await tx
+      .update(tripsTable)
+      .set({
+        name: after.name,
+        startDate: after.startDate,
+        endDate: after.endDate,
+        ...tripCarColumns(after.car),
+        home: after.home,
+      })
+      .where(eq(tripsTable.id, tripId))
+    if (picks) await this.writeTripPeople(tx, tripId, after.travelers)
+    await this.recordTripChange(tx, { trip_id: tripId, before: tripEventShape(before), after: tripEventShape(after) })
+    await this.rebuildVariants(tx, after)
+    if (after.startDate !== before.startDate || after.endDate !== before.endDate) {
+      await this.applyDayCut(tx, after, true)
+      // Only a lock-in re-reads the ends: an ordinary change of dates keeps every remaining day as it was.
+      for (const { day, park } of lockingIn ? movedEnds(before, after, await this.daysOf(tx, tripId)) : []) {
+        await tx.update(tripDaysTable).set({ park }).where(eq(tripDaysTable.id, day.id))
+        await this.recordTripChange(tx, { trip_id: tripId, day_id: day.id, before: dayEventShape(day), after: dayEventShape({ ...day, park }) })
+      }
+      await this.followLightningLanes(tx, after)
+      await this.followLaidOutParkDays(tx, after)
+      await this.refreshTimeline(tx, after)
+    }
+  }
+
+  /**
+   * "This is what we're doing": the first and last day and the hotel for
+   * each night, said once and held. Said again on a locked trip it changes
+   * them. A trip already in Plans can be locked in, but its money is worked
+   * out for its dates, so those stay.
+   */
+  async lockInTrip(tripId: Id, input: { startDate: CivilDate; endDate: CivilDate; stays: readonly TripStayInput[] }): Promise<void> {
+    const today = this.today()
     await this.db.transaction(async (tx) => {
-      const before = await this.tripForWrite(tx, tripId)
-      const { car: carChoice, travelers: picks, ...rest } = patch
-      const after: Trip = {
-        ...before,
-        ...rest,
-        car: carChoice ? tripCarFromChoice(carChoice, before.car) : before.car,
-        name: (patch.name ?? before.name).trim(),
-        travelers: picks ? await this.travelersFor(tx, picks) : before.travelers,
+      const trip = await this.tripForPlanning(tx, tripId)
+      const dates = { startDate: input.startDate, endDate: input.endDate }
+      const stays = checkStays(dates, input.stays)
+      if (dates.startDate !== trip.startDate || dates.endDate !== trip.endDate) {
+        if (trip.packageId) throw new EngineError('This trip is in Plans, and its money is worked out for its dates, so the first and last day stay as they are. The hotels can still be changed.')
+        await this.changeTrip(tx, tripId, dates, true)
       }
-      validateTripInputs(after)
-      if (after.car?.source === 'vehicle') await this.vehicleFor(tx, after.car.vehicleId)
-      if (after.home) validateHomeLocation(after.home)
-      await tx
-        .update(tripsTable)
-        .set({
-          name: after.name,
-          startDate: after.startDate,
-          endDate: after.endDate,
-          ...tripCarColumns(after.car),
-          home: after.home,
-        })
-        .where(eq(tripsTable.id, tripId))
-      if (picks) await this.writeTripPeople(tx, tripId, after.travelers)
-      await this.recordTripChange(tx, { trip_id: tripId, before: tripEventShape(before), after: tripEventShape(after) })
-      await this.rebuildVariants(tx, after)
-      if (after.startDate !== before.startDate || after.endDate !== before.endDate) {
-        await this.applyDayCut(tx, after, true)
-        await this.followLightningLanes(tx, after)
-        await this.followLaidOutParkDays(tx, after)
-        await this.refreshTimeline(tx, after)
-      }
+      const shape = (rows: readonly TripStayInput[]) => rows.map((s) => ({ name: s.name, check_in: s.checkIn, check_out: s.checkOut }))
+      const before = shape(await this.staysOf(tx, tripId))
+      if (trip.lockedOn && JSON.stringify(before) === JSON.stringify(shape(stays))) return
+      await tx.delete(tripStaysTable).where(eq(tripStaysTable.tripId, tripId))
+      if (stays.length > 0) await tx.insert(tripStaysTable).values(stays.map((s) => ({ tripId, ...s })))
+      const lockedOn = trip.lockedOn ?? today
+      await tx.update(tripsTable).set({ lockedOn }).where(eq(tripsTable.id, tripId))
+      await this.recordTripChange(tx, { trip_id: tripId, before: { locked_on: trip.lockedOn, stays: before }, after: { locked_on: lockedOn, stays: shape(stays) } })
+      await this.refreshTimeline(tx, await this.tripInHousehold(tx, tripId), 'known')
+    })
+  }
+
+  /** "Open it up again": the dates can move once more. The hotels are kept, and count again when it is next locked in. */
+  async unlockTrip(tripId: Id): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const trip = await this.tripForPlanning(tx, tripId)
+      if (!trip.lockedOn) return
+      await tx.update(tripsTable).set({ lockedOn: null }).where(eq(tripsTable.id, tripId))
+      await this.recordTripChange(tx, { trip_id: tripId, before: { locked_on: trip.lockedOn }, after: { locked_on: null } })
+      await this.refreshTimeline(tx, await this.tripInHousehold(tx, tripId), 'known')
+    })
+  }
+
+  /** The hotels said for a trip, in date order, locked in or not: what the lock-in page starts from. */
+  async tripStays(tripId: Id): Promise<TripStay[]> {
+    await this.tripInHousehold(this.db, tripId)
+    return this.staysOf(this.db, tripId)
+  }
+
+  private async staysOf(tx: Conn, tripId: Id): Promise<TripStay[]> {
+    const [rows, catalogue] = await Promise.all([
+      tx.select().from(tripStaysTable).where(eq(tripStaysTable.tripId, tripId)).orderBy(tripStaysTable.checkIn),
+      this.resortCatalogue(),
+    ])
+    return rows.map((r) => ({ id: r.id, tripId: r.tripId, name: r.name, checkIn: r.checkIn, checkOut: r.checkOut, brand: resolveResort('typed', r.name, catalogue)?.brand ?? null }))
+  }
+
+  /** How many days the family wants in a Disney park; null takes the answer back. */
+  async setParkDaysWanted(tripId: Id, wanted: number | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const trip = await this.tripForPlanning(tx, tripId)
+      const days = (await this.daysOf(tx, tripId)).length
+      if (wanted !== null && (!Number.isInteger(wanted) || wanted < 0 || wanted > days)) throw new EngineError(`Park days is a whole number from 0 to ${days}, the days in the trip.`)
+      if (wanted === trip.parkDaysWanted) return
+      await tx.update(tripsTable).set({ parkDaysWanted: wanted }).where(eq(tripsTable.id, tripId))
+      await this.recordTripChange(tx, { trip_id: tripId, before: { park_days_wanted: trip.parkDaysWanted }, after: { park_days_wanted: wanted } })
     })
   }
 
@@ -4346,6 +4434,7 @@ export class Engine {
       const before = await this.tripForWrite(tx, tripId)
       const offset = compareDates(newStartDate, before.startDate)
       if (offset === 0) return
+      assertDatesOpen(before)
       const after: Trip = { ...before, startDate: newStartDate, endDate: addDays(before.endDate, offset) }
       validateTripInputs(after)
       // Move the rows first, then the trip, so the cut finds them in place.
@@ -4620,7 +4709,7 @@ export class Engine {
     if (!trip) return null
     const days = await this.listTripDays(tripId)
     if (!trip.retiredAt) await this.askToSettleParks(trip)
-    const [variants, reservations, tasks, referencePrices, drive, gas, maxDriveMinutes, blackoutDates, pendingPull] = await Promise.all([
+    const [variants, reservations, tasks, referencePrices, drive, gas, maxDriveMinutes, vehicle, blackoutDates, pendingPull] = await Promise.all([
       this.variantsWithLines(tripId),
       this.listReservations(tripId),
       this.listTasks(tripId),
@@ -4628,6 +4717,7 @@ export class Engine {
       this.driveEstimate(trip),
       this.gasPrice(),
       this.maxDriveMinutes(),
+      this.vehicleOfTrip(this.db, trip),
       this.blackoutDates(),
       this.pendingCrowdPull(),
     ])
@@ -4646,7 +4736,7 @@ export class Engine {
       variant && variant.choices.lodging !== 'rental'
         ? await this.wayLodgingFor(trip, { from: compareDates(today, from) < 0 ? today : from, to: compareDates(horizonEnd, to) > 0 ? horizonEnd : to })
         : null
-    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, lodgingFor, today }
+    const pricing = { trip, variant, lines: variant?.lines ?? [], referencePrices, drive, gasPrice: gas, maxDriveMinutes, vehicle, lodgingFor, today }
     // One read of the weather, so a day's card and the park plan can never disagree about it.
     const weather = await this.parkWeather({ from: trip.startDate, to: trip.endDate }, trip.destination)
     const parkDayPlan = planParkDays(await this.parkDayFacts(trip, days, busyness, weather))
@@ -4668,6 +4758,7 @@ export class Engine {
       dvcListings,
       pendingDvcPull,
       parkDayPlan,
+      stays: bookedStays(trip, await this.staysOf(this.db, tripId)),
     }
   }
 
@@ -4716,6 +4807,8 @@ export class Engine {
           notes: (patch.plan?.notes ?? before.plan.notes).trim(),
           ropeDrop: patch.plan?.ropeDrop ?? before.plan.ropeDrop,
           parkChosen: patch.plan?.parkChosen ?? before.plan.parkChosen,
+          // The plan's own rest day stands until the day is changed or handed back to the plan.
+          ...((patch.plan?.restPlanned ?? (before.plan.restPlanned && patch.park === undefined && patch.plan?.parkChosen === undefined)) ? { restPlanned: true } : {}),
         },
       }
       validateDayInputs(after)
@@ -4750,12 +4843,14 @@ export class Engine {
 
   private async parkDayFacts(trip: Trip, days: readonly TripDay[], busyness: BusynessSources, weather: readonly ParkWeather[]): Promise<ParkDayPlanInput> {
     const range = { from: trip.startDate, to: trip.endDate }
-    const [hours, priorities, reservations] = await Promise.all([
+    const [hours, priorities, reservations, stays, shape] = await Promise.all([
       this.parkHours(range, trip.destination),
       this.parkPriorities(trip.id),
       this.reservationsOf(this.db, trip.id),
+      this.staysOf(this.db, trip.id),
+      this.tripShape(),
     ])
-    return { days, busyness, weather, hours, today: this.today(), priorities, reservations }
+    return { days, busyness, weather, hours, today: this.today(), priorities, reservations, stays: bookedStays(trip, stays), parkDays: parkDaysAsked(trip, shape) }
   }
 
   /**
@@ -4774,8 +4869,8 @@ export class Engine {
       this.parkWeather(range, trip.destination),
     ])
     const facts = await this.parkDayFacts(trip, days, busyness, weather)
-    const { today, priorities = await this.parkPriorities(tripId), reservations = [] } = facts
-    const window = lightningLaneWindow(trip, planningVariant(trip, variants)?.choices ?? null, days)
+    const { today, priorities = await this.parkPriorities(tripId), reservations = [], stays = [] } = facts
+    const window = lightningLaneWindow(trip, planningVariant(trip, variants)?.choices ?? null, days, stays)
     return {
       trip,
       comparison: compareParkDays(facts),
@@ -4785,6 +4880,9 @@ export class Engine {
       window,
       status: settleStatus({ days, reservations, priorities, window, today }),
       gaps: planGaps(facts),
+      stays: [...stays],
+      parkDays: facts.parkDays ?? null,
+      universal: universalDays(days, stays, busyness),
     }
   }
 
@@ -4826,7 +4924,7 @@ export class Engine {
       throw new EngineError('The plan changed since this page was drawn. Have another look before using it.')
     }
     const changes = parkDayPlanDiff(await this.listTripDays(tripId), plan.assignments)
-    for (const c of changes) await this.updateTripDay(tripId, c.dayId, { park: c.to, plan: { parkChosen: false } })
+    for (const c of changes) await this.updateTripDay(tripId, c.dayId, { park: c.to, plan: { parkChosen: false, restPlanned: c.to === 'rest' } })
     return changes.length + (await this.db.transaction(async (tx) => this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId))))
   }
 
@@ -7105,7 +7203,7 @@ export class Engine {
     const variants = (await tx.select().from(tripVariantsTable).where(eq(tripVariantsTable.tripId, trip.id))).map(toVariant)
     const variant = planningVariant(trip, variants)
     const lines = variant ? await this.linesOf(tx, variant.id) : []
-    const generated = bookingTimeline(trip, variant, this.today(), await this.daysOf(tx, trip.id))
+    const generated = bookingTimeline(trip, variant, this.today(), await this.daysOf(tx, trip.id), bookedStays(trip, await this.staysOf(tx, trip.id)))
     const merge = mergeTimeline(generated, await this.tasksOf(tx, trip.id))
     if (scope !== 'all') merge.add = merge.add.filter((g) => scope === 'settle' && g.key === SETTLE_PARKS_KEY)
     // A generated to-do points at the part it books or pays for, when the way has one.
@@ -8235,7 +8333,14 @@ function toTrip(r: typeof tripsTable.$inferSelect, travelers: TripTraveler[]): T
     sentOn: (r.sentOn as CivilDate | null) ?? null,
     createdAt: r.createdAt as CivilDate,
     retiredAt: (r.retiredAt as CivilDate | null) ?? null,
+    lockedOn: r.lockedOn,
+    parkDaysWanted: r.parkDaysWanted,
   }
+}
+
+/** A trip locked in keeps its dates until it is opened up again. */
+function assertDatesOpen(trip: Trip): void {
+  if (trip.lockedOn) throw new EngineError('This trip is locked in, so its dates stay as they are. Change them under "Change what we decided" on the trip.')
 }
 
 /** The trip's car from its typed columns (D67). The table's checks make these the only shapes. */
@@ -8309,7 +8414,7 @@ function toTripDay(r: typeof tripDaysTable.$inferSelect): TripDay {
     tripId: r.tripId,
     date: r.date as CivilDate,
     park: r.park,
-    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true },
+    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.restPlanned === true ? { restPlanned: true } : {}) },
     sort: r.sort,
   }
 }

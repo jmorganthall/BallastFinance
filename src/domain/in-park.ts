@@ -164,7 +164,7 @@ export interface InParkView {
 }
 
 /** The trip is on: today at the park is one of its days, and it has not been put away. */
-export function tripIsOn(trip: Pick<Trip, 'startDate' | 'endDate' | 'packageId' | 'retiredAt' | 'destination'>, now: Date): boolean {
+export function tripIsOn(trip: Pick<Trip, 'startDate' | 'endDate' | 'packageId' | 'retiredAt' | 'lockedOn' | 'destination'>, now: Date): boolean {
   if (tripStage(trip) === 'put_away') return false
   const today = todayIn(DESTINATIONS[trip.destination].timezone, now)
   return compareDates(trip.startDate, today) <= 0 && compareDates(today, trip.endDate) <= 0

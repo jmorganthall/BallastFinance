@@ -53,16 +53,16 @@ export const CANT_GO: CSSProperties = { background: 'repeating-linear-gradient(1
 /** A day with no school (D48, D59): the cell's background. Find's date grid reads it the same way. */
 export const NO_SCHOOL: CSSProperties = { background: 'var(--color-noschool)' }
 
-const STAGE_WORDS: Record<CalendarTripDay['stage'], string> = { plan: 'a plan now', working: 'working it out' }
+const STAGE_WORDS: Record<CalendarTripDay['stage'], string> = { plan: 'a plan now', locked: 'locked in', working: 'working it out' }
 
-/** A trip's band on one day (D54): solid for a plan, striped with an outline while being worked out; rounded where it starts and ends. */
+/** A trip's band on one day (D54): solid for a plan or a trip locked in, striped with an outline while being worked out; rounded where it starts and ends. */
 function TripBand({ trip, row }: { trip: CalendarTripDay; row: number }) {
   const edge = '1px solid var(--color-accent)'
   const style: CSSProperties = {
     top: `${2 + row * 10}px`,
     left: trip.starts ? '3px' : '-1px',
     right: trip.ends ? '3px' : '-1px',
-    ...(trip.stage === 'plan'
+    ...(trip.stage !== 'working'
       ? { background: 'var(--color-accent)' }
       : {
           background: 'repeating-linear-gradient(135deg, var(--color-accent) 0 2px, transparent 2px 5px)',
@@ -330,9 +330,10 @@ export function ParkCalendar({
   )
 }
 
-/** A trip on the year strip (D54): solid for a plan, dashes while being worked out. */
+/** A trip on the year strip (D54): solid for a plan or a trip locked in, dashes while being worked out. */
 const STRIP_TRIP: Record<CalendarTripDay['stage'], CSSProperties> = {
   plan: { background: 'var(--color-accent)' },
+  locked: { background: 'var(--color-accent)' },
   working: { background: 'repeating-linear-gradient(90deg, var(--color-accent) 0 2px, transparent 2px 4px)' },
 }
 

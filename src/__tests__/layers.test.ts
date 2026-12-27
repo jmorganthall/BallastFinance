@@ -95,6 +95,7 @@ const HOUSEHOLD_FACT_TABLES = [
   'tripsTable',
   'tripPeopleTable',
   'tripParkPrioritiesTable',
+  'tripStaysTable',
   'tripVariantsTable',
   'tripLinesTable',
   'tripDaysTable',

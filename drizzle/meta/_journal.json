@@ -281,6 +281,13 @@
       "when": 1798334284187,
       "tag": "0039_park_priorities",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798334344187,
+      "tag": "0040_lock_in_trip",
+      "breakpoints": true
     }
   ]
 }

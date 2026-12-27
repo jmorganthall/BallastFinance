@@ -42,6 +42,7 @@ import {
   sendToPlansAction,
   toggleTaskAction,
   typeCrowdLevelAction,
+  unlockTripAction,
   updateReservationAction,
   updateTaskAction,
   updateTripAction,
@@ -88,6 +89,12 @@ import {
   TRIP_PARKS,
   tripNights,
   weekdayName,
+  tripStayWords,
+  nightsWithoutAStay,
+  settledDays,
+  UNIVERSAL_PARKS,
+  type TripStay,
+  type Trip,
   addDays,
   type Busyness,
   type DayView,
@@ -177,6 +184,8 @@ export default async function TripPage({
   const heads = headCount(trip.travelers)
   const nights = tripNights(trip)
   const editable = !trip.packageId && !trip.retiredAt
+  // Locked in, the dates move only from the lock-in page.
+  const datesOpen = editable && !trip.lockedOn
   const planning = !trip.retiredAt
   const chosen = view.variants.find((v) => v.id === trip.chosenVariantId) ?? null
   const followed = plan.variant
@@ -234,6 +243,8 @@ export default async function TripPage({
       ) : saved ? (
         <p className="mb-4 rounded-xl bg-[var(--color-ahead-soft)] p-3 text-sm text-[var(--color-ahead)]">Saved.</p>
       ) : null}
+
+      {planning ? <DecidedCard trip={trip} stays={plan.stays} days={settledDays(plan.days, today)} /> : null}
 
       <div className="grid items-start gap-x-4 xl:grid-cols-2">
         {trip.packageId ? (
@@ -406,16 +417,23 @@ export default async function TripPage({
                   What to call it
                   <input name="name" required defaultValue={trip.name} className={input} />
                 </label>
-                <div className="grid grid-cols-2 gap-4">
-                  <label className="block text-sm font-medium">
-                    First day
-                    <input name="start_date" type="date" required defaultValue={trip.startDate} className={input} />
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Last day
-                    <input name="end_date" type="date" required defaultValue={trip.endDate} className={input} />
-                  </label>
-                </div>
+                {datesOpen ? (
+                  <div className="grid grid-cols-2 gap-4">
+                    <label className="block text-sm font-medium">
+                      First day
+                      <input name="start_date" type="date" required defaultValue={trip.startDate} className={input} />
+                    </label>
+                    <label className="block text-sm font-medium">
+                      Last day
+                      <input name="end_date" type="date" required defaultValue={trip.endDate} className={input} />
+                    </label>
+                  </div>
+                ) : (
+                  <>
+                    <input type="hidden" name="start_date" value={trip.startDate} />
+                    <input type="hidden" name="end_date" value={trip.endDate} />
+                  </>
+                )}
                 <TravelerFields initial={trip.travelers} people={peopleToPick(people)} />
                 <CarFields options={view.carOptions} {...tripCarFormValues(trip.car)} />
                 <p className="text-xs text-[var(--color-ink-soft)]">
@@ -450,6 +468,7 @@ export default async function TripPage({
         <Section
           id="when"
           wide
+          folded={trip.lockedOn !== null && !monthParam && !dayParam && !refreshed}
           title="When"
           headline={
             currentWeek?.crowd.average !== null && currentWeek?.crowd.average !== undefined
@@ -476,7 +495,7 @@ export default async function TripPage({
               </form>
             }
           >
-            {tappedDay && editable ? (
+            {tappedDay && datesOpen ? (
               <form action={useDatesAction} className="flex items-center gap-2">
                 <input type="hidden" name="trip_id" value={trip.id} />
                 <input type="hidden" name="start_date" value={tappedDay} />
@@ -516,7 +535,7 @@ export default async function TripPage({
                   </div>
                   <div className="shrink-0 text-right">
                     <Money cents={c.priceCents} className="block text-sm" />
-                    {editable && !c.current ? (
+                    {datesOpen && !c.current ? (
                       <form action={useDatesAction} className="mt-1">
                         <input type="hidden" name="trip_id" value={trip.id} />
                         <input type="hidden" name="start_date" value={c.startDate} />
@@ -585,7 +604,7 @@ export default async function TripPage({
                       {w.blackouts.length > 0 ? <Pill tone="behind">{w.blackouts.join(', ')}</Pill> : <span className="text-[var(--color-ink-soft)]">—</span>}
                     </td>
                     <td className="py-2 align-top">
-                      {editable && !w.current && !w.past ? (
+                      {datesOpen && !w.current && !w.past ? (
                         <form action={useWeekAction}>
                           <input type="hidden" name="trip_id" value={trip.id} />
                           <input type="hidden" name="start_date" value={w.startDate} />
@@ -1103,10 +1122,60 @@ export default async function TripPage({
   )
 }
 
-/** A section of the trip that folds up on a phone with its headline still showing. */
-function Section({ id, title, headline, wide, children }: { id: string; title: string; headline: string; wide?: boolean; children: ReactNode }) {
+/** The one decision at the top: lock the trip in, or, once it is, what was decided and the way on to the days. */
+function DecidedCard({ trip, stays, days }: { trip: Trip; stays: TripStay[]; days: { settled: number; ahead: number } }) {
+  if (!trip.lockedOn) {
+    return (
+      <Card className="mb-4 bg-[var(--color-accent-soft)]">
+        <h2 className="text-lg font-semibold">Is this the trip you&apos;re taking?</h2>
+        <p className="mt-1 text-sm">Lock in the dates and hotels, then choose what each day is for.</p>
+        <Link href={`/trips/${trip.id}/lock`} className={`${primaryButton} mt-4 flex min-h-11 items-center justify-center`}>
+          Yes, lock it in
+        </Link>
+      </Card>
+    )
+  }
+  const open = nightsWithoutAStay(trip, stays)
   return (
-    <details id={id} open className={`mb-4 rounded-2xl border border-[var(--color-line)] bg-[var(--color-card)] ${wide ? 'xl:col-span-2' : ''}`}>
+    <Card className="mb-4 bg-[var(--color-ahead-soft)]">
+      <div className="flex items-start justify-between gap-4">
+        <h2 className="text-lg font-semibold">This is what we&apos;re doing</h2>
+        <Pill tone="ahead">Locked in</Pill>
+      </div>
+      <ul className="mt-2 space-y-1 text-sm">
+        {stays.map((s) => (
+          <li key={s.id}>
+            <span className="font-medium">{s.name}</span> <span className="text-[var(--color-ink-soft)]">· {tripStayWords(s)}</span>
+          </li>
+        ))}
+      </ul>
+      {open.length > 0 ? (
+        <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
+          No hotel yet for {open.length === 1 ? 'the night of' : 'the nights of'} {open.map(shortDate).join(', ')}.
+        </p>
+      ) : null}
+      <Link href={`/trips/${trip.id}/parks`} className={`${primaryButton} mt-4 flex min-h-11 items-center justify-center`}>
+        {days.settled === days.ahead ? 'See the plan for each day' : `Plan each day (${days.settled} of ${days.ahead} decided)`}
+      </Link>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4">
+        <Link href={`/trips/${trip.id}/lock`} className="flex min-h-11 items-center text-sm text-[var(--color-accent)] underline underline-offset-4">
+          Change what we decided
+        </Link>
+        <form action={unlockTripAction}>
+          <input type="hidden" name="trip_id" value={trip.id} />
+          <button type="submit" className="min-h-11 text-sm text-[var(--color-accent)] underline underline-offset-4">
+            Open it up again
+          </button>
+        </form>
+      </div>
+    </Card>
+  )
+}
+
+/** A section of the trip that folds up on a phone with its headline still showing. */
+function Section({ id, title, headline, wide, folded, children }: { id: string; title: string; headline: string; wide?: boolean; folded?: boolean; children: ReactNode }) {
+  return (
+    <details id={id} open={!folded} className={`mb-4 rounded-2xl border border-[var(--color-line)] bg-[var(--color-card)] ${wide ? 'xl:col-span-2' : ''}`}>
       <summary className="cursor-pointer list-none p-4 [&::-webkit-details-marker]:hidden">
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="text-lg font-semibold">{title}</h2>
@@ -1275,7 +1344,7 @@ function BusyChip({ level }: { level: number | null }) {
  * was shown so the engine can refuse anything stale.
  */
 function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId: string; editable: boolean }) {
-  const changes = plan.assignments.filter((a) => a.current !== a.park)
+  const changes = plan.assignments.filter((a) => a.changes)
   const missing = [
     plan.missing.busyness.length > 0
       ? `How busy is unknown for ${plan.missing.busyness.length === plan.assignments.length ? 'these days' : `${plan.missing.busyness.length} of these days`}; the plan uses the middle of the scale there.`
@@ -1302,7 +1371,7 @@ function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId
                 {weekdayName(a.date).slice(0, 3)} {shortDate(a.date)}
               </span>
               <span className="min-w-0 flex-1">
-                <BusyChip level={a.busyness} /> <Hint detail={`Fit ${a.score}: lower is a better fit`}>{PARK_LABELS[a.park]}</Hint>
+                <BusyChip level={a.busyness} /> {a.score === null ? PARK_LABELS[a.park] : <Hint detail={`Fit ${a.score}: lower is a better fit`}>{PARK_LABELS[a.park]}</Hint>}
                 {a.current !== a.park ? <span className="text-xs text-[var(--color-ink-soft)]"> (now {PARK_LABELS[a.current].toLowerCase()})</span> : null}
                 <span className="block text-xs text-[var(--color-ink-soft)]">{a.reasons.join(', ')}</span>
               </span>
@@ -1352,7 +1421,7 @@ function ParkDayPlanCard({ plan, tripId, editable }: { plan: ParkDayPlan; tripId
 
 function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tripId: string; today: string; editable: boolean; proposal: ParkDayAssignment | null }) {
   const inPark = THEME_PARKS.includes(day.park)
-  const levelPark = inPark ? day.park : 'other'
+  const levelPark = inPark || UNIVERSAL_PARKS.includes(day.park) ? day.park : 'other'
   const held = lockedPark(day, day.reservations) !== null
   const yourPick = !held && day.day?.plan.parkChosen === true
   return (

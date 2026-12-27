@@ -45,7 +45,7 @@
 
 import { addDays, compareDates, todayIn, type CivilDate } from './dates'
 import type { TripDestination, TripStage } from './trip'
-import { pickLevel, THEME_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark } from './trip-plan'
+import { pickLevel, THEME_PARKS, UNIVERSAL_PARKS, TripPlanError, parkFromText, type BlackoutRange, type CrowdLevel, type TripPark } from './trip-plan'
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
 import { stayWords, type DayPrice } from './night-cost'
@@ -151,7 +151,7 @@ export const OPEN_METEO_SOURCE = 'open_meteo'
 export const THEMEPARKS_SOURCE = 'themeparks_wiki'
 
 /** The park names Queue-Times uses, as its list gave them on 2026-12-27. The names first shipped were guesses, and no park ever matched. */
-export const QUEUE_TIMES_PARKS: Record<Exclude<TripPark, 'water_park' | 'other' | 'rest' | 'travel'>, string> = {
+export const QUEUE_TIMES_PARKS: Record<'magic_kingdom' | 'epcot' | 'hollywood_studios' | 'animal_kingdom', string> = {
   magic_kingdom: 'Disney Magic Kingdom',
   epcot: 'Epcot',
   hollywood_studios: 'Disney Hollywood Studios',
@@ -422,7 +422,8 @@ export function busynessFor(input: { date: CivilDate; park: TripPark } & Busynes
     }
     return null
   }
-  if (THEME_PARKS.includes(park)) return own(park)
+  // A Universal park never falls back to Disney's levels. Queue-Times has crowd predictions switched off for them (checked 2026-12-27), so only a typed level says anything.
+  if (THEME_PARKS.includes(park) || UNIVERSAL_PARKS.includes(park)) return own(park)
   return tiers[0]!('other') ?? tiers[1]!('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? tiers[3]!('other')
 }
 
@@ -457,6 +458,9 @@ export interface CalendarCell {
   price: DayPrice | null
 }
 
+/** On a day two trips share, the more settled one is drawn first. */
+const STAGE_ORDER: Record<Exclude<TripStage, 'put_away'>, number> = { plan: 0, locked: 1, working: 2 }
+
 /** A trip as the calendar draws it (D54): its days and its stage, a put-away trip left out by the caller. */
 export interface CalendarTrip {
   id: string
@@ -478,7 +482,7 @@ export interface CalendarTripDay {
 function tripsOn(trips: readonly CalendarTrip[], date: CivilDate): CalendarTripDay[] {
   return trips
     .filter((t) => compareDates(t.startDate, date) <= 0 && compareDates(date, t.endDate) <= 0)
-    .sort((a, b) => (a.stage === b.stage ? 0 : a.stage === 'plan' ? -1 : 1) || compareDates(a.startDate, b.startDate) || a.name.localeCompare(b.name))
+    .sort((a, b) => STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || compareDates(a.startDate, b.startDate) || a.name.localeCompare(b.name))
     .map((t) => ({ id: t.id, name: t.name, stage: t.stage, starts: t.startDate === date, ends: t.endDate === date }))
 }
 

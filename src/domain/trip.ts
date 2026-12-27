@@ -229,14 +229,19 @@ export interface Trip {
   sentOn: CivilDate | null
   createdAt: CivilDate
   retiredAt: CivilDate | null
+  /** The day the family said "this is what we're doing"; null while the dates are still being chosen. */
+  lockedOn: CivilDate | null
+  /** How many days they want in a Disney park; null until somebody says. */
+  parkDaysWanted: number | null
 }
 
-/** Where a trip stands (D54): being worked out, a plan (sent to Plans), or put away. The trip's own facts say it; nothing is stored. */
-export type TripStage = 'working' | 'plan' | 'put_away'
+/** Where a trip stands (D54): being worked out, locked in (its dates decided), a plan (sent to Plans), or put away. The trip's own facts say it; nothing is stored. */
+export type TripStage = 'working' | 'locked' | 'plan' | 'put_away'
 
-export function tripStage(trip: Pick<Trip, 'packageId' | 'retiredAt'>): TripStage {
+export function tripStage(trip: Pick<Trip, 'packageId' | 'retiredAt' | 'lockedOn'>): TripStage {
   if (trip.retiredAt) return 'put_away'
-  return trip.packageId ? 'plan' : 'working'
+  if (trip.packageId) return 'plan'
+  return trip.lockedOn ? 'locked' : 'working'
 }
 
 export type TravelChoice = 'drive' | 'fly'
@@ -674,8 +679,8 @@ export interface DefaultLinesContext {
   drive?: DriveEstimate | null
   gasPrice?: GasPrice | null
   maxDriveMinutes?: number
-  /** The vehicle the trip drives, when it drives one of the household's (D67). */
-  vehicle?: TripVehicle | null
+  /** The vehicle the trip drives, null when it drives none of the household's (D67). Never left out: a trip that names one cannot be priced without it. */
+  vehicle: TripVehicle | null
   /** Ballast's own figures for the resort nights on these dates (D71, proposed); none leaves the room for a person to type. */
   lodging?: WayLodging | null
   today: CivilDate
@@ -734,7 +739,7 @@ export function defaultLines(trip: Trip, variant: Pick<TripVariant, 'choices'>, 
 
   // Getting there.
   if (choices.travel === 'drive') {
-    const economy = tripFuelEconomy(trip.car, context.vehicle ?? null)
+    const economy = tripFuelEconomy(trip.car, context.vehicle)
     if (drive && gas && economy.state === 'known') {
       const mpgNote =
         economy.basis === 'typed' ? `${economy.mpg} mpg` : `${economy.mpg} mpg ${economy.basis} (${economy.vehicleName})`

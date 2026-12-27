@@ -62,6 +62,8 @@ const trip: Trip = {
   sentOn: null,
   createdAt: TODAY,
   retiredAt: null,
+  lockedOn: null,
+  parkDaysWanted: null,
 }
 
 const choices = (over: Partial<VariantChoices> = {}): VariantChoices => ({
@@ -81,7 +83,7 @@ const variant = (over: Partial<VariantChoices> = {}): TripVariant => ({
   createdAt: TODAY,
 })
 
-const build = (over: Partial<VariantChoices> = {}, extra: Parameters<typeof defaultLines>[2] = { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY }) =>
+const build = (over: Partial<VariantChoices> = {}, extra: Parameters<typeof defaultLines>[2] = { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY }) =>
   defaultLines(trip, variant(over), extra)
 
 const byLabel = (lines: readonly DefaultLine[], label: string) => {
@@ -212,6 +214,7 @@ describe('the default parts', () => {
   it('prices the fuel from the drive and the gas price, and adds a hotel on the way for a long drive', () => {
     const lines = build({}, {
       referencePrices: DEFAULT_REFERENCE_PRICES,
+      vehicle: null,
       today: TODAY,
       drive: { miles: 1_102, minutes: 1_000, fetchedOn: '2026-09-20' },
       gasPrice: { centsPerGallon: 305, observationDate: '2026-09-21' },
@@ -224,6 +227,7 @@ describe('the default parts', () => {
   it('drives with no car cannot price fuel, and a short drive has no hotel', () => {
     const lines = defaultLines({ ...trip, car: null }, variant(), {
       referencePrices: DEFAULT_REFERENCE_PRICES,
+      vehicle: null,
       today: TODAY,
       drive: { miles: 200, minutes: 300, fetchedOn: TODAY },
       gasPrice: { centsPerGallon: 305, observationDate: TODAY },
@@ -243,7 +247,7 @@ describe('the default parts', () => {
 
   it('five people need two cars from the airport', () => {
     const bigger = { ...trip, travelers: [...trip.travelers, { personId: 'p-cy', name: 'Cy', band: 'child' as const, driver: false }] }
-    const lines = defaultLines(bigger, variant({ travel: 'fly' }), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const lines = defaultLines(bigger, variant({ travel: 'fly' }), { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY })
     expect(byLabel(lines, 'Airport rides, each way').quantity).toBe(4)
   })
 
@@ -255,6 +259,7 @@ describe('the default parts', () => {
 
     const soon = defaultLines({ ...trip, startDate: '2026-10-20', endDate: '2026-10-24' }, variant({ lodging: 'dvc_rental', parkDays: 3 }), {
       referencePrices: DEFAULT_REFERENCE_PRICES,
+      vehicle: null,
       today: TODAY,
     })
     // A month before is already gone, so it is due tomorrow: the plan funds it from its first week.
@@ -312,7 +317,7 @@ describe('the default parts', () => {
   })
 
   it('refuses a usual figure it needs but cannot find', () => {
-    expect(() => build({}, { referencePrices: [], today: TODAY })).toThrow(TripDataError)
+    expect(() => build({}, { referencePrices: [], vehicle: null, today: TODAY })).toThrow(TripDataError)
   })
 })
 
@@ -343,7 +348,7 @@ describe('a count the person set (D69, proposed)', () => {
           ? { ...l, unitAmountCents: 28_000, source: 'typed' as const }
           : l,
     )
-    const longer = defaultLines({ ...trip, endDate: '2027-06-20' }, variant(), { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY })
+    const longer = defaultLines({ ...trip, endDate: '2027-06-20' }, variant(), { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY })
     const kept = keepTypedLines(existing, longer)
     expect(byLabel(kept, 'Park tickets, adults')).toMatchObject({ unitAmountCents: 154_558, quantity: 1, quantityTyped: true })
     const room = byLabel(kept, 'Disney resort room, per night')
@@ -411,7 +416,7 @@ describe('the handoff to Plans', () => {
 
   it('a cushion due date that has passed is due tomorrow', () => {
     const past = { ...trip, startDate: '2026-09-20', endDate: '2026-09-24' }
-    const lines = withIds(defaultLines(past, variant({ parkDays: 2 }), { referencePrices: DEFAULT_REFERENCE_PRICES, today: '2026-09-01' }))
+    const lines = withIds(defaultLines(past, variant({ parkDays: 2 }), { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: '2026-09-01' }))
     const intake = toIntake({ trip: past, variant: variant(), lines, referencePrices: DEFAULT_REFERENCE_PRICES, defaultAccountId: 'acct-trip', today: TODAY })
     expect(intake.line_items.find((i) => i.label === 'Cushion')?.due_date).toBe('2026-09-26')
   })
@@ -503,10 +508,12 @@ describe('validation', () => {
 
 describe("a trip's stage", () => {
   it('working it out until it is a plan; put away over both (D54)', () => {
-    const trip = { packageId: null, retiredAt: null }
+    const trip = { packageId: null, retiredAt: null, lockedOn: null }
     expect(tripStage(trip)).toBe('working')
     expect(tripStage({ ...trip, packageId: 'p1' })).toBe('plan')
-    expect(tripStage({ packageId: 'p1', retiredAt: '2026-10-01' })).toBe('put_away')
+    expect(tripStage({ ...trip, lockedOn: '2026-10-01' })).toBe('locked')
+    expect(tripStage({ ...trip, lockedOn: '2026-10-01', packageId: 'p1' })).toBe('plan')
+    expect(tripStage({ packageId: 'p1', lockedOn: null, retiredAt: '2026-10-01' })).toBe('put_away')
     expect(tripStage({ ...trip, retiredAt: '2026-10-01' })).toBe('put_away')
   })
 })
@@ -531,13 +538,13 @@ describe("a resort way's nights from Ballast's own figures (D71, proposed)", () 
   it('prices the room from the ladder, rounded up a night, and says how sure', () => {
     const lodging = wayLodging({ window, grid: grid(), stayWords: 'a value resort', dvcResortId: null, points: null })
     // Six nights: one at $250.01, five at $200 = $1,250.01 -> $208.34 a night, rounded up.
-    const room = byLabel(build({}, { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY, lodging }), 'Disney resort room, per night')
+    const room = byLabel(build({}, { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY, lodging }), 'Disney resort room, per night')
     expect(room).toMatchObject({ quantity: 6, unitAmountCents: 20_834, source: 'fetched', asOf: '2026-09-01', note: 'A value resort: Disney list price, Sep 2026' })
   })
 
   it('leaves the room to type when a night has no figure, and says which', () => {
     const lodging = wayLodging({ window, grid: grid(['2027-06-14']), stayWords: 'a value resort', dvcResortId: null, points: null })
-    const room = byLabel(build({}, { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY, lodging }), 'Disney resort room, per night')
+    const room = byLabel(build({}, { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY, lodging }), 'Disney resort room, per night')
     expect(room).toMatchObject({ unitAmountCents: 0, source: 'typed', note: 'Prices for 5 of 6 nights at a value resort: type the room rate' })
   })
 
@@ -545,12 +552,12 @@ describe("a resort way's nights from Ballast's own figures (D71, proposed)", () 
     const nights = resortNights(window)
     const charted = wayLodging({ window, grid: grid(), stayWords: "Disney's Saratoga Springs", dvcResortId: 'wdw-saratoga', points: points(nights) })
     expect(charted.dvcPoints).toBe(6 * 14)
-    const dvc = byLabel(build({ lodging: 'dvc_rental' }, { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY, lodging: charted }), 'DVC rental, per point')
+    const dvc = byLabel(build({ lodging: 'dvc_rental' }, { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY, lodging: charted }), 'DVC rental, per point')
     expect(dvc).toMatchObject({ quantity: 84, unitAmountCents: 2_400, note: "84 points for Disney's Saratoga Springs, from Disney's points chart" })
 
     const gap = wayLodging({ window, grid: grid(), stayWords: "Disney's Saratoga Springs", dvcResortId: 'wdw-saratoga', points: points(nights.slice(1)) })
     expect(gap.dvcPoints).toBeNull()
-    expect(byLabel(build({ lodging: 'dvc_rental' }, { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY, lodging: gap }), 'DVC rental, per point')).toMatchObject({
+    expect(byLabel(build({ lodging: 'dvc_rental' }, { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY, lodging: gap }), 'DVC rental, per point')).toMatchObject({
       quantity: 0,
       note: 'Type the points the stay needs',
     })
@@ -560,7 +567,7 @@ describe("a resort way's nights from Ballast's own figures (D71, proposed)", () 
     const lodging = wayLodging({ window, grid: grid(), stayWords: 'a value resort', dvcResortId: null, points: null })
     const before = withIds(build())
     const typed = before.map((l) => (l.label === 'Disney resort room, per night' ? { ...l, unitAmountCents: 31_000, source: 'typed' as const } : l))
-    const kept = keepTypedLines(typed, build({}, { referencePrices: DEFAULT_REFERENCE_PRICES, today: TODAY, lodging }))
+    const kept = keepTypedLines(typed, build({}, { referencePrices: DEFAULT_REFERENCE_PRICES, vehicle: null, today: TODAY, lodging }))
     expect(byLabel(kept, 'Disney resort room, per night')).toMatchObject({ unitAmountCents: 31_000, source: 'typed' })
   })
 })
