@@ -2560,6 +2560,8 @@ export async function checkForUpdatesAction(): Promise<void> {
 
 export interface UpdateNowResult {
   started: boolean
+  /** Watchtower finished and answered while this build was still running, so it most likely changed nothing. */
+  answered: boolean
   message: string
 }
 
@@ -2572,7 +2574,7 @@ export async function updateNowAction(): Promise<UpdateNowResult> {
   const { engine } = await requireEngine()
   const config = selfUpdateConfig()
   if (!selfUpdateOffered() || !config.url) {
-    return { started: false, message: 'Updates through Watchtower are not set up.' }
+    return { started: false, answered: false, message: 'Updates through Watchtower are not set up.' }
   }
   const token = watchtowerToken()
   const attemptId = await engine.recordUpdateAttempt({
@@ -2590,15 +2592,18 @@ export async function updateNowAction(): Promise<UpdateNowResult> {
     elapsedMs: call.elapsedMs,
     verdict: failed ? 'failed' : undefined,
   })
+  // Started: this container is stopping, or about to. Drawing the page again
+  // would only hold up the stop, and the new build draws it afresh anyway.
+  if (call.outcome === 'dropped') return { started: true, answered: false, message: 'Updating' }
   afterWrite()
   if (call.outcome === 'rejected') {
     const hint = call.httpStatus === 401 || call.httpStatus === 403 ? ' — check WATCHTOWER_TOKEN' : ''
-    return { started: false, message: `Watchtower turned it down (HTTP ${call.httpStatus})${hint}. Nothing was updated.` }
+    return { started: false, answered: true, message: `Watchtower turned it down (HTTP ${call.httpStatus})${hint}. Nothing was updated.` }
   }
   if (call.outcome === 'unreachable') {
-    return { started: false, message: `Could not reach Watchtower at ${config.url}: ${call.reason}. Nothing was updated.` }
+    return { started: false, answered: false, message: `Could not reach Watchtower at ${config.url}: ${call.reason}. Nothing was updated.` }
   }
-  return { started: true, message: 'Updating — back in a minute' }
+  return { started: true, answered: true, message: 'Updating' }
 }
 
 export interface UpdateConnectionTest {

@@ -1184,7 +1184,8 @@ principles, and they are non-negotiable.
   environment for that one call and is never stored, shown or logged. A
   successful update kills this container mid-request, so a cut connection is
   `dropped` (started: the browser sees a bare network `TypeError`; an error Next.js answers with a `digest` is a failed press, never "updating") and the page polls the public `/api/version` until a
-  different revision answers, giving up after 4 minutes; refused, unknown host
+  different revision answers, giving up after 4 minutes (45 seconds once Watchtower has
+  answered, since it answers only after its work is done); refused, unknown host
   or connect timeout is `unreachable`, a non-2xx `rejected`. "Test connection"
   only ever GETs Watchtower's root. Every press is an `update_attempts` row
   written before the request and settled on read by `settleAttempt`
@@ -1201,6 +1202,22 @@ principles, and they are non-negotiable.
   three tables (migration 0024) belong to no household and are not events;
   only the engine writes them, except the backup row, which the bootstrap
   writes as it does the seed.
+- **An update must stop fast, download little and never strand a tab.**
+  Watchtower answers only once this container has stopped, and Next.js stops
+  only once every request is answered, the press included; left alone each
+  waited for the other until Docker killed the app at ten seconds. So
+  `callWatchtower` stops waiting on SIGTERM, and `src/server/shutdown.ts`
+  (from `instrumentation.ts`) closes the connections browsers keep open once
+  nothing is being answered, with a 5-second cap. Never await Watchtower, or
+  anything that waits for this container, past SIGTERM; `after()` holds the
+  stop too. The Dockerfile keeps `node_modules` and the system packages in
+  layers above the app, and `GIT_SHA` last, so an update without new
+  dependencies downloads about 2 MB, not 28: nothing above the app may read
+  the revision. A tab from the old build has buttons the new server does not
+  know: `NewerBuildNotice` offers a reload (never by itself, a form may be
+  half filled) and `src/app/error.tsx` says the press was not saved. The
+  footer is in its own `Suspense`, because a fresh container's first page
+  waits there for the registry.
 - **Nothing is seeded but the household and the allowlist.** Account names
   belong to a family's real bank, not to the software. The trip planner's
   usual figures are a constant in `src/domain/trip.ts`, laid over by a
