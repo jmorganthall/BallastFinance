@@ -40,7 +40,8 @@
  * fewer than WAIT_HISTORY_MIN_DAYS month-days of history, the ranks would
  * say little, so the history answers nothing and the next tier is asked.
  *
- * WEATHER. Three horizons from Open-Meteo: a forecast to 16 days, a
+ * WEATHER. Three horizons: a forecast to about 15 days (the National Weather
+ * Service for the first week, the average of Open-Meteo's runs after), a
  * sub-seasonal outlook to about six weeks, and the typical figures for the
  * date from ten years of archive, averaged per month-day here. For a date
  * the closest horizon wins, and the cell is marked with which one it was.
@@ -52,7 +53,7 @@ import { pickLevel, THEME_PARKS, isUniversalPark, UNIVERSAL_PARKS, TripPlanError
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
 import { stayWords, type DayPrice } from './night-cost'
-import { HOURS_IN_DAY, MIN_RAIN_RUNS, rainChanceBetween } from './park-hours-weather'
+import { chanceOfRain, HOURS_IN_DAY, MIN_RUNS, rainChanceBetween, type HourlyWeather } from './park-hours-weather'
 
 // ---------------------------------------------------------------- facts
 
@@ -171,6 +172,7 @@ export const QUEUE_TIMES_SOURCE = 'queue_times'
 export const QUEUE_TIMES_ATTRIBUTION = { text: 'Powered by Queue-Times.com', url: 'https://queue-times.com/en-US' }
 
 export const OPEN_METEO_SOURCE = 'open_meteo'
+export const WEATHER_SERVICE_SOURCE = 'weather_gov'
 export const THEMEPARKS_SOURCE = 'themeparks_wiki'
 
 /** The park names Queue-Times uses, as its list gave them on 2026-12-27. The names first shipped were guesses, and no park ever matched. */
@@ -901,7 +903,7 @@ const finite = (v: unknown): number | null => (typeof v === 'number' && Number.i
 const civil = (v: unknown): CivilDate | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null)
 
 /**
- * Open-Meteo's daily block, forecast or archive alike:
+ * Open-Meteo's daily block, as the archive answers it:
  * {daily: {time: [...], temperature_2m_max: [...], temperature_2m_min: [...]}}.
  * Temperatures are read as the unit that was asked for (Fahrenheit) and
  * rounded to whole degrees; a day with a null in either temperature is
@@ -945,27 +947,43 @@ const hourOf = (v: unknown): number | null => {
 /** A day may miss one hour and still be read: the hour the clocks skip, or the last one of the last day. */
 const HOURS_ENOUGH = HOURS_IN_DAY - 1
 
-/** The forecast's temperature at each hour, per date: {hourly: {time: [...], temperature_2m: [...]}}. A skipped hour takes the one before it. */
-export function parseOpenMeteoHourlyTemps(json: unknown): Parsed<{ date: CivilDate; tempsF: number[] }> {
+/**
+ * The temperature over every forecast run, per date, from the same answer as
+ * the rain ({hourly: {time: [...], temperature_2m_member01_...: [...]}}).
+ * The high is the average of the runs' own highs, and the low of their lows;
+ * `tempsF` is their average at each hour, so a park's high over its open
+ * hours is never above the day's. One run alone is never read: past a week a
+ * single run said 81 where the average of 82 said 68 (January 8, 2027,
+ * checked December 27, 2026). A skipped hour takes the one before it.
+ */
+export function parseOpenMeteoTempRuns(json: unknown): Parsed<{ date: CivilDate; highF: number; lowF: number; tempsF: number[] }> {
   const read = hourlyBlock(json, 'weather')
   if ('reason' in read) return { rows: [], reason: read.reason }
-  const series = Array.isArray(read.block.temperature_2m) ? read.block.temperature_2m : []
-  const days = new Map<CivilDate, Map<number, number>>()
-  read.times.forEach((t, i) => {
-    const date = civil(t)
-    const hour = hourOf(t)
-    const temp = finite(series[i])
-    if (!date || hour === null || temp === null || temp < -50 || temp > 130) return
-    const day = days.get(date) ?? new Map<number, number>()
-    days.set(date, day.set(hour, wholeDegrees(temp)))
-  })
-  const rows = [...days].flatMap(([date, byHour]) => {
-    if (byHour.size < HOURS_ENOUGH) return []
-    const tempsF: number[] = []
-    for (let h = 0; h < HOURS_IN_DAY; h++) tempsF.push(byHour.get(h) ?? tempsF[h - 1] ?? byHour.get(h + 1) ?? 0)
-    return [{ date, tempsF }]
-  })
-  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The hourly block had no whole day.' }
+  const days = new Map<CivilDate, number[][]>()
+  for (const [key, series] of Object.entries(read.block)) {
+    if (!key.startsWith('temperature_2m') || !Array.isArray(series)) continue
+    const run = new Map<CivilDate, Map<number, number>>()
+    read.times.forEach((t, i) => {
+      const date = civil(t)
+      const hour = hourOf(t)
+      const temp = finite(series[i])
+      if (!date || hour === null || temp === null || temp < -50 || temp > 130) return
+      run.set(date, (run.get(date) ?? new Map<number, number>()).set(hour, temp))
+    })
+    for (const [date, byHour] of run) {
+      if (byHour.size < HOURS_ENOUGH) continue
+      const temps: number[] = []
+      for (let h = 0; h < HOURS_IN_DAY; h++) temps.push(byHour.get(h) ?? temps[h - 1] ?? byHour.get(h + 1) ?? 0)
+      days.set(date, [...(days.get(date) ?? []), temps])
+    }
+  }
+  const mean = (of: readonly number[]) => wholeDegrees(of.reduce((a, b) => a + b, 0) / of.length)
+  const rows = [...days].flatMap(([date, runs]) =>
+    runs.length < MIN_RUNS
+      ? []
+      : [{ date, highF: mean(runs.map((r) => Math.max(...r))), lowF: mean(runs.map((r) => Math.min(...r))), tempsF: Array.from({ length: HOURS_IN_DAY }, (_, h) => mean(runs.map((r) => r[h] ?? 0))) }],
+  )
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'No date had enough forecast runs to give a temperature.' }
 }
 
 /**
@@ -1004,14 +1022,89 @@ export function parseOpenMeteoRainRuns(json: unknown): Parsed<{ date: CivilDate;
     })
     for (const [date, day] of run) if (day.seen.size >= HOURS_ENOUGH) days.set(date, [...(days.get(date) ?? []), day.hours])
   }
-  const rows = [...days].flatMap(([date, rainRuns]) => (rainRuns.length >= MIN_RAIN_RUNS ? [{ date, rainRuns }] : []))
+  const rows = [...days].flatMap(([date, rainRuns]) => (rainRuns.length >= MIN_RUNS ? [{ date, rainRuns }] : []))
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'No date had enough forecast runs to give a chance of rain.' }
 }
 
-/** The forecast's days with each day's own chance of rain laid on; a day without its runs says nothing about rain. */
-export function withRainChance(days: readonly ParsedWeatherDay[], rain: readonly { date: CivilDate; rainRuns: number[][] }[]): ParsedWeatherDay[] {
-  const byDate = new Map(rain.map((r) => [r.date, rainChanceBetween(r.rainRuns, 0, HOURS_IN_DAY)]))
-  return days.map((day) => ({ ...day, precipChance: byDate.get(day.date) ?? null }))
+/** The forecast, day by day, from one answer holding every run's temperature and rain: the day's own figures, and the hours a park's are worked out from. A day without its rain runs says nothing about rain. */
+export function parseOpenMeteoRuns(json: unknown): { days: Parsed<ParsedWeatherDay>; hourly: HourlyWeather[]; rainReason: string | null } {
+  const temps = parseOpenMeteoTempRuns(json)
+  const rain = parseOpenMeteoRainRuns(json)
+  const runsOf = new Map(rain.rows.map((r) => [r.date, r.rainRuns]))
+  return {
+    days: { rows: temps.rows.map(({ date, highF, lowF }) => ({ date, highF, lowF, precipChance: rainChanceBetween(runsOf.get(date) ?? [], 0, HOURS_IN_DAY) })), reason: temps.reason },
+    hourly: temps.rows.map(({ date, tempsF }) => ({ date, tempsF, rainRuns: runsOf.get(date) ?? [], chances: null })),
+    rainReason: rain.reason,
+  }
+}
+
+/** One date of the National Weather Service's hourly forecast, holding only the hours it covers. */
+export interface WeatherServiceDay {
+  date: CivilDate
+  hours: ReadonlyMap<number, { tempF: number; chance: number }>
+}
+
+/** A date the forecast stops partway through still counts once it is past the afternoon, when the high comes. */
+const PAST_THE_HIGH = 18
+
+/** Where a point's hourly forecast is, from {properties: {forecastHourly}}; only ever an address of the service itself. */
+export function weatherServiceHoursUrl(json: unknown): string | null {
+  const url = isRecord(json) && isRecord(json.properties) ? json.properties.forecastHourly : null
+  return typeof url === 'string' && /^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+\/forecast\/hourly$/.test(url) ? url : null
+}
+
+/** The National Weather Service's hourly forecast: {properties: {periods: [{startTime, temperature, temperatureUnit, probabilityOfPrecipitation: {value}}]}}, times on the park's own clock. */
+export function parseWeatherServiceHours(json: unknown): Parsed<WeatherServiceDay> {
+  const periods = isRecord(json) && isRecord(json.properties) ? json.properties.periods : null
+  if (!Array.isArray(periods)) return { rows: [], reason: 'The National Weather Service did not answer with an hourly forecast.' }
+  const days = new Map<CivilDate, Map<number, { tempF: number; chance: number }>>()
+  for (const p of periods) {
+    if (!isRecord(p) || p.temperatureUnit !== 'F') continue
+    const date = civil(p.startTime)
+    const hour = hourOf(p.startTime)
+    const temp = finite(p.temperature)
+    const chance = isRecord(p.probabilityOfPrecipitation) ? finite(p.probabilityOfPrecipitation.value) : null
+    if (!date || hour === null || temp === null || chance === null || temp < -50 || temp > 130 || chance < 0 || chance > 100) continue
+    days.set(date, (days.get(date) ?? new Map<number, { tempF: number; chance: number }>()).set(hour, { tempF: wholeDegrees(temp), chance: Math.round(chance) }))
+  }
+  const rows = [...days].flatMap(([date, hours]) => (Math.max(...hours.keys()) >= PAST_THE_HIGH ? [{ date, hours }] : []))
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The National Weather Service gave no whole day.' }
+}
+
+export interface ForecastDay extends ParsedWeatherDay {
+  source: string
+  hourly: HourlyWeather
+}
+
+/**
+ * The forecast Ballast keeps: the National Weather Service for the days it
+ * covers (about a week, set by forecasters who know the place), and the
+ * average of the runs after that. An hour it leaves out takes the runs'
+ * temperature; its chance is 0 when the hour has gone by, else the last it
+ * gave. A date with hours missing and no runs behind it is left out.
+ */
+export function bestForecast(runs: { days: readonly ParsedWeatherDay[]; hourly: readonly HourlyWeather[] }, service: readonly WeatherServiceDay[]): ForecastDay[] {
+  const kept = new Map<CivilDate, ForecastDay>()
+  const hourlyOf = new Map(runs.hourly.map((h) => [h.date, h]))
+  for (const day of runs.days) {
+    const hourly = hourlyOf.get(day.date)
+    if (hourly) kept.set(day.date, { ...day, source: OPEN_METEO_SOURCE, hourly })
+  }
+  for (const { date, hours } of service) {
+    const behind = hourlyOf.get(date)
+    if (hours.size < HOURS_IN_DAY && !behind) continue
+    const first = Math.min(...hours.keys())
+    const tempsF: number[] = []
+    const chances: number[] = []
+    for (let h = 0; h < HOURS_IN_DAY; h++) {
+      const said = hours.get(h)
+      tempsF.push(said ? said.tempF : behind?.tempsF[h] ?? 0)
+      chances.push(said ? said.chance : h < first ? 0 : chances[h - 1] ?? 0)
+    }
+    const hourly: HourlyWeather = { date, tempsF, rainRuns: behind?.rainRuns ?? [], chances }
+    kept.set(date, { date, highF: Math.max(...tempsF), lowF: Math.min(...tempsF), precipChance: chanceOfRain(hourly, 0, HOURS_IN_DAY), source: WEATHER_SERVICE_SOURCE, hourly })
+  }
+  return [...kept.values()].sort((a, b) => compareDates(a.date, b.date))
 }
 
 /**

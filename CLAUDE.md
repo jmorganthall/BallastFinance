@@ -44,7 +44,7 @@ principles, and they are non-negotiable.
 | --- | --- |
 | `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `park-hours-weather.ts` is the high and the chance of rain while a park is open. `in-park.ts` is a trip's day in the park: which day and park, and whether each wait, the hours and the weather are current, old or missing. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-advice.ts` is what Ballast would do on its own, its advice around the picks, and Park Hopper days. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing.  `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
 | `src/db/` | Drizzle schema and the connection. Facts only |
-| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
+| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, the National Weather Service, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
 | `src/app/` | Screens. They render; they do not calculate |
 | `drizzle/` | Migrations. `0001` is the append-only enforcement — read it before touching events |
 | `scripts/` | Bootstrap, seed, backup, quickstart, and the Disney demo for checking against the spreadsheet |
@@ -681,7 +681,8 @@ principles, and they are non-negotiable.
   data like `crowd_levels` (migration 0014), written only through the
   engine, each row with a source and fetched-on; the crowd outlook is
   stored in `crowd_levels` under source `queue_times`. Adapters in
-  `src/server/park-fetch.ts`: Open-Meteo (forecast, seasonal, archive),
+  `src/server/park-fetch.ts`: the National Weather Service (the week ahead),
+  Open-Meteo (forecast after that, seasonal, archive),
   ThemeParks.wiki (park ids resolved once from the destination's children
   by name and kept in setting `park_hours_ids`; a name not found is an
   error in the log), Queue-Times (its live waits, and its public crowd
@@ -722,11 +723,12 @@ principles, and they are non-negotiable.
 - **Rain and heat are judged while a park is open** (asked for by the
   household on Dec 27, 2026; not yet in the PRD). `src/domain/park-hours-weather.ts`
   documents it at the top. `park_weather_hours` (migration 0044) keeps the
-  forecast by the hour, about 15 days: temperatures, and the rain in each hour
-  of all 82 forecast runs (`RAIN_MODELS`, the American and European
-  ensembles), kept run by run because hourly chances cannot be added up. A
-  chance of rain is always the share of runs with at least 0.01 inch between
-  two times (`rainChanceBetween`): midnight to midnight for the day's own
+  forecast by the hour, about 15 days: temperatures averaged over all 154
+  forecast runs (`FORECAST_MODELS`: American, European, European AI and
+  Canadian, one request), and the rain in each hour of each, kept run by run because hourly
+  chances cannot be added up. A chance of rain is always the share of runs with
+  at least 0.03 inch between two times (`MEASURABLE_RAIN`, which says why it is
+  not the gauge's 0.01) (`rainChanceBetween`): midnight to midnight for the day's own
   figure in `park_weather`, a park's open hours for the park advice.
   `weatherAtParks` is the one lookup the plan, moves, swaps and hops read, so
   two parks on one day can differ; on a day with several parks each has an
@@ -735,9 +737,17 @@ principles, and they are non-negotiable.
   so; the card prints a park's own figures only for `park_hours`. A day off
   is wet only when every open park would be. Open-Meteo's own daily chance,
   `precipitation_probability_max`, is the wettest single hour and is never
-  read (18% here beside AccuWeather's 65%, reported Dec 27, 2026). If the
-  rain read fails nothing is said about rain. Temperatures are still one
-  forecast, which past a week can sit 12 degrees from another service.
+  read (18% here beside AccuWeather's 65%, reported Dec 27, 2026). One run
+  alone is never read: it said 81 for a day the average put at 66. For the days
+  the National Weather Service covers (about a week) its own hourly
+  temperatures and chance are used instead (`bestForecast`,
+  `park_weather_hours.chances`, source `weather_gov`): on Dec 27, 2026 it was
+  far nearer AccuWeather than any average for those days. A
+  read that fails keeps the last good forecast. `PARK_FORECAST_CRON` reads the
+  forecast again at 9:15 AM, 3:15 PM and 9:15 PM, because a new one is made
+  every six hours; those reads are not kept raw, the night's is. AccuWeather
+  can still differ a lot on rain past a week (it went from 65% to 5% for one
+  day overnight); Ballast never fetches it.
 - **A trip's day card shows the day's weather** (asked for by the household
   on Dec 26, 2026; not yet in the PRD). `DayView.weather` is `blendWeather`
   for the date, from the same one read of `park_weather` the park plan uses;

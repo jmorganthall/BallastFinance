@@ -13,6 +13,9 @@
  * amount (MEASURABLE_RAIN) between the two times: the same rule as the whole
  * day's (park-data.ts), over fewer hours, so it is never above the day's.
  *
+ * For the days the National Weather Service forecasts (about a week), its own
+ * temperatures and chance are used instead (`chances`).
+ *
  * WHEN IT CANNOT. No hourly row (the seasonal outlook, what is typical), one
  * from another day's fetch than the day's own figures, or a park whose hours
  * are not posted: the whole day's figures, and `over: 'day'` says so.
@@ -24,17 +27,26 @@ import type { CivilDate } from './dates'
 import type { BlendedWeather, ParkHours } from './park-data'
 
 export const HOURS_IN_DAY = 24
-/** Rain that counts, in thousandths of an inch: 0.01 inch. */
-export const MEASURABLE_RAIN = 10
-/** Fewer forecast runs than this says nothing about the chance of rain. */
-export const MIN_RAIN_RUNS = 10
+/**
+ * Rain that counts, in thousandths of an inch. A rain gauge counts a day at
+ * 0.01 inch, but a forecast covers a square miles wide, where a little falls
+ * somewhere far more often than it falls on the gauge. At the Orlando airport
+ * the gauge has 7.0 wet days a January; the weather archive for the same spot
+ * has 9.2 at 0.01 inch and 6.7 at 0.03 (1991 to 2020). November to March
+ * agree on 0.03; in summer it still counts too many days, not too few.
+ */
+export const MEASURABLE_RAIN = 30
+/** Fewer forecast runs than this says nothing. */
+export const MIN_RUNS = 10
 
 export interface HourlyWeather {
   date: CivilDate
-  /** The temperature at each hour of the day, midnight first, in whole degrees Fahrenheit. */
+  /** The temperature at each hour of the day, averaged over the runs, midnight first, in whole degrees Fahrenheit. */
   tempsF: readonly number[]
   /** One list a forecast run: the rain in each hour of the day, the hour from midnight first, in thousandths of an inch. Empty when the rain read failed. */
   rainRuns: readonly (readonly number[])[]
+  /** null means: no forecaster gave a chance for this date, so it is worked out from the runs. Else the National Weather Service's own, one an hour from midnight, 0 to 100. */
+  chances: readonly number[] | null
 }
 
 export interface ParkHourlyWeather extends HourlyWeather {
@@ -53,9 +65,19 @@ export function rainRunsFrom(flat: readonly number[]): number[][] {
 
 /** The share of runs with measurable rain from one hour to another, 0 to 100; null with too few runs. */
 export function rainChanceBetween(rainRuns: HourlyWeather['rainRuns'], fromHour: number, toHour: number): number | null {
-  if (rainRuns.length < MIN_RAIN_RUNS) return null
+  if (rainRuns.length < MIN_RUNS) return null
   const wet = rainRuns.filter((run) => run.slice(fromHour, toHour).reduce((a, b) => a + b, 0) >= MEASURABLE_RAIN).length
   return Math.round((wet / rainRuns.length) * 100)
+}
+
+/**
+ * The chance of rain from one hour to another. The National Weather Service
+ * gives its chance for a stretch of about six hours and repeats it on each
+ * hour of it, so the likeliest stretch is the chance; the hours are never
+ * added up.
+ */
+export function chanceOfRain(hourly: Pick<HourlyWeather, 'rainRuns' | 'chances'>, fromHour: number, toHour: number): number | null {
+  return hourly.chances ? Math.max(0, ...hourly.chances.slice(fromHour, toHour)) : rainChanceBetween(hourly.rainRuns, fromHour, toHour)
 }
 
 const minutesOf = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5))
@@ -66,7 +88,7 @@ export function weatherBetween(hourly: HourlyWeather, from: string, to: string):
   const end = minutesOf(to) <= minutesOf(from) ? HOURS_IN_DAY : Math.ceil(minutesOf(to) / 60)
   const temps = hourly.tempsF.slice(start, end + 1)
   if (temps.length === 0) return null
-  return { highF: Math.max(...temps), precipChance: rainChanceBetween(hourly.rainRuns, start, end) }
+  return { highF: Math.max(...temps), precipChance: chanceOfRain(hourly, start, end) }
 }
 
 /**

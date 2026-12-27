@@ -9,7 +9,8 @@ const hourly: ParkHourlyWeather = {
   date: DATE,
   fetchedOn: '2026-12-27',
   tempsF: Array.from({ length: 24 }, (_, h) => (h === 21 ? 78 : h === 14 ? 74 : 60)),
-  rainRuns: [run([3, 50], [19, 20]), run([3, 50], [19, 20]), run([3, 50]), run([3, 50]), run([3, 50]), run([3, 50]), run([19, 20]), run(), run(), run()],
+  rainRuns: [run([3, 50], [19, 40]), run([3, 50], [19, 40]), run([3, 50]), run([3, 50]), run([3, 50]), run([3, 50]), run([19, 40]), run(), run(), run()],
+  chances: null,
 }
 
 describe('the weather while a park is open', () => {
@@ -37,7 +38,7 @@ describe('the weather while a park is open', () => {
   })
 
   it('adds up drizzle across the hours, says nothing on too few runs, and never tops the whole day', () => {
-    const drizzle = Array.from({ length: 10 }, () => run([10, 4], [11, 4], [12, 4]))
+    const drizzle = Array.from({ length: 10 }, () => run([10, 12], [11, 12], [12, 12]))
     expect(rainChanceBetween(drizzle, 10, 12)).toBe(0)
     expect(rainChanceBetween(drizzle, 10, 13)).toBe(100)
     expect(rainChanceBetween(drizzle.slice(1), 0, 24)).toBeNull()

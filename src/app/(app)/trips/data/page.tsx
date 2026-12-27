@@ -139,7 +139,7 @@ export default async function TripsDataPage({
       </h2>
       <Card>
         <ul className="space-y-1 text-sm">
-          <Arrived what="Forecast" from="Open-Meteo" got={arrived.weather} />
+          <Arrived what="Forecast" from="National Weather Service, then Open-Meteo" got={arrived.weather} />
           <Arrived what="Park hours" from="ThemeParks.wiki" got={arrived.hours} />
           <Arrived what="How busy each park will be, Disney and Universal" from="Parky" got={arrived.forecast} />
           <Arrived what="How busy Disney's parks will be, kept in reserve" from="Queue-Times" got={arrived.outlook} />

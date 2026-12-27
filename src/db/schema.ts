@@ -1194,7 +1194,9 @@ export const parkWeather = pgTable(
  * temperature at each hour from midnight, and the rain in each hour of every
  * forecast run, in thousandths of an inch, the runs end to end (24 a run,
  * none when the rain read failed). The chance of rain while a park is open
- * is worked out from the runs on read. Reference data like the weather.
+ * is worked out from the runs on read, except on the days the National
+ * Weather Service gives its own, hour by hour (`chances`). Reference data
+ * like the weather.
  */
 export const parkWeatherHours = pgTable(
   'park_weather_hours',
@@ -1204,6 +1206,8 @@ export const parkWeatherHours = pgTable(
     date: date('date').notNull(),
     tempsF: integer('temps_f').array().notNull(),
     rain: integer('rain').array().notNull(),
+    // null means: no forecaster gave a chance for the date, so it is worked out from the runs.
+    chances: integer('chances').array(),
     source: text('source').notNull(),
     fetchedOn: date('fetched_on').notNull(),
   },
@@ -1211,6 +1215,7 @@ export const parkWeatherHours = pgTable(
     uniqueIndex('park_weather_hours_key_idx').on(t.destination, t.date),
     check('park_weather_hours_a_day', sql`cardinality(${t.tempsF}) = 24`),
     check('park_weather_hours_whole_runs', sql`cardinality(${t.rain}) % 24 = 0`),
+    check('park_weather_hours_chances_a_day', sql`${t.chances} is null or cardinality(${t.chances}) = 24`),
   ],
 )
 
