@@ -44,7 +44,7 @@ principles, and they are non-negotiable.
 | --- | --- |
 | `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `park-hours-weather.ts` is the high and the chance of rain while a park is open. `in-park.ts` is a trip's day in the park: which day and park, and whether each wait, the hours and the weather are current, old or missing. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-advice.ts` is what Ballast would do on its own, its advice around the picks, and Park Hopper days. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing.  `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
 | `src/db/` | Drizzle schema and the connection. Facts only |
-| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, the National Weather Service, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar, SupaPark's dining figures; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
+| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, the National Weather Service, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar, SupaPark's dining and Lightning Lane figures; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
 | `src/app/` | Screens. They render; they do not calculate |
 | `drizzle/` | Migrations. `0001` is the append-only enforcement — read it before touching events |
 | `scripts/` | Bootstrap, seed, backup, quickstart, and the Disney demo for checking against the spreadsheet |
@@ -577,7 +577,9 @@ principles, and they are non-negotiable.
   reads them, and the trip never touches weekly math. "Add to Plans" goes
   through `createPackageFromIntake` like the manual builder, with
   `module: 'trip'`, and after that the trip is read-only: the plan is the
-  truth. Nothing Disney sells is fetched (D20); every cost is a dated,
+  truth. Nothing Disney sells is fetched (D20), except
+  Lightning Lane prices to read beside a park day (Josh, Dec 28, 2026; see
+  below); every cost is a dated,
   sourced figure a person stated, and a typed figure is never overwritten by
   the drive or gas-price fetch. The cushion and the price tag are computed,
   never stored.
@@ -1386,6 +1388,23 @@ principles, and they are non-negotiable.
   alert. It is read from the environment for that one call, never stored,
   shown or logged. Open times and odds need SupaPark's Gold plan and are not
   built.
+- **Lightning Lane prices and sellout times are shown, never used** (asked for
+  by the household on Dec 28, 2026, which changes D20 for these prices alone;
+  not yet in the PRD). `src/domain/lightning-lane-figures.ts`: under each
+  Disney park of a day on the parks page (`lane-figures.tsx`), what Multi Pass
+  and each Single Pass ride cost, and when each ride's Lightning Lane ran out.
+  Recent history (30 days of prices, seven of sellouts) is always said with
+  its days and never as a forecast; a price for the date itself, about
+  `LANE_PRICE_DAYS_AHEAD` (10) days ahead, is said apart. No trip total, plan
+  or advice reads any of it. SupaPark's public tools again, kept raw and parsed
+  at view time, asked once a night (`LIGHTNING_LANE_CRON`) while a Disney World
+  trip is coming up. **`get_multi_pass_price` does not answer with Multi Pass
+  prices**: on Dec 28, 2026 it gave TRON's Single Pass price for Magic Kingdom,
+  and for a date it does not know the last date it does. `parseDatePrices`
+  believes only the product and date an answer names; the usual Multi Pass
+  price comes from a ride's history (`MULTI_PASS_RIDE`). The credit and the
+  date read show with every figure, as for dining. SupaPark has nothing on
+  Premier Pass or Universal's Express.
 - **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
   `/trips/[id]` too, and a form on those pages then saves but never leaves the
   page (Next 15.5, seen Dec 27, 2026). Each tab has its own, all exporting
@@ -1514,7 +1533,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1559 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1568 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

@@ -92,7 +92,8 @@ export interface TableOpenings extends Place {
   goneWithinMinutes: number | null
 }
 
-const parkFromSupaPark = (code: string | null): ThemePark | null =>
+/** The park SupaPark's short code names; null for a hotel, Disney Springs or a code it has not used before. */
+export const parkFromSupaPark = (code: string | null): ThemePark | null =>
   (Object.keys(SUPAPARK_PARKS) as TripPark[]).filter(isThemePark).find((p) => SUPAPARK_PARKS[p].answered === code) ?? null
 
 const hardestAnswer = z.object({ items: z.array(z.unknown()) })

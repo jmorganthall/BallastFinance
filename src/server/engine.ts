@@ -560,6 +560,13 @@ import {
   DINING_SOURCE,
   parseHardestTables,
   parseTableOpenings,
+  datesWithLanePrices,
+  LANE_PRICE_DAYS_AHEAD,
+  parseDatePrices,
+  parseMultiPassHistory,
+  parseSinglePassPrices,
+  parseWeekSellouts,
+  type LightningLaneFigures,
   type DiningTable,
   type DiningView,
   type Parsed,
@@ -580,6 +587,7 @@ import {
   HOURS_DAYS_AHEAD,
   fetchSupaPark,
   supaParkDiningUrls,
+  supaParkLaneUrls,
 } from '@/server/park-fetch'
 
 /** What a Done on This week did (D62). */
@@ -5018,6 +5026,7 @@ export class Engine {
       stays: [...stays],
       parkDays: facts.parkDays ?? null,
       universal: goesToUniversal(days, stays, reservations),
+      lightningLanes: await this.lightningLaneFigures(days.map((d) => d.date)),
     }
   }
 
@@ -5054,14 +5063,13 @@ export class Engine {
     }
   }
 
-  /** SupaPark's newest kept answer for each address, read by the domain's parsers. */
-  private async keptDining(): Promise<{ tables: DiningTable[]; readOn: CivilDate | null; problems: string[] }> {
+  /** SupaPark's newest kept answer for each address, for the domain's parsers to read. */
+  private async keptSupaPark(urls: readonly string[]) {
     const p = sourcePullsTable
-    const urls = supaParkDiningUrls()
     const rows = await this.db
       .selectDistinctOn([p.url], { url: p.url, body: p.body, pulledOn: p.pulledOn })
       .from(p)
-      .where(and(eq(p.source, DINING_SOURCE), inArray(p.url, [...urls.hardest, ...urls.openings])))
+      .where(and(eq(p.source, DINING_SOURCE), inArray(p.url, [...urls])))
       .orderBy(p.url, desc(p.pulledOn), desc(p.createdAt))
     const problems = new Set<string>()
     const read = <T>(wanted: readonly string[], parse: (json: unknown) => Parsed<T>): T[] =>
@@ -5078,40 +5086,49 @@ export class Engine {
         if (got.reason) problems.add(got.reason)
         return got.rows
       })
-    return {
-      tables: diningTables(read(urls.hardest, parseHardestTables), read(urls.openings, parseTableOpenings)),
-      // The oldest of them: the page never says a figure is newer than it is.
-      readOn: rows.map((r) => r.pulledOn).sort()[0] ?? null,
-      problems: [...problems],
-    }
+    // The oldest of them: a page never says a figure is newer than it is.
+    return { read, problems, readOn: rows.map((r) => r.pulledOn).sort()[0] ?? null }
   }
 
-  /**
-   * Ask SupaPark for its dining figures and keep the answers raw, a second
-   * apart. Unless told to, it asks nothing while no trip is coming up or the
-   * last read is recent: the figures cover a month or two, and every answer
-   * is kept. The first refusal stops it.
-   */
-  async refreshDining(options: { fetchImpl?: typeof fetch; pauseMs?: number; now?: boolean } = {}): Promise<{ asked: number; problem: string | null }> {
-    const today = this.today()
-    if (!options.now) {
-      const [coming] = await this.db
-        .select({ id: tripsTable.id })
-        .from(tripsTable)
-        .where(and(isNull(tripsTable.retiredAt), eq(tripsTable.destination, 'wdw'), gte(tripsTable.endDate, today)))
-        .limit(1)
-      if (!coming) return { asked: 0, problem: null }
-    }
+  private async keptDining(): Promise<{ tables: DiningTable[]; readOn: CivilDate | null; problems: string[] }> {
     const urls = supaParkDiningUrls()
-    const all = [...urls.hardest, ...urls.openings]
-    const since = options.now ? today : addDays(today, 1 - DINING_READ_EVERY_DAYS)
+    const { read, problems, readOn } = await this.keptSupaPark([...urls.hardest, ...urls.openings])
+    const tables = diningTables(read(urls.hardest, parseHardestTables), read(urls.openings, parseTableOpenings))
+    return { tables, readOn, problems: [...problems] }
+  }
+
+  /** Lightning Lane prices and sellout times, for these days of a trip. Only reads. */
+  private async lightningLaneFigures(dates: readonly CivilDate[]): Promise<LightningLaneFigures> {
+    const urls = supaParkLaneUrls(datesWithLanePrices(dates, this.today()))
+    const { read, problems, readOn } = await this.keptSupaPark(Object.values(urls).flat())
+    const figures = {
+      sellouts: read(urls.sellouts, parseWeekSellouts),
+      singles: read(urls.singles, parseSinglePassPrices),
+      multi: read(urls.multi, parseMultiPassHistory),
+      onDates: read(urls.onDates, parseDatePrices),
+      readOn,
+    }
+    for (const problem of problems) console.error(`[lightning lane] ${problem}`)
+    return figures
+  }
+
+  /** The Disney World trips not put away and not over. */
+  private async disneyTripsComing(): Promise<{ startDate: CivilDate; endDate: CivilDate }[]> {
+    return this.db
+      .select({ startDate: tripsTable.startDate, endDate: tripsTable.endDate })
+      .from(tripsTable)
+      .where(and(isNull(tripsTable.retiredAt), eq(tripsTable.destination, 'wdw'), gte(tripsTable.endDate, this.today())))
+  }
+
+  /** Ask SupaPark for each address not read since a day, a second apart, and keep the answers raw. The first refusal stops it. */
+  private async askSupaPark(urls: readonly string[], since: CivilDate, options: { fetchImpl?: typeof fetch; pauseMs?: number }): Promise<{ asked: number; problem: string | null }> {
     const fresh = await this.db
       .selectDistinct({ url: sourcePullsTable.url })
       .from(sourcePullsTable)
-      .where(and(eq(sourcePullsTable.source, DINING_SOURCE), inArray(sourcePullsTable.url, all), gte(sourcePullsTable.pulledOn, since)))
+      .where(and(eq(sourcePullsTable.source, DINING_SOURCE), inArray(sourcePullsTable.url, [...urls]), gte(sourcePullsTable.pulledOn, since)))
     const fetchImpl = politely(this.keepingRaw(options.fetchImpl ?? fetch), options.pauseMs ?? 1000)
     let asked = 0
-    for (const url of all.filter((u) => !fresh.some((f) => f.url === u))) {
+    for (const url of urls.filter((u) => !fresh.some((f) => f.url === u))) {
       try {
         await fetchSupaPark(url, fetchImpl)
         asked++
@@ -5120,6 +5137,32 @@ export class Engine {
       }
     }
     return { asked, problem: null }
+  }
+
+  /**
+   * Ask SupaPark for its dining figures and keep the answers raw. Unless told
+   * to, it asks nothing while no trip is coming up or the last read is
+   * recent: the figures cover a month or two, and every answer is kept.
+   */
+  async refreshDining(options: { fetchImpl?: typeof fetch; pauseMs?: number; now?: boolean } = {}): Promise<{ asked: number; problem: string | null }> {
+    const today = this.today()
+    if (!options.now && (await this.disneyTripsComing()).length === 0) return { asked: 0, problem: null }
+    const urls = supaParkDiningUrls()
+    return this.askSupaPark([...urls.hardest, ...urls.openings], options.now ? today : addDays(today, 1 - DINING_READ_EVERY_DAYS), options)
+  }
+
+  /**
+   * Ask SupaPark for Lightning Lane prices and sellout times, once a day
+   * while a Disney World trip is coming up. Prices for a date are asked only
+   * for that trip's days, and only once they are near enough to have one.
+   */
+  async refreshLightningLanes(options: { fetchImpl?: typeof fetch; pauseMs?: number } = {}): Promise<{ asked: number; problem: string | null }> {
+    const today = this.today()
+    const trips = await this.disneyTripsComing()
+    if (trips.length === 0) return { asked: 0, problem: null }
+    const ahead = Array.from({ length: LANE_PRICE_DAYS_AHEAD + 1 }, (_, n) => addDays(today, n))
+    const urls = supaParkLaneUrls(ahead.filter((d) => trips.some((t) => compareDates(t.startDate, d) <= 0 && compareDates(d, t.endDate) <= 0)))
+    return this.askSupaPark(Object.values(urls).flat(), today, options)
   }
 
   /** How much each park matters on this trip; one nobody has said is one they would like. */

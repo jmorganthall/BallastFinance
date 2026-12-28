@@ -320,6 +320,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
               advice={adviceOn(advice, d.dayId)}
               hopper={advice.hopper}
               picked={advice.picked}
+              laneFigures={view.lightningLanes}
             />
           ))}
         </div>

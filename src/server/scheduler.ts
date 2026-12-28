@@ -65,6 +65,8 @@ const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
 const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/30 7-23 * * *'
 /** Looked at each night, read every few days, and only while a trip is coming up (Engine.refreshDining). */
 const DINING_CRON = process.env.DINING_CRON ?? '30 3 * * *'
+/** Lightning Lane prices and sellout times, each night while a Disney World trip is coming up (Engine.refreshLightningLanes). */
+const LIGHTNING_LANE_CRON = process.env.LIGHTNING_LANE_CRON ?? '50 3 * * *'
 /** 6 AM to midnight Central is 7 AM to 1 AM at the parks: early entry to the last extended evening. */
 const TRIP_WAIT_POLL_CRON = process.env.TRIP_WAIT_POLL_CRON ?? '*/5 6-23 * * *'
 /**
@@ -227,6 +229,15 @@ async function refreshDining(): Promise<void> {
   if (done.asked > 0) console.log(`[cron:dining] read ${done.asked} pages from SupaPark`)
 }
 
+/** What Lightning Lanes cost and when they run out; the engine decides whether there is anything to ask. */
+async function refreshLightningLanes(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await engine.refreshLightningLanes()
+  if (done.problem) console.error(`[cron:lightning-lanes] ${done.problem}`)
+  if (done.asked > 0) console.log(`[cron:lightning-lanes] read ${done.asked} pages from SupaPark`)
+}
+
 async function pullCrowdCalendars(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine) return
@@ -257,6 +268,7 @@ async function catchUpParkData(): Promise<void> {
     if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await each('hours', refreshParkHours)
     if (on(WAIT_POLL_CRON)) await each('waits', pollWaits)
     if (on(DINING_CRON)) await each('dining', refreshDining)
+    if (on(LIGHTNING_LANE_CRON)) await each('lightning lanes', refreshLightningLanes)
   }
   const crowdsOn = tripFetchEnabled() && CROWD_CALENDAR_CRON.trim().toLowerCase() !== 'off'
   // The past year's crowds are always looked at: a month already read is not asked for again.
@@ -312,6 +324,7 @@ export function startScheduler(): void {
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
     schedule(TRIP_WAIT_POLL_CRON, 'trip-wait-poll', pollWaitsOnTrip)
     schedule(DINING_CRON, 'dining', refreshDining)
+    schedule(LIGHTNING_LANE_CRON, 'lightning-lanes', refreshLightningLanes)
   }
 
   if (tripFetchEnabled()) schedule(CROWD_CALENDAR_CRON, 'crowd-calendars', pullCrowdCalendars)
