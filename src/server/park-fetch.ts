@@ -3,8 +3,9 @@
  * key-free, nothing to leak, and optional -- PARK_DATA_FETCH=off keeps a
  * machine off the internet and the calendar shows what it has.
  *
- * - Weather: Open-Meteo (free for non-commercial use). The forecast to 16
- *   days, the sub-seasonal outlook to about six weeks from its seasonal
+ * - Weather: the National Weather Service (public, about a week ahead), then
+ *   Open-Meteo (free for non-commercial use): the average of 154 forecast
+ *   runs to about 15 days, the sub-seasonal outlook to about six weeks from its seasonal
  *   endpoint, and ten years of daily archive for what is typical on a date.
  * - Park hours: ThemeParks.wiki, the four parks' ids found once from the
  *   destination's children and kept in a setting.
@@ -41,6 +42,9 @@ import {
   monthOf,
   shiftMonth,
   parseOpenMeteoDaily,
+  parseOpenMeteoRuns,
+  parseWeatherServiceHours,
+  weatherServiceHoursUrl,
   parseOpenMeteoSeasonal,
   parseParkyCrowds,
   parseQueueTimesParks,
@@ -63,7 +67,11 @@ import {
 } from '@/domain'
 import { userAgent } from '@/server/trip-fetch'
 
-export const OPEN_METEO_FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
+export const OPEN_METEO_ENSEMBLE_URL = 'https://ensemble-api.open-meteo.com/v1/ensemble'
+/** The American, the two European (one of them the AI one) and the Canadian forecasts, 154 runs between them, read together. */
+export const FORECAST_MODELS = 'gfs05,ecmwf_ifs025,ecmwf_aifs025,gem_global'
+/** The National Weather Service: public, free, no key. */
+export const WEATHER_SERVICE_URL = 'https://api.weather.gov'
 export const OPEN_METEO_SEASONAL_URL = 'https://seasonal-api.open-meteo.com/v1/seasonal'
 export const OPEN_METEO_ARCHIVE_URL = 'https://archive-api.open-meteo.com/v1/archive'
 export const THEMEPARKS_API_URL = 'https://api.themeparks.wiki/v1'
@@ -94,17 +102,19 @@ async function getJson(url: string, fetchImpl: typeof fetch, who: string): Promi
 
 // ---------------------------------------------------------------- weather
 
-export function openMeteoForecastUrl(destination: TripDestination): string {
+export function openMeteoRunsUrl(destination: TripDestination): string {
   const at = DESTINATIONS[destination]
   const q = new URLSearchParams({
     latitude: at.latitude.toFixed(4),
     longitude: at.longitude.toFixed(4),
-    daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code',
+    hourly: 'temperature_2m,precipitation',
     temperature_unit: 'fahrenheit',
+    precipitation_unit: 'inch',
     timezone: at.timezone,
     forecast_days: String(FORECAST_DAYS),
+    models: FORECAST_MODELS,
   })
-  return `${OPEN_METEO_FORECAST_URL}?${q}`
+  return `${OPEN_METEO_ENSEMBLE_URL}?${q}`
 }
 
 export function openMeteoSeasonalUrl(destination: TripDestination): string {
@@ -133,8 +143,19 @@ export function openMeteoArchiveUrl(destination: TripDestination, from: CivilDat
   return `${OPEN_METEO_ARCHIVE_URL}?${q}`
 }
 
-export async function fetchForecast(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedWeatherDay>> {
-  return parseOpenMeteoDaily(await getJson(openMeteoForecastUrl(destination), fetchImpl, 'The weather service'))
+/** The forecast, averaged over every run, by the day and by the hour. */
+export async function fetchForecast(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<ReturnType<typeof parseOpenMeteoRuns>> {
+  return parseOpenMeteoRuns(await getJson(openMeteoRunsUrl(destination), fetchImpl, 'The weather service'))
+}
+
+/** The National Weather Service's hourly forecast for the park: which of its map squares the park is in, then that square's hours. The square can change, so it is asked each time. */
+export async function fetchWeatherServiceHours(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<ReturnType<typeof parseWeatherServiceHours>> {
+  const at = DESTINATIONS[destination]
+  const who = 'The National Weather Service'
+  const point = await getJson(`${WEATHER_SERVICE_URL}/points/${at.latitude.toFixed(4)},${at.longitude.toFixed(4)}`, fetchImpl, who)
+  const url = weatherServiceHoursUrl(point)
+  if (!url) return { rows: [], reason: `${who} did not say where the park's forecast is.` }
+  return parseWeatherServiceHours(await getJson(url, fetchImpl, who))
 }
 
 export async function fetchSubseasonal(destination: TripDestination, fetchImpl: typeof fetch = fetch): Promise<Parsed<ParsedWeatherDay>> {

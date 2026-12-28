@@ -826,7 +826,7 @@ export default async function TripPage({
             <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
               Which park, rope drop or a lie-in, and what is booked that day. How busy comes from a public crowd calendar
               (1 quiet to 10 packed), fetched only when you ask, shown before it is kept, and never over a level you typed.
-              A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by Open-Meteo, is what is typical for the date
+              A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by the National Weather Service and Open-Meteo, is what is typical for the date
               until the trip is close enough for an outlook, then a forecast.
             </p>
             {planning ? (
@@ -1428,7 +1428,8 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
   const inPark = THEME_PARKS.includes(day.park)
   const levelPark = inPark || isUniversalPark(day.park) ? day.park : 'other'
   const held = lockedPark(day, day.reservations) !== null
-  const yourPick = !held && day.day?.plan.parkChosen === true
+  const yourPick = !held && day.day !== null && day.day.plan.parkChosen
+  const lockedIn = day.day !== null && day.day.plan.locked === true
   return (
     <Card>
       <div id={`day-${day.day?.id ?? day.date}`} className="flex items-baseline justify-between gap-4">
@@ -1437,7 +1438,7 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
         </h3>
         <span className="text-sm">
           {dayParksWords(day.places)}
-          {yourPick ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">(your pick)</span> : null}
+          {yourPick ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">{lockedIn ? '(locked in)' : '(your pick)'}</span> : null}
           {held ? <span className="ml-1 text-xs text-[var(--color-ink-soft)]">(Lightning Lane booked)</span> : null}
         </span>
       </div>
@@ -1450,7 +1451,7 @@ function DayCard({ day, tripId, today, editable, proposal }: { day: DayView; tri
           <span className="block">{proposal.reasons.join(', ')}.</span>
         </details>
       ) : null}
-      {editable && yourPick && day.day ? (
+      {editable && yourPick && day.day && !lockedIn ? (
         <form action={letPlanChooseDayAction} className="mt-1">
           <input type="hidden" name="trip_id" value={tripId} />
           <input type="hidden" name="day_id" value={day.day.id} />

@@ -102,6 +102,8 @@ export interface DayPlanNotes {
   ropeDrop: boolean
   /** A person picked this day's park (or rest, or travel) by hand: the park plan keeps it and plans around it (D32). */
   parkChosen: boolean
+  /** A person locked the day in: it keeps its parks until they unlock it, and nothing is suggested in its place. Absent means no. */
+  locked?: boolean
   /** A rest day the park plan set: settled, and still the plan's to move. Absent means no. */
   restPlanned?: boolean
   /** With Park Hopper: the parks gone on to after the day's first, in order. Absent means none. Read through dayParks. */
@@ -362,6 +364,19 @@ export const SETTLE_PARKS_KEY = 'settle_parks'
 
 export const LIGHTNING_LANE_PASS_NAMES = { multi_pass: 'Lightning Lane Multi Pass', premier: 'Lightning Lane Premier Pass' } as const
 
+/** What can be bought for a day. A day can hold several, each at its own park: Disney sells a Multi Pass at one and a Premier Pass at another (checked Dec 27, 2026). No mix is refused, because a person records what they bought. */
+export const LIGHTNING_LANE_PURCHASES = { ...LIGHTNING_LANE_PASS_NAMES, single_pass: 'Lightning Lane Single Pass' } as const
+export type LightningLanePurchase = keyof typeof LIGHTNING_LANE_PURCHASES
+
+/** The name a purchase is kept under: the pass, and for a Single Pass its ride. */
+export function purchaseName(pass: LightningLanePurchase, ride: string): string {
+  const name = LIGHTNING_LANE_PURCHASES[pass]
+  return pass === 'single_pass' && ride.trim() ? `${name}: ${ride.trim()}` : name
+}
+
+/** The same said beside a park, where "Lightning Lane" is already known. */
+export const shortPassName = (name: string): string => name.replace(/^Lightning Lane (?=\S)/, '')
+
 export interface LightningLaneWindow {
   opensOn: CivilDate
   /** 7 for a stay at a Disney resort (rented DVC points are one), 3 for everyone else. */
@@ -588,13 +603,15 @@ export function crowdFreshness(level: Pick<CrowdLevel, 'fetchedOn'>, today: Civi
   return { ageDays, stale: ageDays > staleAfterDays }
 }
 
-/** "quiet", "busy", "packed": a word for a level, for a person who does not think in tens. */
-export function crowdWord(level: number): string {
-  if (level <= 3) return 'quiet'
-  if (level <= 6) return 'moderate'
-  if (level <= 8) return 'busy'
-  return 'packed'
+/** The colour step for a level, 1 to 5: two levels a step on the green-to-red scale (--color-busy-1..5, D32), so it reads at a glance. */
+export function busynessStep(level: number): 1 | 2 | 3 | 4 | 5 {
+  return Math.max(1, Math.min(5, Math.ceil(Math.round(level) / 2))) as 1 | 2 | 3 | 4 | 5
 }
+
+const CROWD_WORDS = { 1: 'very quiet', 2: 'quiet', 3: 'moderate', 4: 'busy', 5: 'packed' } as const
+
+/** A word for a level, for a person who does not think in tens. One word a colour step, so two levels in one colour never read as two different words. */
+export const crowdWord = (level: number): string => CROWD_WORDS[busynessStep(level)]
 
 // ---------------------------------------------------------------- which week
 
