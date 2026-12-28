@@ -1394,15 +1394,17 @@ principles, and they are non-negotiable.
   Disney park of a day on the parks page (`lane-figures.tsx`), what Multi Pass
   and each Single Pass ride cost, and when each ride's Lightning Lane ran out.
   Recent history (30 days of prices, seven of sellouts) is always said with
-  its days and never as a forecast; a price for the date itself, about
-  `LANE_PRICE_DAYS_AHEAD` (10) days ahead, is said apart. No trip total, plan
+  its days and never as a forecast; a price for the date itself, on sale about
+  ten days ahead, is said apart. No trip total, plan
   or advice reads any of it. SupaPark's public tools again, kept raw and parsed
   at view time, asked once a night (`LIGHTNING_LANE_CRON`) while a Disney World
-  trip is coming up. **`get_multi_pass_price` does not answer with Multi Pass
-  prices**: on Dec 28, 2026 it gave TRON's Single Pass price for Magic Kingdom,
-  and for a date it does not know the last date it does. `parseDatePrices`
-  believes only the product and date an answer names; the usual Multi Pass
-  price comes from a ride's history (`MULTI_PASS_RIDE`). The credit and the
+  trip is coming up. Each request is a fixed address and each answer is
+  checked against a zod shape; one that does not fit gives no figure, and the
+  page says so. **`get_multi_pass_price` is not used**: on Dec 28, 2026 it gave
+  Single Pass prices, over MCP as well, and the last date it knew for any date
+  past it. The dated prices are SupaPark's published downloads (`data.json` for
+  Multi Pass, a CSV for Single Pass, which has no JSON); the usual Multi Pass
+  price is a ride's history (`MULTI_PASS_RIDE`). The credit and the
   date read show with every figure, as for dining. SupaPark has nothing on
   Premier Pass or Universal's Express.
 - **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
@@ -1533,7 +1535,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1568 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1567 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

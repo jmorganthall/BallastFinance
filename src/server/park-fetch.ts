@@ -314,19 +314,19 @@ export function supaParkDiningUrls(): { hardest: string[]; openings: string[] } 
 
 /**
  * Every address the Lightning Lane figures come from: for each park the week's
- * sellout times, the Single Pass prices and the Multi Pass price history, and
- * for each park and date a price for that date. get_multi_pass_price does not
- * answer with Multi Pass prices, whatever its name says: see
- * lightning-lane-figures.ts.
+ * sellout times, the usual Single Pass prices and the Multi Pass price
+ * history, and the two files SupaPark publishes with the prices of the days
+ * on sale. Why not get_multi_pass_price: see lightning-lane-figures.ts.
  */
-export function supaParkLaneUrls(dates: readonly CivilDate[]): { sellouts: string[]; singles: string[]; multi: string[]; onDates: string[] } {
+export function supaParkLaneUrls(): { sellouts: string[]; singles: string[]; multi: string[]; multiOnDates: string[]; singleOnDates: string[] } {
   const parks = Object.values(SUPAPARK_PARKS).map((p) => p.asked)
   const url = (tool: string, params: Record<string, string>) => `${SUPAPARK_TOOLS_URL}/${tool}?${new URLSearchParams(params)}`
   return {
     sellouts: parks.map((park) => url('get_lightning_lane_sellouts', { park, range: 'week', limit: '25' })),
     singles: parks.map((park) => url('get_lightning_lane_prices', { park })),
     multi: Object.values(MULTI_PASS_RIDE).map((slug) => url('get_lightning_lane_history', { slug, days: String(LANE_HISTORY_DAYS) })),
-    onDates: parks.flatMap((park) => dates.map((date) => url('get_multi_pass_price', { park, date }))),
+    multiOnDates: ['https://supapark.com/lightning-lane/multi-pass/prices/data.json'],
+    singleOnDates: ['https://supapark.com/data/single-pass-prices.csv'],
   }
 }
 

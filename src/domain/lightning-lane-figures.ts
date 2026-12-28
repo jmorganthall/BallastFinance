@@ -15,17 +15,20 @@
  * (LIGHTNING_LANE_CREDIT). They are for reading only: no trip total, plan or
  * advice uses them, and nothing here is stored; the answers are kept raw.
  *
- * SupaPark's get_multi_pass_price does not answer with a Multi Pass price.
- * Seen on Dec 28, 2026: it said $25 for Magic Kingdom, labelled
- * "single-pass", on a day SupaPark's own page had Multi Pass at $45; $25 was
- * TRON's Single Pass price. For a date it does not know it answers with the
- * last one it does. So an answer is believed only for the product and the
- * date it names, and the usual Multi Pass price comes from
- * get_lightning_lane_history instead.
+ * Every request is a fixed address and every answer is checked against the
+ * shape written here before a figure is read from it. An answer in another
+ * shape gives no figure and a sentence saying so, never a guess.
+ *
+ * SupaPark's get_multi_pass_price is not used, by plain address or by MCP,
+ * which answer alike. Seen on Dec 28, 2026: it said $25 for Magic Kingdom,
+ * labelled "single-pass", when Multi Pass was $45, and for a date it does not
+ * know it answers with the last one it does. The price for a date comes from
+ * the downloads SupaPark publishes with its price history, which name the
+ * date, the park and, for Single Pass, the ride.
  */
 
 import { z } from 'zod'
-import { addDays, compareDates, type CivilDate } from './dates'
+import { compareDates, type CivilDate } from './dates'
 import { parkFromSupaPark } from './dining'
 import type { Parsed } from './park-data'
 import type { ThemePark } from './park-day-plan'
@@ -35,9 +38,6 @@ export const LIGHTNING_LANE_CREDIT = {
   selloutsUrl: 'https://supapark.com/lightning-lane/sellout',
   pricesUrl: 'https://supapark.com/lightning-lane/multi-pass/prices',
 } as const
-
-/** How far ahead SupaPark had a price for a date (Dec 28, 2026: through Jan 7). */
-export const LANE_PRICE_DAYS_AHEAD = 10
 
 /** How many past days the usual Multi Pass price is taken over. */
 export const LANE_HISTORY_DAYS = 30
@@ -75,7 +75,8 @@ export interface SinglePassRide extends UsualPrice {
 export interface DatePrice {
   park: ThemePark
   date: CivilDate
-  product: 'multi' | 'single'
+  /** The Single Pass ride's slug; null for the park's Multi Pass. */
+  ride: string | null
   cents: number
 }
 
@@ -94,7 +95,8 @@ export interface RideSellout {
 // ---------------------------------------------------------------- reading SupaPark's answers
 
 const civil = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
-const dollars = z.number().positive()
+/** Dollars a person. Far past what either pass has cost ($45 at most) it is some other figure, such as cents. */
+const dollars = z.number().positive().max(200)
 const cents = (usd: number) => Math.round(usd * 100)
 
 const PARK_BY_NAME: Record<string, ThemePark> = {
@@ -148,23 +150,36 @@ export function parseSinglePassPrices(json: unknown): Parsed<SinglePassRide> {
   return { rows, reason: rows.length === 0 ? 'SupaPark did not say what Single Pass costs.' : null }
 }
 
-const dateAnswer = z.object({
-  park_slug: z.string(),
-  requested_date: civil,
-  prices: z.array(z.object({ product: z.string(), price_cents: z.number().int().positive(), date: civil })),
+const onSaleAnswer = z.object({
+  on_sale: z.array(z.object({ park: z.string(), dates: z.array(z.object({ date: civil, price: dollars })) })),
 })
-const PRODUCTS: Record<string, DatePrice['product']> = { 'single-pass': 'single', 'multi-pass': 'multi' }
 
-/** Only prices for the very date asked about, and as the product the answer says. None yet is ordinary, so it gives no reason. */
-export function parseDatePrices(json: unknown): Parsed<DatePrice> {
-  const answer = dateAnswer.safeParse(json)
-  if (!answer.success) return { rows: [], reason: 'SupaPark did not say what a date costs.' }
-  const park = parkFromSupaPark(answer.data.park_slug)
-  const rows = answer.data.prices.flatMap((p): DatePrice[] => {
-    const product = PRODUCTS[p.product]
-    return park && product && p.date === answer.data.requested_date ? [{ park, date: p.date, product, cents: p.price_cents }] : []
+/** The Multi Pass price of every date on sale, about ten days ahead. */
+export function parseMultiPassOnSale(json: unknown): Parsed<DatePrice> {
+  const answer = onSaleAnswer.safeParse(json)
+  const rows = (answer.success ? answer.data.on_sale : []).flatMap((p): DatePrice[] => {
+    const park = parkFromSupaPark(p.park)
+    return park ? p.dates.map((d) => ({ park, date: d.date, ride: null, cents: cents(d.price) })) : []
   })
-  return { rows, reason: null }
+  return { rows, reason: rows.length === 0 ? 'SupaPark did not say what Multi Pass costs on the days ahead.' : null }
+}
+
+/** One line of a CSV: a cell in quotes may hold commas, and "" is a quote. */
+const cells = (line: string) => [...line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map((m) => (m[1] === undefined ? m[2]! : m[1].replaceAll('""', '"')))
+
+const singleRow = z.object({ date: civil, attraction_slug: z.string().min(1), park: z.string(), price_usd: z.string().regex(/^\d+(\.\d+)?$/).transform(Number).pipe(dollars) })
+
+/** Each Single Pass ride's price on each date, from the file SupaPark publishes: it has no JSON for these. Columns are found by name, so one added or moved changes nothing. */
+export function parseSinglePassDates(text: unknown): Parsed<DatePrice> {
+  const [header, ...lines] = typeof text === 'string' ? text.trim().split(/\r?\n/) : []
+  const names = cells(header ?? '')
+  const rows = lines.flatMap((line): DatePrice[] => {
+    const values = cells(line)
+    const row = singleRow.safeParse(Object.fromEntries(names.map((n, i) => [n, values[i]])))
+    const park = row.success ? PARK_BY_NAME[row.data.park.trim().toLowerCase()] : undefined
+    return row.success && park ? [{ park, date: row.data.date, ride: row.data.attraction_slug, cents: cents(row.data.price_usd) }] : []
+  })
+  return { rows, reason: rows.length === 0 ? 'SupaPark did not say what Single Pass costs on the days ahead.' : null }
 }
 
 const selloutAnswer = z.object({ range: z.literal('week'), window: z.object({ from: civil, to: civil }), items: z.array(z.unknown()) })
@@ -207,6 +222,8 @@ export interface LightningLaneFigures {
   sellouts: RideSellout[]
   /** The day the oldest of them was read; null when none have been. */
   readOn: CivilDate | null
+  /** What was read but not understood, in words. */
+  problems: string[]
 }
 
 export interface LanesOnDay {
@@ -231,19 +248,14 @@ export function lanesOnDay(figures: LightningLaneFigures, park: ThemePark, date:
   const usual = at(figures.multi)[0] ?? null
   const singles = at(figures.singles).sort((a, b) => b.medianCents - a.medianCents)
   const sellouts = at(figures.sellouts).sort((a, b) => goneOrder(a.goneAt) - goneOrder(b.goneAt))
-  const priced = (product: DatePrice['product']) => at(figures.onDates).find((p) => p.date === date && p.product === product)?.cents ?? null
-  const multiOnDate = priced('multi')
-  const singleOnDate = priced('single')
+  const priced = (ride: string | null) => at(figures.onDates).find((p) => p.date === date && p.ride === ride)?.cents ?? null
+  const multiOnDate = priced(null)
   if (!usual && singles.length === 0 && sellouts.length === 0 && multiOnDate === null) return null
-  // The date's Single Pass price does not name its ride: it is the one whose usual price is nearest, and nobody's on a tie.
-  const away = (s: SinglePassRide) => Math.abs(s.medianCents - (singleOnDate ?? 0))
-  const nearest = Math.min(...singles.map(away))
-  const its = singles.filter((s) => away(s) === nearest)
   return {
     park,
     date,
     multi: { usual, onDateCents: multiOnDate },
-    singles: singles.map((ride) => ({ ride, onDateCents: singleOnDate !== null && its.length === 1 && its[0] === ride ? singleOnDate : null })),
+    singles: singles.map((ride) => ({ ride, onDateCents: priced(ride.slug) })),
     runOut: sellouts.filter((s) => s.goneAt !== null).map((s) => ({ ...s, single: singles.some((r) => r.slug === s.slug) })),
     lasting: sellouts.filter((s) => s.goneAt === null),
     soldOutOver: sellouts[0] ? { from: sellouts[0].from, to: sellouts[0].to } : null,
@@ -256,7 +268,3 @@ export function goneWords(goneAt: number | 'before_7am'): string {
   const hour = Math.floor(goneAt / 60)
   return `${hour % 12 === 0 ? 12 : hour % 12}:${String(goneAt % 60).padStart(2, '0')}\u00a0${hour < 12 ? 'AM' : 'PM'}`
 }
-
-/** The trip days near enough for SupaPark to have a price for the date. */
-export const datesWithLanePrices = (dates: readonly CivilDate[], today: CivilDate): CivilDate[] =>
-  [...new Set(dates)].filter((d) => compareDates(d, today) >= 0 && compareDates(d, addDays(today, LANE_PRICE_DAYS_AHEAD)) <= 0).sort(compareDates)

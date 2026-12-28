@@ -560,9 +560,8 @@ import {
   DINING_SOURCE,
   parseHardestTables,
   parseTableOpenings,
-  datesWithLanePrices,
-  LANE_PRICE_DAYS_AHEAD,
-  parseDatePrices,
+  parseMultiPassOnSale,
+  parseSinglePassDates,
   parseMultiPassHistory,
   parseSinglePassPrices,
   parseWeekSellouts,
@@ -5026,7 +5025,7 @@ export class Engine {
       stays: [...stays],
       parkDays: facts.parkDays ?? null,
       universal: goesToUniversal(days, stays, reservations),
-      lightningLanes: await this.lightningLaneFigures(days.map((d) => d.date)),
+      lightningLanes: await this.lightningLaneFigures(),
     }
   }
 
@@ -5076,7 +5075,8 @@ export class Engine {
       wanted.flatMap((url) => {
         const row = rows.find((r) => r.url === url)
         if (!row) return []
-        let json: unknown = null
+        // A file that is not JSON goes to its parser as text.
+        let json: unknown = row.body
         try {
           json = JSON.parse(row.body)
         } catch (error) {
@@ -5097,27 +5097,27 @@ export class Engine {
     return { tables, readOn, problems: [...problems] }
   }
 
-  /** Lightning Lane prices and sellout times, for these days of a trip. Only reads. */
-  private async lightningLaneFigures(dates: readonly CivilDate[]): Promise<LightningLaneFigures> {
-    const urls = supaParkLaneUrls(datesWithLanePrices(dates, this.today()))
+  /** Lightning Lane prices and sellout times. Only reads. */
+  private async lightningLaneFigures(): Promise<LightningLaneFigures> {
+    const urls = supaParkLaneUrls()
     const { read, problems, readOn } = await this.keptSupaPark(Object.values(urls).flat())
     const figures = {
       sellouts: read(urls.sellouts, parseWeekSellouts),
       singles: read(urls.singles, parseSinglePassPrices),
       multi: read(urls.multi, parseMultiPassHistory),
-      onDates: read(urls.onDates, parseDatePrices),
-      readOn,
+      onDates: [...read(urls.multiOnDates, parseMultiPassOnSale), ...read(urls.singleOnDates, parseSinglePassDates)],
     }
-    for (const problem of problems) console.error(`[lightning lane] ${problem}`)
-    return figures
+    return { ...figures, readOn, problems: [...problems] }
   }
 
-  /** The Disney World trips not put away and not over. */
-  private async disneyTripsComing(): Promise<{ startDate: CivilDate; endDate: CivilDate }[]> {
-    return this.db
-      .select({ startDate: tripsTable.startDate, endDate: tripsTable.endDate })
+  /** Whether a Disney World trip, not put away, is still to come or on now. */
+  private async disneyTripComing(): Promise<boolean> {
+    const [coming] = await this.db
+      .select({ id: tripsTable.id })
       .from(tripsTable)
       .where(and(isNull(tripsTable.retiredAt), eq(tripsTable.destination, 'wdw'), gte(tripsTable.endDate, this.today())))
+      .limit(1)
+    return coming !== undefined
   }
 
   /** Ask SupaPark for each address not read since a day, a second apart, and keep the answers raw. The first refusal stops it. */
@@ -5146,23 +5146,15 @@ export class Engine {
    */
   async refreshDining(options: { fetchImpl?: typeof fetch; pauseMs?: number; now?: boolean } = {}): Promise<{ asked: number; problem: string | null }> {
     const today = this.today()
-    if (!options.now && (await this.disneyTripsComing()).length === 0) return { asked: 0, problem: null }
+    if (!options.now && !(await this.disneyTripComing())) return { asked: 0, problem: null }
     const urls = supaParkDiningUrls()
     return this.askSupaPark([...urls.hardest, ...urls.openings], options.now ? today : addDays(today, 1 - DINING_READ_EVERY_DAYS), options)
   }
 
-  /**
-   * Ask SupaPark for Lightning Lane prices and sellout times, once a day
-   * while a Disney World trip is coming up. Prices for a date are asked only
-   * for that trip's days, and only once they are near enough to have one.
-   */
+  /** Ask SupaPark for Lightning Lane prices and sellout times, once a day while a Disney World trip is coming up. */
   async refreshLightningLanes(options: { fetchImpl?: typeof fetch; pauseMs?: number } = {}): Promise<{ asked: number; problem: string | null }> {
-    const today = this.today()
-    const trips = await this.disneyTripsComing()
-    if (trips.length === 0) return { asked: 0, problem: null }
-    const ahead = Array.from({ length: LANE_PRICE_DAYS_AHEAD + 1 }, (_, n) => addDays(today, n))
-    const urls = supaParkLaneUrls(ahead.filter((d) => trips.some((t) => compareDates(t.startDate, d) <= 0 && compareDates(d, t.endDate) <= 0)))
-    return this.askSupaPark(Object.values(urls).flat(), today, options)
+    if (!(await this.disneyTripComing())) return { asked: 0, problem: null }
+    return this.askSupaPark(Object.values(supaParkLaneUrls()).flat(), this.today(), options)
   }
 
   /** How much each park matters on this trip; one nobody has said is one they would like. */
