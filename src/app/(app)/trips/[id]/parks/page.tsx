@@ -321,10 +321,12 @@ export default async function SettleParksPage({ params, searchParams }: { params
               advice={adviceOn(advice, d.dayId)}
               hopper={advice.hopper}
               picked={advice.picked}
+              laneFigures={view.lightningLanes}
             />
           ))}
         </div>
       )}
+      {view.lightningLanes.problems.length > 0 ? <p className={`mt-4 ${fine}`}>Some Lightning Lane figures are missing. {view.lightningLanes.problems.join(' ')}</p> : null}
       <p className={`mt-4 ${fine}`}>
         Crowds, park by park:{' '}
         <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">

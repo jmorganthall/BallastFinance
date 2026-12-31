@@ -17,7 +17,8 @@
  *
  * - Dining: SupaPark's public tools, how hard each Disney World restaurant is
  *   to book and when given-up tables appear. Free with its name and a link
- *   shown. One tool needs the household's own key, which is optional: a
+ *   shown. Its Lightning Lane tools give sellout times and prices, on the same
+ *   terms. One tool needs the household's own key, which is optional: a
  *   table alert, asked for by a press (watchForTable).
  *
  * DVC availability stays where D26 put it (trip-fetch.ts); there is no
@@ -37,6 +38,8 @@
 import {
   supaParkRefusal,
   SUPAPARK_PARKS,
+  LANE_HISTORY_DAYS,
+  MULTI_PASS_RIDE,
   DESTINATIONS,
   addDays,
   monthOf,
@@ -307,6 +310,24 @@ export function supaParkDiningUrls(): { hardest: string[]; openings: string[] } 
   const urls = (tool: keyof typeof SUPAPARK_MOST) =>
     [null, ...Object.values(SUPAPARK_PARKS)].map((p) => `${SUPAPARK_TOOLS_URL}/${tool}?${new URLSearchParams({ ...(p ? { park: p.asked } : {}), limit: String(SUPAPARK_MOST[tool]) })}`)
   return { hardest: urls('get_hardest_dining_reservations'), openings: urls('get_dining_drop_odds') }
+}
+
+/**
+ * Every address the Lightning Lane figures come from: for each park the week's
+ * sellout times, the usual Single Pass prices and the Multi Pass price
+ * history, and the two files SupaPark publishes with the prices of the days
+ * on sale. Why not get_multi_pass_price: see lightning-lane-figures.ts.
+ */
+export function supaParkLaneUrls(): { sellouts: string[]; singles: string[]; multi: string[]; multiOnDates: string[]; singleOnDates: string[] } {
+  const parks = Object.values(SUPAPARK_PARKS).map((p) => p.asked)
+  const url = (tool: string, params: Record<string, string>) => `${SUPAPARK_TOOLS_URL}/${tool}?${new URLSearchParams(params)}`
+  return {
+    sellouts: parks.map((park) => url('get_lightning_lane_sellouts', { park, range: 'week', limit: '25' })),
+    singles: parks.map((park) => url('get_lightning_lane_prices', { park })),
+    multi: Object.values(MULTI_PASS_RIDE).map((slug) => url('get_lightning_lane_history', { slug, days: String(LANE_HISTORY_DAYS) })),
+    multiOnDates: ['https://supapark.com/lightning-lane/multi-pass/prices/data.json'],
+    singleOnDates: ['https://supapark.com/data/single-pass-prices.csv'],
+  }
 }
 
 /** One of SupaPark's answers, as it came. */

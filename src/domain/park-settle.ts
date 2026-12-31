@@ -7,6 +7,7 @@
  * reservations and choices; "settled" is never stored.
  */
 
+import type { LightningLaneFigures } from './lightning-lane-figures'
 import { compareDates, type CivilDate } from './dates'
 import { humanDistance } from './next-due'
 import { blendWeather, busynessFor, dataAge, splitWeather } from './park-data'
@@ -38,6 +39,8 @@ export interface ParkSettleView {
   parkDays: number | null
   /** The trip goes to Universal, so its parks are open on every day rather than folded away. */
   universal: boolean
+  /** What Lightning Lanes cost and when they run out. For reading only: no plan or advice uses them. */
+  lightningLanes: LightningLaneFigures
 }
 
 /**

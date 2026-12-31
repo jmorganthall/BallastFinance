@@ -17,6 +17,7 @@ import {
   isDayOff,
   isThemePark,
   isUniversalPark,
+  lanesOnDay,
   LIGHTNING_LANE_PURCHASES,
   mayAddParks,
   ownWeather,
@@ -31,6 +32,7 @@ import {
   worseWords,
   type DayAdvice,
   type HopAdvice,
+  type LightningLaneFigures,
   type LightningLanePurchase,
   type ParkDayComparison,
   type ParkOnDay,
@@ -49,6 +51,7 @@ import { clockWords } from '../../park-calendar'
 import { input, smallButton } from '../../shared'
 import { DayControls, Icon, SwapLine } from './day-controls'
 import { dayName } from './day-name'
+import { LaneFigures } from './lane-figures'
 
 const fine = 'text-xs text-[var(--color-ink-soft)]'
 const quiet = 'min-h-11 text-sm text-[var(--color-accent)] underline underline-offset-4'
@@ -261,12 +264,14 @@ export function DayCard({
   advice,
   hopper,
   picked,
+  laneFigures,
 }: {
   day: ParkDayComparison
   /** What Ballast says about this day, given the picks so far. */
   advice: DayAdvice
   hopper: TripHopper
   picked: number
+  laneFigures: LightningLaneFigures
   tripId: string
   priorities: ParkPriorities
   stay: TripStay | null
@@ -287,6 +292,8 @@ export function DayCard({
   const canHop = mayAddParks(hopper) && day.state !== 'off' && first !== undefined && isThemePark(first)
   const mine = day.state === 'yours' || day.state === 'locked'
   const settled = day.proposed !== null && !day.undecided && day.proposed.park === day.current
+  // The Disney parks the day has, else the one Ballast would pick.
+  const laneParks = (mine || settled ? day.places : day.proposed ? [day.proposed.park] : []).filter(isThemePark)
   const row = (on: ParkOnDay<TicketedPark>) => <ParkRow key={on.park} on={on} lanes={lanes.filter((r) => r.park === on.park)} day={day} tripId={tripId} priorities={priorities} editable={editable} canHop={canHop} />
   return (
     <Card>
@@ -419,6 +426,11 @@ export function DayCard({
         ))}
       </ul>
       {editable && day.held === null ? <NoPark day={day} tripId={tripId} /> : null}
+
+      {laneParks.map((park) => {
+        const known = lanesOnDay(laneFigures, park, day.date)
+        return known ? <LaneFigures key={park} lanes={known} readOn={laneFigures.readOn} /> : null
+      })}
 
       {others.length > 0 ? (
         <p className={`mt-2 ${fine}`}>
