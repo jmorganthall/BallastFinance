@@ -7,6 +7,7 @@
  * reservations and choices; "settled" is never stored.
  */
 
+import type { LightningLaneFigures } from './lightning-lane-figures'
 import { compareDates, type CivilDate } from './dates'
 import { humanDistance } from './next-due'
 import { blendWeather, busynessFor, dataAge, splitWeather } from './park-data'
@@ -38,6 +39,8 @@ export interface ParkSettleView {
   parkDays: number | null
   /** The trip goes to Universal, so its parks are open on every day rather than folded away. */
   universal: boolean
+  /** What Lightning Lanes cost and when they run out. For reading only: no plan or advice uses them. */
+  lightningLanes: LightningLaneFigures
 }
 
 /**
@@ -106,7 +109,7 @@ export function settleStatus(input: {
           ? `${ahead.length === 1 ? 'Your park day needs' : `All ${days(ahead.length)} need`} a park`
           : `${needPark.length} of ${days(ahead.length)} still ${needPark.length === 1 ? 'needs' : 'need'} a park`
 
-  let bookingLine = 'No Lightning Lane is planned for this trip, so there is no booking day to beat.'
+  let bookingLine = booked > 0 ? `A Lightning Lane is booked on ${booked} of ${days(ahead.length)}.` : 'No Lightning Lane is planned for this trip, so there is no booking day to beat.'
   if (window) {
     const away = compareDates(window.opensOn, today)
     const name = LIGHTNING_LANE_PASS_NAMES[window.pass]

@@ -19,13 +19,14 @@ import {
   fetchThemeParksChildren,
   fetchThemeParksSchedule,
   openMeteoArchiveUrl,
-  openMeteoForecastUrl,
-  openMeteoRainUrl,
+  openMeteoRunsUrl,
   openMeteoSeasonalUrl,
   parkDataFetchEnabled,
   queueTimesWaitsUrl,
+  supaParkKey,
   themeParksChildrenUrl,
   themeParksScheduleUrl,
+  watchForTable,
 } from '../park-fetch'
 
 interface Seen {
@@ -46,11 +47,8 @@ describe('the switch and the URLs', () => {
   })
 
   it('asks Open-Meteo for Fahrenheit at the park point on the park clock', () => {
-    expect(openMeteoForecastUrl('wdw')).toBe(
-      'https://api.open-meteo.com/v1/forecast?latitude=28.3852&longitude=-81.5639&daily=temperature_2m_max%2Ctemperature_2m_min%2Cweather_code&temperature_unit=fahrenheit&timezone=America%2FNew_York&forecast_days=16',
-    )
-    expect(openMeteoRainUrl('wdw')).toBe(
-      'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=28.3852&longitude=-81.5639&daily=precipitation_sum&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=16&models=gfs05%2Cecmwf_ifs025',
+    expect(openMeteoRunsUrl('wdw')).toBe(
+      'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=28.3852&longitude=-81.5639&hourly=temperature_2m%2Cprecipitation&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=16&models=gfs05%2Cecmwf_ifs025%2Cecmwf_aifs025%2Cgem_global',
     )
     expect(openMeteoSeasonalUrl('wdw')).toBe(
       'https://seasonal-api.open-meteo.com/v1/seasonal?latitude=28.3852&longitude=-81.5639&daily=temperature_2m_max%2Ctemperature_2m_min&temperature_unit=fahrenheit&timezone=America%2FNew_York',
@@ -67,12 +65,13 @@ describe('the switch and the URLs', () => {
 })
 
 describe('the weather adapters', () => {
-  const daily = { daily: { time: ['2026-09-27'], temperature_2m_max: [91.4], temperature_2m_min: [74.5], weather_code: [3] } }
+  const time = Array.from({ length: 24 }, (_, h) => `2026-09-27T${String(h).padStart(2, '0')}:00`)
+  const runs = { hourly: { time, ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`temperature_2m_member${i}`, time.map((t) => (t.endsWith('T14:00') ? 91.4 : 74.5))])) } }
 
   it('fetches the forecast with the app User-Agent and no origin or referer, and reads it', async () => {
     const seen: Seen[] = []
-    expect(await fetchForecast('wdw', answering(daily, 200, seen))).toEqual({ rows: [{ date: '2026-09-27', highF: 91, lowF: 75, precipChance: null }], reason: null })
-    expect(seen[0]!.url).toBe(openMeteoForecastUrl('wdw'))
+    expect((await fetchForecast('wdw', answering(runs, 200, seen))).days).toEqual({ rows: [{ date: '2026-09-27', highF: 91, lowF: 75, precipChance: null }], reason: null })
+    expect(seen[0]!.url).toBe(openMeteoRunsUrl('wdw'))
     expect(seen[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
     expect(seen[0]!.headers.accept).toBe('application/json')
     expect(Object.keys(seen[0]!.headers).map((k) => k.toLowerCase())).not.toContain('origin')
@@ -81,7 +80,7 @@ describe('the weather adapters', () => {
 
   it('throws on an error status so the last good rows stay, and answers nothing for a body that is not JSON', async () => {
     await expect(fetchForecast('wdw', answering('busy', 503))).rejects.toThrow('503')
-    expect(await fetchForecast('wdw', answering('<html>captive portal</html>'))).toEqual({ rows: [], reason: 'The weather service did not answer with JSON.' })
+    expect(await fetchForecast('wdw', answering('<html>captive portal</html>'))).toMatchObject({ days: { rows: [], reason: 'The weather service did not answer with JSON.' } })
   })
 
   it('fetches the seasonal outlook and averages its members', async () => {
@@ -92,7 +91,7 @@ describe('the weather adapters', () => {
 
   it('fetches ten years of archive ending a week ago', async () => {
     const seen: Seen[] = []
-    expect((await fetchArchive('wdw', '2026-09-26', answering(daily, 200, seen))).rows).toHaveLength(1)
+    expect((await fetchArchive('wdw', '2026-09-26', answering({ daily: { time: ['2026-09-27'], temperature_2m_max: [91.4], temperature_2m_min: [74.5] } }, 200, seen))).rows).toHaveLength(1)
     expect(seen[0]!.url).toContain('start_date=2016-09-19&end_date=2026-09-19')
   })
 })
@@ -181,5 +180,37 @@ describe('the live waits adapters', () => {
     expect(seen[0]!.url).toBe('https://queue-times.com/parks/6/queue_times.json')
     expect(seen[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
     await expect(fetchQueueTimesWaits({ park: 'magic_kingdom', id: '6', name: 'Magic Kingdom' }, answering('', 502))).rejects.toThrow('502')
+  })
+})
+
+describe('a table alert from SupaPark', () => {
+  const ask = { restaurant: 'nomad-lounge', date: '2027-03-08', partySize: 4 }
+
+  it('takes only a free account key, and none is the ordinary case', () => {
+    expect(supaParkKey({})).toBeNull()
+    expect(supaParkKey({ SUPAPARK_KEY: ' ' })).toBeNull()
+    expect(supaParkKey({ SUPAPARK_KEY: 'spk_live_abc' })).toBeNull()
+    expect(supaParkKey({ SUPAPARK_KEY: ' sp_abc ' })).toBe('sp_abc')
+  })
+
+  it('sends the documented call, and a refusal comes back in words without the key', async () => {
+    const sent: { url: string; init: RequestInit | undefined }[] = []
+    const answering = (status: number, body: unknown): typeof fetch => async (url, init) => {
+      sent.push({ url: String(url), init })
+      return new Response(JSON.stringify(body), { status })
+    }
+    expect(await watchForTable(ask, 'sp_secret', answering(200, {}))).toBeNull()
+    expect(sent[0]!.url).toBe('https://supapark.com/api/agent/tools/watch_dining')
+    expect(new Headers(sent[0]!.init?.headers).get('authorization')).toBe('Bearer sp_secret')
+    expect(new Headers(sent[0]!.init?.headers).get('origin')).toBeNull()
+    expect(JSON.parse(String(sent[0]!.init?.body))).toEqual({ restaurant: 'nomad-lounge', date: '2027-03-08', party_size: 4 })
+    const answers = [
+      await watchForTable(ask, 'sp_secret', answering(422, { error: 'Your plan allows one watch.' })),
+      await watchForTable(ask, 'sp_secret', answering(500, 'x')),
+      await watchForTable(ask, 'sp_secret', answering(401, {})),
+      await watchForTable(ask, 'sp_secret', async () => Promise.reject(new Error('sp_secret'))),
+    ]
+    expect(answers.slice(0, 2)).toEqual(['SupaPark said: Your plan allows one watch.', 'SupaPark answered 500.'])
+    expect(answers.join(' ')).not.toContain('sp_secret')
   })
 })

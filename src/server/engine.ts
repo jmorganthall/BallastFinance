@@ -34,6 +34,7 @@ import {
   resortNightPoints as resortNightPointsTable,
   parkHours as parkHoursTable,
   parkWeather as parkWeatherTable,
+  parkWeatherHours as parkWeatherHoursTable,
   waitObservations as waitObservationsTable,
   recurringExpenses as recurringExpensesTable,
   incomeSources as incomeSourcesTable,
@@ -66,9 +67,23 @@ import {
 import {
   balanceHistory,
   type BalanceHistory,
+  debtOverTime,
+  type DebtOverTimeLine,
   parseResortingsPrices,
   RESORTINGS_SOURCE,
-  rateSwings,
+  settleRates,
+  type LodgingRead,
+  type PointsRead,
+  crowdReadProblem,
+  nextTry,
+  sourceHealth,
+  DATA_SOURCES,
+  type DataSourceKey,
+  type DataSourceRow,
+  type SourceFacts,
+  type DeclinedRate,
+  type SourceTry,
+  type TriedSource,
   type RateSwing,
   shiftMonth,
   RESORTINGS_URL,
@@ -407,7 +422,11 @@ import {
   normalsForDates,
   normalsFromArchive,
   OPEN_METEO_SOURCE,
-  withRainChance,
+  WEATHER_SERVICE_SOURCE,
+  bestForecast,
+  rainRunsFrom,
+  type HourlyWeather,
+  type ParkHourlyWeather,
   OUTLOOK_SOURCE,
   PARKY_SOURCE,
   CROWD_PARKS,
@@ -428,10 +447,14 @@ import {
   compareParkDays,
   settleStatus,
   planGaps,
-  lockedPark,
+  lanedParks,
+  parksWithLanes,
   TRIP_PARKS,
   checkHops,
   dayParks,
+  defaultPark,
+  needsPark,
+  weekdayName,
   dayWithBoth,
   dayWithPick,
   hopsWithoutHopper,
@@ -545,12 +568,27 @@ import {
   type SimplifiPaste,
   type SimplifiRow,
   type SimplifiTarget,
+  diningDays,
+  diningTables,
+  DINING_READ_EVERY_DAYS,
+  DINING_SOURCE,
+  parseHardestTables,
+  parseTableOpenings,
+  parseMultiPassOnSale,
+  parseSinglePassDates,
+  parseMultiPassHistory,
+  parseSinglePassPrices,
+  parseWeekSellouts,
+  type LightningLaneFigures,
+  type DiningTable,
+  type DiningView,
+  type Parsed,
 } from '@/domain'
 import { fetchPointChart, fetchResortingsPage, fetchSchoolCalendarIcal, politely, pullCrowdCalendar, pullDvcListings, tripFetchEnabled } from '@/server/trip-fetch'
 import {
   fetchArchive,
   fetchForecast,
-  fetchRainChance,
+  fetchWeatherServiceHours,
   fetchCrowdMonth,
   fetchQueueTimesParks,
   fetchQueueTimesWaits,
@@ -560,6 +598,10 @@ import {
   fetchThemeParksChildren,
   fetchThemeParksHours,
   HOURS_DAYS_AHEAD,
+  parkDataFetchEnabled,
+  fetchSupaPark,
+  supaParkDiningUrls,
+  supaParkLaneUrls,
 } from '@/server/park-fetch'
 
 /** What a Done on This week did (D62). */
@@ -582,7 +624,7 @@ interface DoneInstructionInput {
   note?: string
 }
 
-/** A rates page read and held for a person to keep (D55 (5)). */
+/** The rates a read left as a question, because each moved more than a fifth (D70). A hold from before Dec 27, 2026 is a whole page, settled by `settleWaitingData`. */
 export interface LodgingPull {
   source: string
   label: string
@@ -656,6 +698,7 @@ export type CreatePackageResult =
   | { ok: false; problems: IntakeProblem[] }
 
 /** A transaction handle, or the connection itself for a read outside one. */
+type TripDayPatch = Partial<{ park: TripPark; plan: Partial<TripDay['plan']> }>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 type Conn = Db | Tx
 
@@ -769,7 +812,7 @@ export interface SourceArrived {
 export interface ParkDataArrived {
   /** The daily forecast alone. */
   weather: SourceArrived
-  /** The forecast is there and no day ahead says its chance of rain: that read failed, or an update took a wrong one off. */
+  /** The forecast is there, and no day ahead has its chance of rain or its hours: that read failed, or an update needs it again. */
   rainOwed: boolean
   hours: SourceArrived
   /** Parky's forecast, all seven parks. */
@@ -814,7 +857,6 @@ export interface TripPlanView {
   weeks: WeekComparisonRow[]
   crowdLevels: CrowdLevel[]
   blackoutDates: BlackoutRange[]
-  pendingPull: CrowdPull | null
   /** The top ten dates across the horizon, with the reasons (D25). */
   bestWeeks: BestWeeks
   horizonMonths: number
@@ -3822,6 +3864,21 @@ export class Engine {
     })
   }
 
+  /**
+   * What is owed over time, three ways (`debtOverTime` in
+   * `src/domain/debt-over-time.ts`): every debt, every debt but the mortgage,
+   * and consumer debt, each cut to 3, 6 and 12 months and all. Read from the
+   * event log; nothing is stored for it.
+   */
+  async debtOverTime(): Promise<DebtOverTimeLine[]> {
+    const [ledger, debts] = await Promise.all([this.ledger(), this.listDebts()])
+    return debtOverTime({
+      debts: debts.map((d) => ({ id: d.id, category: d.category })),
+      steps: ledger.debtBalanceSteps,
+      today: this.today(),
+    })
+  }
+
   async debtHistory(debtId: Id): Promise<DebtHistoryEntry[]> {
     return (await this.ledger()).debtHistory.get(debtId) ?? []
   }
@@ -4742,7 +4799,7 @@ export class Engine {
     if (!trip) return null
     const days = await this.listTripDays(tripId)
     if (!trip.retiredAt) await this.askToSettleParks(trip)
-    const [variants, reservations, tasks, referencePrices, drive, gas, maxDriveMinutes, vehicle, blackoutDates, pendingPull] = await Promise.all([
+    const [variants, reservations, tasks, referencePrices, drive, gas, maxDriveMinutes, vehicle, blackoutDates] = await Promise.all([
       this.variantsWithLines(tripId),
       this.listReservations(tripId),
       this.listTasks(tripId),
@@ -4752,7 +4809,6 @@ export class Engine {
       this.maxDriveMinutes(),
       this.vehicleOfTrip(this.db, trip),
       this.blackoutDates(),
-      this.pendingCrowdPull(),
     ])
     const variant = planningVariant(trip, variants)
     const today = this.today()
@@ -4784,7 +4840,6 @@ export class Engine {
       weeks: weekComparison({ ...pricing, days, crowdLevels, busyness, blackoutDates }),
       crowdLevels,
       blackoutDates,
-      pendingPull,
       bestWeeks: bestWeeks({ ...pricing, days, crowdLevels, busyness, daysOff, schoolYearDays, blackoutDates, horizonMonths, weights: weekWeights }),
       horizonMonths,
       weekWeights,
@@ -4829,46 +4884,57 @@ export class Engine {
     })
   }
 
-  async updateTripDay(tripId: Id, dayId: Id, patch: Partial<{ park: TripPark; plan: Partial<TripDay['plan']> }>): Promise<void> {
+  async updateTripDay(tripId: Id, dayId: Id, patch: TripDayPatch): Promise<void> {
+    await this.updateTripDays(tripId, [{ dayId, patch }])
+  }
+
+  /** Several days changed as one: all of them, or none. */
+  private async updateTripDays(tripId: Id, changes: readonly { dayId: Id; patch: TripDayPatch }[]): Promise<void> {
     // Asked only when a park is added: taking one off a day is always allowed.
-    const hopper = patch.plan?.alsoParks && patch.plan.alsoParks.length > 0 ? await this.tripHopper(tripId) : null
+    const has = changes.some((c) => (c.patch.plan?.alsoParks?.length ?? 0) > 0) ? await this.tripHopper(tripId) : null
     await this.db.transaction(async (tx) => {
-      await this.tripForPlanning(tx, tripId)
-      const before = await this.dayInTrip(tx, tripId, dayId)
-      const after: TripDay = {
-        ...before,
-        park: patch.park ?? before.park,
-        plan: {
-          notes: (patch.plan?.notes ?? before.plan.notes).trim(),
-          ropeDrop: patch.plan?.ropeDrop ?? before.plan.ropeDrop,
-          parkChosen: patch.plan?.parkChosen ?? before.plan.parkChosen,
-          // The plan's own rest day stands until the day is changed or handed back to the plan.
-          // A day handed back to the plan, or made something but a Disney park, goes on nowhere after it.
-          ...hopsAfter(before, patch),
-          ...((patch.plan?.restPlanned ?? (before.plan.restPlanned && patch.park === undefined && patch.plan?.parkChosen === undefined)) ? { restPlanned: true } : {}),
-        },
-      }
-      validateDayInputs(after)
-      if (hopper) checkHops(after, hopper)
-      // Going to a second park says the trip has Park Hopper, when nobody had said.
-      if (hopper?.who === 'nobody') await this.sayParkHopper(tx, tripId, true)
-      if (dayParks(after).join() !== dayParks(before).join()) {
-        // A Lightning Lane holds its day at its park: with one in each of two parks, either will do.
-        const reservations = await this.reservationsOf(tx, tripId)
-        const lock = lockedPark(after, reservations)
-        if (lock && !dayParks(after).includes(lock)) {
-          throw new EngineError(`A Lightning Lane is booked at ${PARK_LABELS[lock]} on ${shortDate(before.date)}. Change or remove that reservation first.`)
-        }
-      }
-      await tx.update(tripDaysTable).set({ park: after.park, plan: after.plan }).where(eq(tripDaysTable.id, dayId))
-      await this.recordTripChange(tx, { trip_id: tripId, day_id: dayId, before: dayEventShape(before), after: dayEventShape(after) })
-      const trip = await this.tripInHousehold(tx, tripId)
-      await this.followLaidOutParkDays(tx, trip)
-      await this.refreshTimeline(tx, trip, 'known')
+      for (const { dayId, patch } of changes) await this.changeTripDay(tx, tripId, dayId, patch, (patch.plan?.alsoParks?.length ?? 0) > 0 ? has : null)
     })
   }
 
-  /** A tap on the parks page: this park and nothing else, this one after what the day has, or this one off the day. `then` takes a park and the hop after it together. */
+  private async changeTripDay(tx: Conn, tripId: Id, dayId: Id, patch: TripDayPatch, hopper: TripHopper | null): Promise<void> {
+    await this.tripForPlanning(tx, tripId)
+    const before = await this.dayInTrip(tx, tripId, dayId)
+    const after: TripDay = {
+      ...before,
+      park: patch.park ?? before.park,
+      plan: {
+        notes: (patch.plan?.notes ?? before.plan.notes).trim(),
+        ropeDrop: patch.plan?.ropeDrop ?? before.plan.ropeDrop,
+        parkChosen: patch.plan?.parkChosen ?? before.plan.parkChosen,
+        ...((patch.plan?.locked ?? before.plan.locked) ? { locked: true } : {}),
+        // The plan's own rest day stands until the day is changed or handed back to the plan.
+        // A day handed back to the plan, or made something but a Disney park, goes on nowhere after it.
+        ...hopsAfter(before, patch),
+        ...((patch.plan?.restPlanned ?? (before.plan.restPlanned && patch.park === undefined && patch.plan?.parkChosen === undefined)) ? { restPlanned: true } : {}),
+      },
+    }
+    validateDayInputs(after)
+    if (before.plan.locked && after.plan.locked && (dayParks(after).join() !== dayParks(before).join() || !after.plan.parkChosen)) throw new EngineError(`${weekdayName(before.date)} ${shortDate(before.date)} is locked in. Unlock it first, under "What are you doing each day?"`)
+    if (hopper) checkHops(after, hopper)
+    // Going to a second park says the trip has Park Hopper, when nobody had said.
+    if (hopper?.who === 'nobody') await this.sayParkHopper(tx, tripId, true)
+    if (dayParks(after).join() !== dayParks(before).join()) {
+      // A Lightning Lane holds its park on the day, each of them when there are several.
+      const lost = lanedParks(before.date, await this.reservationsOf(tx, tripId)).filter((p) => !dayParks(after).includes(p))
+      const lock = lost.find((p) => dayParks(before).includes(p))
+      if (lock) {
+        throw new EngineError(`A Lightning Lane is booked at ${PARK_LABELS[lock]} on ${shortDate(before.date)}. Change or remove that reservation first.`)
+      }
+    }
+    await tx.update(tripDaysTable).set({ park: after.park, plan: after.plan }).where(eq(tripDaysTable.id, dayId))
+    await this.recordTripChange(tx, { trip_id: tripId, day_id: dayId, before: dayEventShape(before), after: dayEventShape(after) })
+    const trip = await this.tripInHousehold(tx, tripId)
+    await this.followLaidOutParkDays(tx, trip)
+    await this.refreshTimeline(tx, trip, 'known')
+  }
+
+  /** A tap on the parks page: this park and nothing else, this one before or after what the day has, or this one off the day. `then` takes a park and the hop after it together. */
   async pickDayPark(tripId: Id, dayId: Id, park: TripPark, how: ParkPick, then: TripPark | null = null): Promise<void> {
     const day = await this.dayInTrip(this.db, tripId, dayId)
     await this.updateTripDay(tripId, dayId, then ? dayWithBoth(day, park, then) : dayWithPick(day, park, how))
@@ -4878,8 +4944,32 @@ export class Engine {
   async moveDayPark(tripId: Id, park: TripPark, fromDayId: Id, toDayId: Id): Promise<void> {
     const from = await this.dayInTrip(this.db, tripId, fromDayId)
     if (!dayParks(from).includes(park)) throw new EngineError(`${PARK_LABELS[park]} is not on ${shortDate(from.date)} any more. Have another look.`)
-    await this.updateTripDay(tripId, fromDayId, dayParks(from).length > 1 ? dayWithPick(from, park, 'drop') : { park: 'rest', plan: { parkChosen: false } })
-    await this.pickDayPark(tripId, toDayId, park, 'only')
+    const to = await this.dayInTrip(this.db, tripId, toDayId)
+    await this.updateTripDays(tripId, [
+      { dayId: fromDayId, patch: dayParks(from).length > 1 ? dayWithPick(from, park, 'drop') : { park: 'rest', plan: { parkChosen: false } } },
+      { dayId: toDayId, patch: dayWithPick(to, park, 'only') },
+    ])
+  }
+
+  /** The lock on a day: held as it is until somebody unlocks it. Locking a day the plan set makes it the person's own pick. */
+  async lockTripDay(tripId: Id, dayId: Id, locked: boolean): Promise<void> {
+    const day = await this.dayInTrip(this.db, tripId, dayId)
+    if (locked && needsPark(day)) throw new EngineError('Pick something for that day before locking it in.')
+    await this.updateTripDay(tripId, dayId, { plan: locked ? { locked, parkChosen: true, alsoParks: dayParks(day).slice(1) } : { locked } })
+  }
+
+  /** Undo on a day: back to unselected, as if nobody had picked it. Refused while it is locked in or a Lightning Lane holds it. */
+  async clearTripDay(tripId: Id, dayId: Id): Promise<void> {
+    const [trip, day] = await Promise.all([this.tripInHousehold(this.db, tripId), this.dayInTrip(this.db, tripId, dayId)])
+    await this.updateTripDay(tripId, dayId, { park: defaultPark(trip, day.date), plan: { parkChosen: false, restPlanned: false, alsoParks: [] } })
+  }
+
+  /** "Yes, swap them": two picked days trade the parks they have. Refused when either is not what the page showed. */
+  async swapDayParks(tripId: Id, days: readonly [{ dayId: Id; now: readonly string[] }, { dayId: Id; now: readonly string[] }]): Promise<void> {
+    const [a, b] = await Promise.all([this.dayInTrip(this.db, tripId, days[0].dayId), this.dayInTrip(this.db, tripId, days[1].dayId)])
+    if (dayParks(a).join() !== days[0].now.join() || dayParks(b).join() !== days[1].now.join()) throw new EngineError('One of those days has changed since. Have another look.')
+    const taking = (day: TripDay): TripDayPatch => ({ park: day.park, plan: { parkChosen: true, alsoParks: dayParks(day).slice(1) } })
+    await this.updateTripDays(tripId, [{ dayId: a.id, patch: taking(b) }, { dayId: b.id, patch: taking(a) }])
   }
 
   /** Whether this trip has Park Hopper: priced on the trip, or what the household usually buys for the people going. */
@@ -4916,14 +5006,15 @@ export class Engine {
 
   private async parkDayFacts(trip: Trip, days: readonly TripDay[], busyness: BusynessSources, weather: readonly ParkWeather[]): Promise<ParkDayPlanInput> {
     const range = { from: trip.startDate, to: trip.endDate }
-    const [hours, priorities, reservations, stays, shape] = await Promise.all([
+    const [hours, hourly, priorities, reservations, stays, shape] = await Promise.all([
       this.parkHours(range, trip.destination),
+      this.hourlyWeather(range, trip.destination),
       this.parkPriorities(trip.id),
       this.reservationsOf(this.db, trip.id),
       this.staysOf(this.db, trip.id),
       this.tripShape(),
     ])
-    return { days, busyness, weather, hours, today: this.today(), priorities, reservations, stays: bookedStays(trip, stays), parkDays: parkDaysAsked(trip, shape) }
+    return { days, busyness, weather, hourly, hours, today: this.today(), priorities, reservations, stays: bookedStays(trip, stays), parkDays: parkDaysAsked(trip, shape) }
   }
 
   /**
@@ -4961,7 +5052,136 @@ export class Engine {
       stays: [...stays],
       parkDays: facts.parkDays ?? null,
       universal: goesToUniversal(days, stays, reservations),
+      lightningLanes: await this.lightningLaneFigures(),
     }
+  }
+
+  /**
+   * The dining page: each day still to come with its parks' restaurants, how
+   * hard they are to book and when a table tends to come back, read again
+   * from SupaPark's newest answers kept raw. Only reads. Null when no such
+   * trip.
+   */
+  async diningView(tripId: Id): Promise<DiningView | null> {
+    const trip = (await this.listTrips()).find((t) => t.id === tripId)
+    if (!trip) return null
+    const [days, variants, reservations, stays, kept] = await Promise.all([
+      this.daysOf(this.db, tripId),
+      this.variantsWithLines(tripId),
+      this.reservationsOf(this.db, tripId),
+      this.staysOf(this.db, tripId),
+      this.keptDining(),
+    ])
+    return {
+      trip,
+      days: diningDays({
+        trip,
+        choices: planningVariant(trip, variants)?.choices ?? null,
+        days,
+        stays: bookedStays(trip, stays),
+        reservations,
+        tables: kept.tables,
+        undecided: needsPark,
+        today: this.today(),
+      }),
+      readOn: kept.readOn,
+      problems: kept.problems,
+    }
+  }
+
+  /** SupaPark's newest kept answer for each address, for the domain's parsers to read. */
+  private async keptSupaPark(urls: readonly string[]) {
+    const p = sourcePullsTable
+    const rows = await this.db
+      .selectDistinctOn([p.url], { url: p.url, body: p.body, pulledOn: p.pulledOn })
+      .from(p)
+      .where(and(eq(p.source, DINING_SOURCE), inArray(p.url, [...urls])))
+      .orderBy(p.url, desc(p.pulledOn), desc(p.createdAt))
+    const problems = new Set<string>()
+    const read = <T>(wanted: readonly string[], parse: (json: unknown) => Parsed<T>): T[] =>
+      wanted.flatMap((url) => {
+        const row = rows.find((r) => r.url === url)
+        if (!row) return []
+        // A file that is not JSON goes to its parser as text.
+        let json: unknown = row.body
+        try {
+          json = JSON.parse(row.body)
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error
+        }
+        const got = parse(json)
+        if (got.reason) problems.add(got.reason)
+        return got.rows
+      })
+    // The oldest of them: a page never says a figure is newer than it is.
+    return { read, problems, readOn: rows.map((r) => r.pulledOn).sort()[0] ?? null }
+  }
+
+  private async keptDining(): Promise<{ tables: DiningTable[]; readOn: CivilDate | null; problems: string[] }> {
+    const urls = supaParkDiningUrls()
+    const { read, problems, readOn } = await this.keptSupaPark([...urls.hardest, ...urls.openings])
+    const tables = diningTables(read(urls.hardest, parseHardestTables), read(urls.openings, parseTableOpenings))
+    return { tables, readOn, problems: [...problems] }
+  }
+
+  /** Lightning Lane prices and sellout times. Only reads. */
+  private async lightningLaneFigures(): Promise<LightningLaneFigures> {
+    const urls = supaParkLaneUrls()
+    const { read, problems, readOn } = await this.keptSupaPark(Object.values(urls).flat())
+    const figures = {
+      sellouts: read(urls.sellouts, parseWeekSellouts),
+      singles: read(urls.singles, parseSinglePassPrices),
+      multi: read(urls.multi, parseMultiPassHistory),
+      onDates: [...read(urls.multiOnDates, parseMultiPassOnSale), ...read(urls.singleOnDates, parseSinglePassDates)],
+    }
+    return { ...figures, readOn, problems: [...problems] }
+  }
+
+  /** Whether a Disney World trip, not put away, is still to come or on now. */
+  private async disneyTripComing(): Promise<boolean> {
+    const [coming] = await this.db
+      .select({ id: tripsTable.id })
+      .from(tripsTable)
+      .where(and(isNull(tripsTable.retiredAt), eq(tripsTable.destination, 'wdw'), gte(tripsTable.endDate, this.today())))
+      .limit(1)
+    return coming !== undefined
+  }
+
+  /** Ask SupaPark for each address not read since a day, a second apart, and keep the answers raw. The first refusal stops it. */
+  private async askSupaPark(urls: readonly string[], since: CivilDate, options: { fetchImpl?: typeof fetch; pauseMs?: number }): Promise<{ asked: number; problem: string | null }> {
+    const fresh = await this.db
+      .selectDistinct({ url: sourcePullsTable.url })
+      .from(sourcePullsTable)
+      .where(and(eq(sourcePullsTable.source, DINING_SOURCE), inArray(sourcePullsTable.url, [...urls]), gte(sourcePullsTable.pulledOn, since)))
+    const fetchImpl = politely(this.keepingRaw(options.fetchImpl ?? fetch), options.pauseMs ?? 1000)
+    let asked = 0
+    for (const url of urls.filter((u) => !fresh.some((f) => f.url === u))) {
+      try {
+        await fetchSupaPark(url, fetchImpl)
+        asked++
+      } catch (error) {
+        return { asked, problem: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    return { asked, problem: null }
+  }
+
+  /**
+   * Ask SupaPark for its dining figures and keep the answers raw. Unless told
+   * to, it asks nothing while no trip is coming up or the last read is
+   * recent: the figures cover a month or two, and every answer is kept.
+   */
+  async refreshDining(options: { fetchImpl?: typeof fetch; pauseMs?: number; now?: boolean } = {}): Promise<{ asked: number; problem: string | null }> {
+    const today = this.today()
+    if (!options.now && !(await this.disneyTripComing())) return { asked: 0, problem: null }
+    const urls = supaParkDiningUrls()
+    return this.askSupaPark([...urls.hardest, ...urls.openings], options.now ? today : addDays(today, 1 - DINING_READ_EVERY_DAYS), options)
+  }
+
+  /** Ask SupaPark for Lightning Lane prices and sellout times, once a day while a Disney World trip is coming up. */
+  async refreshLightningLanes(options: { fetchImpl?: typeof fetch; pauseMs?: number } = {}): Promise<{ asked: number; problem: string | null }> {
+    if (!(await this.disneyTripComing())) return { asked: 0, problem: null }
+    return this.askSupaPark(Object.values(supaParkLaneUrls()).flat(), this.today(), options)
   }
 
   /** How much each park matters on this trip; one nobody has said is one they would like. */
@@ -5012,6 +5232,7 @@ export class Engine {
   }
 
   async addReservation(tripId: Id, input: Omit<TripReservation, 'id' | 'tripId'>): Promise<TripReservation> {
+    const hopper = input.kind === 'lightning_lane' ? await this.tripHopper(tripId) : null
     return this.db.transaction(async (tx) => {
       await this.tripForPlanning(tx, tripId)
       const r = tidyReservation(input)
@@ -5021,12 +5242,13 @@ export class Engine {
       if (!row) throw new EngineError('Could not add the reservation')
       const added = toReservation(row)
       await this.recordTripChange(tx, { trip_id: tripId, reservation_id: added.id, before: null, after: reservationEventShape(added) })
-      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId))
+      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId), { hopper })
       return added
     })
   }
 
   async updateReservation(tripId: Id, reservationId: Id, patch: Partial<Omit<TripReservation, 'id' | 'tripId'>>): Promise<void> {
+    const hopper = await this.tripHopper(tripId)
     await this.db.transaction(async (tx) => {
       await this.tripForPlanning(tx, tripId)
       const before = await this.reservationInTrip(tx, tripId, reservationId)
@@ -5036,7 +5258,7 @@ export class Engine {
       const { id: _id, tripId: _tripId, ...columns } = after
       await tx.update(tripReservationsTable).set(columns).where(eq(tripReservationsTable.id, reservationId))
       await this.recordTripChange(tx, { trip_id: tripId, reservation_id: reservationId, before: reservationEventShape(before), after: reservationEventShape(after) })
-      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId))
+      await this.followLightningLanes(tx, await this.tripInHousehold(tx, tripId), { hopper, left: before.kind === 'lightning_lane' && before.park !== after.park ? { date: before.date, park: before.park } : null })
     })
   }
 
@@ -5150,12 +5372,17 @@ export class Engine {
 
   /**
    * Keep what a pull found, one row per date, park and source; a later pull
-   * from the same source replaces its own figure for a day. Recorded in the
-   * log once per pull: which source, how many days.
+   * from the same source replaces its own figure for a day, never one read
+   * after it. A read that looks broken (`crowdReadProblem`) is refused whole.
+   * What a person typed is a source of its own, so no read can touch it.
+   * Recorded in the log once per pull: which source, how many days.
    */
   async recordCrowdLevels(levels: readonly ParsedCrowdLevel[], meta: { destination: TripDestination; source: string; fetchedOn: CivilDate }): Promise<number> {
     for (const l of levels) validateCrowdLevel({ ...l, source: meta.source })
     if (levels.length === 0) return 0
+    const span = levels.map((l) => l.date).sort()
+    const problem = crowdReadProblem(levels, (await this.crowdLevels(meta.destination, span[0]!, span[span.length - 1]!)).filter((l) => l.source === meta.source))
+    if (problem) throw new EngineError(problem)
     await this.db.transaction(async (tx) => {
       for (const l of levels) {
         await tx
@@ -5164,6 +5391,7 @@ export class Engine {
           .onConflictDoUpdate({
             target: [crowdLevelsTable.destination, crowdLevelsTable.date, crowdLevelsTable.park, crowdLevelsTable.source],
             set: { level: l.level, fetchedOn: meta.fetchedOn },
+            setWhere: lte(crowdLevelsTable.fetchedOn, meta.fetchedOn),
           })
       }
       const dates = levels.map((l) => l.date).sort()
@@ -5180,45 +5408,59 @@ export class Engine {
     await this.recordCrowdLevels([input], { destination: trip.destination, source: 'typed', fetchedOn: this.today() })
   }
 
-  async pendingCrowdPull(): Promise<CrowdPull | null> {
-    const stored = await this.getSetting<CrowdPull | false | null>('trip_crowd_pull', null)
-    return stored && typeof stored === 'object' && Array.isArray(stored.levels) ? stored : null
-  }
-
-  /** Hold a pull for the person to look at. Nothing is a crowd level until they say so. A cleared hold is stored as false: a setting's value is never null. */
-  async stashCrowdPull(pull: CrowdPull | null): Promise<void> {
-    await this.putSetting('trip_crowd_pull', pull ?? false)
-  }
-
   /**
    * How busy, from the crowd calendars (D23): "Check how busy" on a trip, and
-   * the crowd step of "Refresh park data" on the calendar (D42). What
-   * came back is held for a person to look at; nothing is a crowd level
-   * until they keep it.
+   * the crowd step of "Check everything now" on Data collection. What came
+   * back is saved as it arrives, like the weekly run; a level a person typed
+   * is always shown over it.
    */
   async checkCrowds(
     input: { destination: TripDestination; months: readonly string[] },
     options: { sources?: readonly CrowdSource[] } & ReadDeps = {},
   ): Promise<ReadOutcome> {
     const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
-    const sources = options.sources ?? CROWD_SOURCES
-    const months = [...input.months]
-    const pulled = await pullCrowdCalendar(input.destination, months, fetchImpl, sources)
-    if (pulled.source) {
-      await this.stashCrowdPull({ source: pulled.source.key, label: pulled.source.label, levels: pulled.levels, notes: pulled.notes, destination: input.destination, months, fetchedOn: this.today() })
-      return { ok: true, count: pulled.levels.length }
+    const pulled = await pullCrowdCalendar(input.destination, [...input.months], fetchImpl, options.sources ?? CROWD_SOURCES)
+    if (!pulled.source) return { ok: false, notes: pulled.notes }
+    try {
+      return { ok: true, count: await this.recordCrowdLevels(pulled.levels, { destination: input.destination, source: pulled.source.key, fetchedOn: this.today() }) }
+    } catch (error) {
+      if (!(error instanceof EngineError)) throw error
+      return { ok: false, notes: [`${pulled.source.label}: ${error.message}`] }
     }
-    await this.stashCrowdPull(null)
-    return { ok: false, notes: pulled.notes }
   }
 
-  /** "Use these": the held pull becomes crowd levels, and the hold is cleared. */
-  async keepCrowdPull(): Promise<number> {
-    const pull = await this.pendingCrowdPull()
-    if (!pull) throw new EngineError('There is nothing waiting to be kept.')
-    const kept = await this.recordCrowdLevels(pull.levels, { destination: pull.destination, source: pull.source, fetchedOn: pull.fetchedOn })
-    await this.stashCrowdPull(null)
-    return kept
+  /**
+   * Settle what was waiting on Data collection for a person to keep, from
+   * before collected data saved itself (Dec 27, 2026): the held crowd levels
+   * and points charts are saved, and of the held rates only those that moved
+   * more than a fifth stay, as one question. Nothing read since is replaced
+   * by an older hold. Run at start; with nothing waiting it does nothing.
+   */
+  async settleWaitingData(): Promise<{ crowds: number; rates: number; nights: number; notes: string[] }> {
+    const done = { crowds: 0, rates: 0, nights: 0, notes: [] as string[] }
+    const crowds = await this.getSetting<CrowdPull | false | null>('trip_crowd_pull', null)
+    if (crowds && typeof crowds === 'object' && Array.isArray(crowds.levels)) {
+      try {
+        done.crowds = await this.recordCrowdLevels(crowds.levels, { destination: crowds.destination, source: crowds.source, fetchedOn: crowds.fetchedOn })
+      } catch (error) {
+        done.notes.push(`The crowd levels waiting from ${crowds.fetchedOn} were not saved: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      await this.putSetting('trip_crowd_pull', false)
+    }
+    const rates = await this.pendingLodgingPull()
+    if (rates && rates.rates.length > (await this.pendingLodgingSwings()).length) done.rates = (await this.settleLodgingPull(rates)).kept
+    const points = await this.pendingPointsPull()
+    if (points?.charts.some(chartKeepable)) done.nights = (await this.keepPointsPull()).nights
+    return done
+  }
+
+  /** The last time a source was asked, whatever came of it. */
+  private async noteTry(source: TriedSource, answered: boolean, problem: string | null): Promise<void> {
+    await this.putSetting(`data_try_${source}`, nextTry(await this.sourceTry(source), this.today(), answered, problem))
+  }
+
+  async sourceTry(source: TriedSource): Promise<SourceTry | null> {
+    return this.getSetting<SourceTry | null>(`data_try_${source}`, null)
   }
 
   /**
@@ -5226,7 +5468,7 @@ export class Engine {
    * `months` ahead, kept as it arrives, with no hold, since the raw pages are
    * kept (D64 (1)) and a level a person typed still wins (D23). Month by
    * month, so a month no source has published yet ends the run and the
-   * earlier months stand. A pull held for a person is left alone.
+   * earlier months stand.
    */
   async pullAndKeepCrowds(
     options: { destination?: TripDestination; months?: number; fetchImpl?: typeof fetch; sources?: readonly CrowdSource[]; pauseMs?: number } = {},
@@ -5245,7 +5487,13 @@ export class Engine {
         if (i === 0) continue
         break
       }
-      done.kept += await this.recordCrowdLevels(pulled.levels, { destination, source: pulled.source.key, fetchedOn: this.today() })
+      try {
+        done.kept += await this.recordCrowdLevels(pulled.levels, { destination, source: pulled.source.key, fetchedOn: this.today() })
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        done.notes.push(`${month}: ${pulled.source.label}: ${error.message}`)
+        continue
+      }
       done.months.push(month)
     }
     const tried: CrowdCalendarTry = { on: this.today(), kept: done.kept, problem: done.kept > 0 ? null : (done.notes[0]?.replace(/^\d{4}-\d{2}: [^:]+: /, '') ?? null) }
@@ -5953,54 +6201,47 @@ export class Engine {
     return stored && typeof stored === 'object' && Array.isArray(stored.rates) ? stored : null
   }
 
-  /** Hold a pull for a person to look at; nothing is a rate until they keep it. A cleared hold is false: a setting is never null. */
-  async stashLodgingPull(pull: LodgingPull | null): Promise<void> {
+  private async stashLodgingPull(pull: LodgingPull | null): Promise<void> {
+    // A cleared hold is false: a setting is never null.
     await this.putSetting('trip_lodging_pull', pull ?? false)
   }
 
   /**
    * The resortings.com page as a person pasted it (D55 (5)): read by the
-   * parser and held, never kept until a person says so. A paste with
-   * nothing readable is a refusal with the parser's reason.
+   * parser and saved like a fetched one. A paste with nothing readable is a
+   * refusal with the parser's reason.
    */
-  async readLodgingPaste(text: string): Promise<LodgingPull> {
-    return this.holdLodgingPage(text, 'pasted', RESORTINGS_URL)
+  async readLodgingPaste(text: string): Promise<LodgingRead> {
+    return this.saveLodgingPage(text, 'pasted', RESORTINGS_URL)
   }
 
   /**
-   * The same page fetched (D64 (7), proposed): only while the household's
-   * weekly pull is switched on (and TRIP_FETCH is not off), read like a paste
-   * and held the same way. A page whose every rate is
-   * already kept, at the same figure and dated the same, is not held again,
-   * so a weekly pull asks a person only when Disney's prices moved.
+   * The same page fetched (D64 (7), proposed), weekly and on demand: only
+   * while the household's weekly pull is switched on (and TRIP_FETCH is not
+   * off). How it went is kept either way, so Data collection can say so.
    */
-  async pullLodgingPage(options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<{ pull: LodgingPull | null; unchanged: boolean }> {
+  async pullLodgingPage(options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<LodgingRead> {
     const enabled = options.enabled ?? (tripFetchEnabled() && (await this.lodgingPullOn()))
     if (!enabled) throw new EngineError('Reading resortings.com is switched off. Switch it on, or paste its prices-by-month page instead.')
+    const failed = async (message: string): Promise<never> => {
+      await this.noteTry('rates', false, message)
+      throw new EngineError(message)
+    }
     let page: { body: string; url: string }
     try {
       page = await fetchResortingsPage(options.fetchImpl ?? fetch)
     } catch (error) {
-      throw new EngineError(`resortings.com could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      return failed(`resortings.com could not be read: ${error instanceof Error ? error.message : String(error)}`)
     }
     const parsed = parseResortingsPrices(page.body)
     if (parsed.reason) {
       // Kept raw even when unreadable, so a fixed parser can read it again (D64 (1)).
       await this.landPull({ source: RESORTINGS_SOURCE, url: page.url, how: 'fetched', mediaType: mediaTypeOf(page.body), body: page.body, pulledOn: this.today() })
-      throw new EngineError(`resortings.com was read, but ${parsed.reason.charAt(0).toLowerCase()}${parsed.reason.slice(1)}`)
+      return failed(`resortings.com was read, but ${parsed.reason.charAt(0).toLowerCase()}${parsed.reason.slice(1)}`)
     }
-    const kept = await this.db.select().from(lodgingRatesTable).where(eq(lodgingRatesTable.source, RESORTINGS_SOURCE))
-    const keyOf = (r: { stay: string; period: string; periodStart: string }) => `${r.stay}|${r.period}|${r.periodStart}`
-    const known = new Map(kept.map((r) => [keyOf(r), r]))
-    const unchanged = parsed.rates.every((r) => {
-      const k = known.get(keyOf(r))
-      return k !== undefined && k.nightlyCents === r.nightlyCents && k.observedOn === r.observedOn
-    })
-    if (unchanged) {
-      await this.landPull({ source: RESORTINGS_SOURCE, url: page.url, how: 'fetched', mediaType: mediaTypeOf(page.body), body: page.body, pulledOn: this.today() })
-      return { pull: null, unchanged: true }
-    }
-    return { pull: await this.holdLodgingPage(page.body, 'fetched', page.url), unchanged: false }
+    const done = await this.saveLodgingPage(page.body, 'fetched', page.url)
+    await this.noteTry('rates', true, null)
+    return done
   }
 
   /** Whether Ballast reads resortings.com itself, weekly and on demand (D64 (7)). Off until the household switches it on. */
@@ -6012,7 +6253,7 @@ export class Engine {
     await this.putSetting('resortings_weekly_pull', on)
   }
 
-  private async holdLodgingPage(text: string, how: 'pasted' | 'fetched', url: string): Promise<LodgingPull> {
+  private async saveLodgingPage(text: string, how: 'pasted' | 'fetched', url: string): Promise<LodgingRead> {
     const parsed = parseResortingsPrices(text)
     if (parsed.reason) throw new EngineError(parsed.reason)
     const fetchedOn = this.today()
@@ -6028,42 +6269,57 @@ export class Engine {
       fetchedOn,
     }
     for (const r of pull.rates) validateLodgingRate(r)
-    await this.stashLodgingPull(pull)
-    return pull
+    return this.settleLodgingPull(pull)
   }
 
-  async keepLodgingPull(): Promise<number> {
+  /**
+   * Save every rate but those that moved more than a fifth, which wait as one
+   * question (`settleRates`). The newest read's question replaces an older
+   * one: a rate that came back in line is no longer asked about.
+   */
+  private async settleLodgingPull(pull: LodgingPull): Promise<LodgingRead> {
+    const settled = settleRates(pull.rates, await this.keptResortingsRates(), await this.declinedRates())
+    const kept = await this.recordLodgingRates(settled.save, pull.pullId ?? null)
+    const waiting = await this.pendingLodgingPull()
+    if (settled.ask.length > 0) await this.stashLodgingPull({ ...pull, rates: settled.ask })
+    else if (waiting) await this.stashLodgingPull(null)
+    return { kept, swings: settled.swings, unchanged: kept === 0 && settled.swings.length === 0 }
+  }
+
+  /** "Use the new prices": the rates that moved are saved, and the question is gone. */
+  async useMovedRates(): Promise<number> {
     const pull = await this.pendingLodgingPull()
-    if (!pull) throw new EngineError('There is nothing waiting to be kept.')
+    if (!pull) throw new EngineError('That question was already answered.')
     const kept = await this.recordLodgingRates(pull.rates, pull.pullId ?? null)
     await this.stashLodgingPull(null)
     return kept
   }
 
-  /** The kept resortings.com rates, as the domain compares them. */
-  private async keptResortingsRates(): Promise<{ stay: string; period: 'week' | 'month'; periodStart: CivilDate; nightlyCents: number }[]> {
-    const rows = await this.db.select().from(lodgingRatesTable).where(eq(lodgingRatesTable.source, RESORTINGS_SOURCE))
-    return rows.map((r) => ({ stay: r.stay, period: r.period === 'week' ? 'week' : 'month', periodStart: r.periodStart, nightlyCents: r.nightlyCents }))
+  /** "Keep the old ones": the saved rates stand, and the same figures are not asked about again. */
+  async declineMovedRates(): Promise<void> {
+    const pull = await this.pendingLodgingPull()
+    if (!pull) throw new EngineError('That question was already answered.')
+    const declined: DeclinedRate[] = pull.rates.map((r) => ({ stay: r.stay, period: r.period, periodStart: r.periodStart, nightlyCents: r.nightlyCents }))
+    const keyOf = (r: DeclinedRate) => `${r.stay}|${r.period}|${r.periodStart}`
+    const now = new Set(declined.map(keyOf))
+    await this.putSetting('trip_lodging_declined', [...(await this.declinedRates()).filter((r) => !now.has(keyOf(r))), ...declined])
+    await this.stashLodgingPull(null)
   }
 
-  /** The rates in the held resortings.com pull that moved more than a fifth from what is kept (D70 proposed); empty when nothing is held. */
+  private async declinedRates(): Promise<DeclinedRate[]> {
+    return this.getSetting<DeclinedRate[]>('trip_lodging_declined', [])
+  }
+
+  /** The kept resortings.com rates, as the domain compares them. */
+  private async keptResortingsRates(): Promise<Pick<LodgingRate, 'stay' | 'period' | 'periodStart' | 'nightlyCents' | 'observedOn'>[]> {
+    const rows = await this.db.select().from(lodgingRatesTable).where(eq(lodgingRatesTable.source, RESORTINGS_SOURCE))
+    return rows.map((r) => ({ stay: r.stay, period: r.period === 'week' ? 'week' : 'month', periodStart: r.periodStart, nightlyCents: r.nightlyCents, observedOn: r.observedOn }))
+  }
+
+  /** The rates waiting for an answer, each beside the one saved now; empty when there is no question. */
   async pendingLodgingSwings(): Promise<RateSwing[]> {
     const pull = await this.pendingLodgingPull()
-    return pull ? rateSwings(pull.rates, await this.keptResortingsRates()) : []
-  }
-
-  /**
-   * The weekly resortings.com run (D70 proposed). A page that changed keeps
-   * itself unless a rate moved more than a fifth; then the whole pull waits
-   * on Data collection, the swings named, for a person to keep or put aside.
-   * The page is kept raw either way (D64 (1)), so a kept pull can be undone.
-   */
-  async pullAndKeepLodging(options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}): Promise<{ kept: number; swings: RateSwing[]; unchanged: boolean }> {
-    const done = await this.pullLodgingPage(options)
-    if (!done.pull) return { kept: 0, swings: [], unchanged: done.unchanged }
-    const swings = rateSwings(done.pull.rates, await this.keptResortingsRates())
-    if (swings.length > 0) return { kept: 0, swings, unchanged: false }
-    return { kept: await this.keepLodgingPull(), swings: [], unchanged: false }
+    return pull ? settleRates(pull.rates, await this.keptResortingsRates()).swings : []
   }
 
   // -- Disney's points charts (D66, proposed)
@@ -6081,8 +6337,8 @@ export class Engine {
     return parsePointsChartPull(await this.getSetting<unknown>('points_chart_pull', null))
   }
 
-  /** Hold a read for a person to look at; nothing is a fact until they keep it. A cleared hold is false: a setting is never null. */
-  async stashPointsPull(pull: PointsChartPull | null): Promise<void> {
+  /** The charts read and not saved: while one is being read, and after it when a check failed. A cleared hold is false: a setting is never null. */
+  private async stashPointsPull(pull: PointsChartPull | null): Promise<void> {
     await this.putSetting('points_chart_pull', pull ?? false)
   }
 
@@ -6305,17 +6561,16 @@ export class Engine {
   /**
    * Read Disney's points charts (D66, proposed): every address in the seed
    * list, only while the household's monthly read is switched on (and
-   * TRIP_FETCH is not off). Each PDF is kept raw first; a file whose bytes
-   * were already pulled is not held again, so the household is asked only
-   * when Disney published something new. Each new chart is read and held
-   * with its checks and its resort matches, for a person to keep. A file
-   * still waiting in the hold is read again from its raw bytes, so a better
-   * reader reaches charts Disney has not changed. One chart failing to
-   * download never stops the others.
+   * TRIP_FETCH is not off). Each PDF is kept raw first, then saved when it
+   * passes its checks (`keepPointsPull`); a file whose bytes were already
+   * pulled is not read again. One that failed a check waits, and is read
+   * again from the same bytes next time, so a better reader reaches charts
+   * Disney has not changed; the points saved before it stand. One chart
+   * failing to download never stops the others.
    */
   async pullPointCharts(
     options: { fetchImpl?: typeof fetch; enabled?: boolean; addresses?: readonly PointChartAddress[] } = {},
-  ): Promise<{ pull: PointsChartPull | null; read: number; reread: number; unchanged: number; failed: string[] }> {
+  ): Promise<PointsRead> {
     const enabled = options.enabled ?? (tripFetchEnabled() && (await this.pointsPullOn()))
     if (!enabled) throw new EngineError("Reading Disney's points charts is switched off. Switch it on first.")
     const catalogue = await this.resortCatalogue()
@@ -6346,23 +6601,27 @@ export class Engine {
       const parsed = parsePointChart(address.kind, await readPdfItems(file.bytes).catch(() => []))
       held.push(heldChartSummary({ pullId: landed.id, url: address.url, kind: address.kind, resorts: [], failures: [] }, catalogue, parsed))
     }
-    if (held.length === 0) return { pull: null, read: 0, reread: 0, unchanged, failed }
+    const downloaded = read + reread + unchanged
+    await this.noteTry('points', downloaded > 0, failed.length === 0 ? null : `${failed.length} ${failed.length === 1 ? 'chart' : 'charts'} could not be downloaded: ${failed.slice(0, 3).join('; ')}.`)
+    if (held.length === 0) return { read, reread, unchanged, failed, nights: 0, resorts: 0, leftOut: 0 }
     // A hold already waiting keeps its other charts; a chart read again replaces its earlier read.
     const charts = [...(waiting?.charts ?? []).filter((c) => !held.some((h) => h.url === c.url)), ...held]
     const pull: PointsChartPull = { heldOn: this.today(), charts }
     await this.stashPointsPull(pull)
-    return { pull, read, reread, unchanged, failed }
+    return { read, reread, unchanged, failed, ...(await this.keepPointsPull()) }
   }
 
   /**
    * Keep the held charts that passed every check (D66): each is read again
    * from its raw pull, its resorts matched again, and each matched resort's
    * nights written. The newest pull wins a night. A chart with a failed
-   * check, or a resort no Ballast resort matches, is left out and counted.
+   * check, or a resort no Ballast resort matches, is left out and counted;
+   * the chart with the failed check goes on waiting to be read again.
    */
-  async keepPointsPull(): Promise<{ nights: number; resorts: number; leftOut: number }> {
+  private async keepPointsPull(): Promise<{ nights: number; resorts: number; leftOut: number }> {
     const pull = await this.pendingPointsPull()
-    if (!pull) throw new EngineError('There is nothing waiting to be kept.')
+    if (!pull) return { nights: 0, resorts: 0, leftOut: 0 }
+    const refused: HeldPointChart[] = []
     const catalogue = await this.resortCatalogue()
     let nights = 0
     let resorts = 0
@@ -6371,6 +6630,7 @@ export class Engine {
     for (const chart of pull.charts) {
       if (!chartKeepable(chart)) {
         leftOut += Math.max(1, chart.resorts.length)
+        refused.push(chart)
         continue
       }
       const raw = await this.sourcePull(chart.pullId)
@@ -6381,6 +6641,7 @@ export class Engine {
       const parsed = parsePointChart(chart.kind, await readPdfItems(pdfBytesOfPull(raw.body)))
       if (parsed.failures.length > 0) {
         leftOut += Math.max(1, parsed.resorts.length)
+        refused.push({ ...chart, failures: parsed.failures })
         continue
       }
       for (const r of parsed.resorts) {
@@ -6423,7 +6684,7 @@ export class Engine {
         })
       })
     }
-    await this.stashPointsPull(null)
+    await this.stashPointsPull(refused.length > 0 ? { ...pull, charts: refused } : null)
     return { nights, resorts, leftOut }
   }
 
@@ -6685,6 +6946,32 @@ export class Engine {
     return rows.length
   }
 
+  /** The forecast hour by hour, for the dates it reaches: what a park's own open hours are judged on. */
+  async hourlyWeather(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<ParkHourlyWeather[]> {
+    const t = parkWeatherHoursTable
+    const rows = await this.db
+      .select()
+      .from(t)
+      .where(and(eq(t.destination, destination), gte(t.date, range.from), lte(t.date, range.to)))
+      .orderBy(t.date)
+    return rows.map((r) => ({ date: r.date, tempsF: r.tempsF, rainRuns: rainRunsFrom(r.rain), chances: r.chances, fetchedOn: r.fetchedOn }))
+  }
+
+  /** Keep a forecast's hours, one row a date; a later read replaces them. */
+  async recordHourlyWeather(rows: readonly HourlyWeather[], meta: { destination: TripDestination; source: string; fetchedOn: CivilDate }): Promise<number> {
+    if (rows.length === 0) return 0
+    await this.db.transaction(async (tx) => {
+      for (const r of rows) {
+        const facts = { tempsF: [...r.tempsF], rain: r.rainRuns.flat(), chances: r.chances ? [...r.chances] : null, source: meta.source, fetchedOn: meta.fetchedOn }
+        await tx
+          .insert(parkWeatherHoursTable)
+          .values({ destination: meta.destination, date: r.date, ...facts })
+          .onConflictDoUpdate({ target: [parkWeatherHoursTable.destination, parkWeatherHoursTable.date], set: facts })
+      }
+    })
+    return rows.length
+  }
+
   async parkHours(range: { from: CivilDate; to: CivilDate }, destination: TripDestination = 'wdw'): Promise<ParkHours[]> {
     const rows = await this.db
       .select()
@@ -6845,7 +7132,12 @@ export class Engine {
           break
         }
       }
-      done.kept += await this.recordCrowdLevels(rows, { destination, source: OUTLOOK_SOURCE, fetchedOn: today })
+      try {
+        done.kept += await this.recordCrowdLevels(rows, { destination, source: OUTLOOK_SOURCE, fetchedOn: today })
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        done.notes.push(`Past crowds, ${PARK_LABELS[park.park]}: ${error.message}`)
+      }
     }
     return done
   }
@@ -6862,10 +7154,13 @@ export class Engine {
    * outlook. Reference data, so it is stored as it arrives and the screen
    * shows the day it was fetched. Each source's failure is a line, never an
    * exception; a park the hours feed does not name is said out loud.
+   * `duringDay` with the weather reads only the forecast again: a new one is
+   * made every six hours, and the rest changes once a day at most.
    */
-  async refreshParkData(options: ParkFetchDeps & { destination?: TripDestination; parts?: ('weather' | 'hours' | 'outlook')[] } = {}): Promise<ParkDataRefresh> {
+  async refreshParkData(options: ParkFetchDeps & { destination?: TripDestination; parts?: ('weather' | 'hours' | 'outlook')[]; duringDay?: boolean } = {}): Promise<ParkDataRefresh> {
     const destination = options.destination ?? 'wdw'
-    const fetchImpl = this.keepingRaw(options.fetchImpl ?? fetch)
+    const plainFetch = options.fetchImpl ?? fetch
+    const fetchImpl = this.keepingRaw(plainFetch)
     const parts = options.parts ?? ['weather', 'hours', 'outlook']
     const today = this.today()
     const done: ParkDataRefresh = {
@@ -6877,24 +7172,32 @@ export class Engine {
       notes: [],
     }
     const note = (line: string) => done.notes.push(line)
+    const problemsSince = (from: number) => (done.notes.length > from ? done.notes.slice(from).join(' ') : null)
     const keptWeather = (horizon: WeatherHorizon, count: number) => {
       done.weather += count
       done.weatherByHorizon[horizon] += count
     }
 
     if (parts.includes('weather')) {
-      try {
-        const got = await fetchForecast(destination, fetchImpl)
-        if (got.reason) note(`Forecast: ${got.reason}`)
-        else {
-          // The chance of rain is its own read; without it the days are kept and say nothing about rain.
-          const rain = await fetchRainChance(destination, fetchImpl).catch((error: unknown) => ({ rows: [], reason: error instanceof Error ? error.message : String(error) }))
-          if (rain.reason) note(`Chance of rain: ${rain.reason}`)
-          keptWeather('forecast', await this.recordParkWeather(withRainChance(got.rows, rain.rows), { destination, horizon: 'forecast', source: OPEN_METEO_SOURCE, fetchedOn: today }))
-        }
-      } catch (error) {
-        note(`Forecast: ${(error as Error).message}`)
+      // A read during the day is not kept raw: it changes every six hours, and the night's is.
+      const read = options.duringDay ? plainFetch : fetchImpl
+      const said = (error: unknown) => (error instanceof Error ? error.message : String(error))
+      // Two sources, each on its own: one that fails never costs the other's days.
+      const [runs, service] = await Promise.all([
+        fetchForecast(destination, read).catch((error: unknown) => ({ days: { rows: [], reason: said(error) }, hourly: [], rainReason: null })),
+        fetchWeatherServiceHours(destination, read).catch((error: unknown) => ({ rows: [], reason: said(error) })),
+      ])
+      if (runs.days.reason) note(`Forecast: ${runs.days.reason}`)
+      else if (runs.rainReason) note(`Chance of rain: ${runs.rainReason}`)
+      if (service.reason) note(`Forecast for the week ahead: ${service.reason}`)
+      const best = bestForecast({ days: runs.days.rows, hourly: runs.hourly }, service.rows)
+      for (const source of [WEATHER_SERVICE_SOURCE, OPEN_METEO_SOURCE]) {
+        const days = best.filter((d) => d.source === source)
+        keptWeather('forecast', await this.recordParkWeather(days, { destination, horizon: 'forecast', source, fetchedOn: today }))
+        await this.recordHourlyWeather(days.map((d) => d.hourly), { destination, source, fetchedOn: today })
       }
+    }
+    if (parts.includes('weather') && !options.duringDay) {
       try {
         const got = await fetchSubseasonal(destination, fetchImpl)
         if (got.reason) note(`Seasonal outlook: ${got.reason}`)
@@ -6915,9 +7218,11 @@ export class Engine {
           note(`Typical for the date: ${(error as Error).message}`)
         }
       } else done.typicalKept = true
+      await this.noteTry('weather', done.weatherByHorizon.forecast > 0, problemsSince(0))
     }
 
     if (parts.includes('hours')) {
+      const before = done.notes.length
       try {
         let parks = await this.themeParkIds(destination)
         if (!parks) {
@@ -6951,18 +7256,24 @@ export class Engine {
       } catch (error) {
         note(`Park hours: ${(error as Error).message}`)
       }
+      await this.noteTry('hours', done.hours > 0, problemsSince(before))
     }
 
     if (parts.includes('outlook')) {
+      const before = done.notes.length
+      let forecast = 0
       for (const park of CROWD_PARKS) {
         try {
           const got = await fetchParkyCrowds(park, fetchImpl)
           if (got.reason) note(`Crowd forecast, ${PARK_LABELS[park]}: ${got.reason}`)
-          else done.outlook += await this.recordCrowdLevels(got.rows, { destination, source: PARKY_SOURCE, fetchedOn: today })
+          else forecast += await this.recordCrowdLevels(got.rows, { destination, source: PARKY_SOURCE, fetchedOn: today })
         } catch (error) {
           note(`Crowd forecast, ${PARK_LABELS[park]}: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
+      done.outlook += forecast
+      await this.noteTry('forecast', forecast > 0, problemsSince(before))
+      const beforeOutlook = done.notes.length
       try {
         for (const park of await this.waitParks(fetchImpl, done.notes)) {
           try {
@@ -6976,6 +7287,7 @@ export class Engine {
       } catch (error) {
         note(`Crowd outlook: ${(error as Error).message}`)
       }
+      await this.noteTry('outlook', done.outlook > forecast, problemsSince(beforeOutlook))
     }
     return done
   }
@@ -7001,7 +7313,7 @@ export class Engine {
         .select({
           reaches: sql<string | null>`max(${w.date})::text`,
           fetchedOn: sql<string | null>`max(${w.fetchedOn})::text`,
-          rainOwed: sql<boolean>`count(*) filter (where ${w.date} >= ${this.today()}) > 0 and count(${w.precipChance}) filter (where ${w.date} >= ${this.today()}) = 0`,
+          rainOwed: sql<boolean>`count(*) filter (where ${w.date} >= ${this.today()}) > 0 and (count(${w.precipChance}) filter (where ${w.date} >= ${this.today()}) = 0 or not exists (select 1 from ${parkWeatherHoursTable} where ${parkWeatherHoursTable.destination} = ${destination} and ${parkWeatherHoursTable.date} >= ${this.today()}))`,
         })
         .from(w)
         .where(and(eq(w.destination, destination), eq(w.horizon, 'forecast'))),
@@ -7030,6 +7342,65 @@ export class Engine {
       calendar,
       waits: { latest: waits?.latest ? new Date(waits.latest) : null, postings: waits?.postings ?? 0 },
     }
+  }
+
+  /**
+   * Every source Data collection lists, with how it is doing (`sourceHealth`).
+   * One place decides, so the page's headline and its rows cannot disagree.
+   */
+  async dataSources(): Promise<DataSourceRow[]> {
+    const today = this.today()
+    const latest = async (table: typeof lodgingRatesTable | typeof resortNightPointsTable) => {
+      const [reaches, arrivedOn] = table === lodgingRatesTable ? [lodgingRatesTable.periodStart, lodgingRatesTable.fetchedOn] : [resortNightPointsTable.night, resortNightPointsTable.pulledOn]
+      const [row] = await this.db.select({ reaches: sql<string | null>`max(${reaches})::text`, arrivedOn: sql<string | null>`max(${arrivedOn})::text` }).from(table)
+      return { reaches: row?.reaches ?? null, arrivedOn: row?.arrivedOn ?? null }
+    }
+    const [arrived, triedWeather, triedHours, triedForecast, triedOutlook, triedRates, triedPoints, rates, points, ratesOn, pointsOn, dvcOn, dvcRun, [dvcAnswer], crowdTry] = await Promise.all([
+      this.parkDataArrived(),
+      this.sourceTry('weather'),
+      this.sourceTry('hours'),
+      this.sourceTry('forecast'),
+      this.sourceTry('outlook'),
+      this.sourceTry('rates'),
+      this.sourceTry('points'),
+      latest(lodgingRatesTable),
+      latest(resortNightPointsTable),
+      this.lodgingPullOn(),
+      this.pointsPullOn(),
+      this.dvcAvailabilityPullOn(),
+      this.lastDvcPullRun(),
+      this.db.select({ pulledOn: sql<string | null>`max(${sourcePullsTable.pulledOn})::text` }).from(sourcePullsTable).where(eq(sourcePullsTable.source, DVC_API_SOURCE)),
+      this.getSetting<CrowdCalendarTry | null>('crowd_calendar_try', null),
+    ])
+    const parks = parkDataFetchEnabled()
+    const trips = tripFetchEnabled()
+    const row = (key: DataSourceKey, reaches: CivilDate | null, facts: Omit<SourceFacts, 'everyDays'>): DataSourceRow => ({
+      key,
+      reaches,
+      health: sourceHealth({ ...facts, everyDays: DATA_SOURCES[key].everyDays }, today),
+    })
+    const waitsOn = arrived.waits.latest ? todayIn(this.timezone, arrived.waits.latest) : null
+    return [
+      row('weather', arrived.weather.reaches, { on: parks, arrivedOn: arrived.weather.fetchedOn, tried: triedWeather }),
+      row('hours', arrived.hours.reaches, { on: parks, arrivedOn: arrived.hours.fetchedOn, tried: triedHours }),
+      row('forecast', arrived.forecast.reaches, { on: parks, arrivedOn: arrived.forecast.fetchedOn, tried: triedForecast }),
+      row('outlook', arrived.outlook.reaches, { on: parks, arrivedOn: arrived.outlook.fetchedOn, tried: triedOutlook }),
+      row('past', arrived.past.to, { on: parks, arrivedOn: arrived.past.to, tried: null }),
+      row('calendar', arrived.calendar.reaches, {
+        on: trips,
+        arrivedOn: arrived.calendar.fetchedOn,
+        tried: crowdTry ? { on: crowdTry.on, problem: crowdTry.problem, goodOn: crowdTry.kept > 0 ? crowdTry.on : null } : null,
+      }),
+      row('waits', null, { on: parks, arrivedOn: waitsOn, tried: null }),
+      // The newest rate is a month's, dated by its first day; it covers the month.
+      row('rates', rates.reaches?.endsWith('-01') ? addDays(addMonths(rates.reaches, 1), -1) : rates.reaches, { on: trips && ratesOn, arrivedOn: rates.arrivedOn, tried: triedRates }),
+      row('points', points.reaches, { on: trips && pointsOn, arrivedOn: points.arrivedOn, tried: triedPoints }),
+      row('dvc', null, {
+        on: trips && dvcOn,
+        arrivedOn: dvcAnswer?.pulledOn ?? null,
+        tried: dvcRun ? { on: dvcRun.ranOn, problem: dvcRun.stoppedBecause, goodOn: dvcRun.stoppedBecause === null ? dvcRun.ranOn : null } : null,
+      }),
+    ]
   }
 
   private async normalsNeedRefresh(destination: TripDestination, today: CivilDate): Promise<boolean> {
@@ -7321,19 +7692,24 @@ export class Engine {
   }
 
   /**
-   * A day with a Lightning Lane is at that Lightning Lane's park: each day
-   * that says otherwise is set to it, logged like any change of park.
-   * Returns the days changed.
+   * A day goes to every park it has a Lightning Lane at: each day missing
+   * one gets it, logged like any change of park. One in each of two parks
+   * says the trip has Park Hopper, when nobody had said. Returns the days
+   * changed.
    */
-  private async followLightningLanes(tx: Conn, trip: Trip): Promise<number> {
+  private async followLightningLanes(tx: Conn, trip: Trip, booked: { hopper: TripHopper | null; left?: { date: CivilDate; park: TripPark | null } | null } = { hopper: null }): Promise<number> {
     const reservations = await this.reservationsOf(tx, trip.id)
     let changed = 0
     for (const before of await this.daysOf(tx, trip.id)) {
-      const park = lockedPark(before, reservations)
-      if (!park || dayParks(before).includes(park)) continue
-      const after: TripDay = { ...before, park }
-      await tx.update(tripDaysTable).set({ park }).where(eq(tripDaysTable.id, before.id))
+      const keep = before.plan.parkChosen && trip.parkHopper !== false
+      const parks = parksWithLanes(before, lanedParks(before.date, reservations), keep, booked.left?.date === before.date ? booked.left.park : null)
+      const [park, ...alsoParks] = parks ?? []
+      if (!park) continue
+      const { alsoParks: _hops, restPlanned: _rest, ...plan } = before.plan
+      const after: TripDay = { ...before, park, plan: { ...plan, ...(alsoParks.length > 0 ? { alsoParks } : {}) } }
+      await tx.update(tripDaysTable).set({ park, plan: after.plan }).where(eq(tripDaysTable.id, before.id))
       await this.recordTripChange(tx, { trip_id: trip.id, day_id: before.id, before: dayEventShape(before), after: dayEventShape(after) })
+      if (alsoParks.length > 0 && booked.hopper?.who === 'nobody' && !booked.hopper.said) await this.sayParkHopper(tx, trip.id, true)
       changed += 1
     }
     if (changed > 0) {
@@ -8587,7 +8963,7 @@ function toTripDay(r: typeof tripDaysTable.$inferSelect): TripDay {
     tripId: r.tripId,
     date: r.date as CivilDate,
     park: r.park,
-    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.restPlanned === true ? { restPlanned: true } : {}), ...(also.length > 0 ? { alsoParks: also } : {}) },
+    plan: { notes: typeof plan.notes === 'string' ? plan.notes : '', ropeDrop: plan.ropeDrop === true, parkChosen: plan.parkChosen === true, ...(plan.locked === true ? { locked: true } : {}), ...(plan.restPlanned === true ? { restPlanned: true } : {}), ...(also.length > 0 ? { alsoParks: also } : {}) },
     sort: r.sort,
   }
 }

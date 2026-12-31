@@ -309,6 +309,13 @@
       "when": 1798334524187,
       "tag": "0043_rain_for_the_day",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798334584187,
+      "tag": "0044_weather_by_the_hour",
+      "breakpoints": true
     }
   ]
 }

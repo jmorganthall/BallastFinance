@@ -78,6 +78,40 @@ describeDb('settling the parks', () => {
     expect((await dayOn('2027-03-09')).park).toBe('epcot')
   })
 
+  it('holds several Lightning Lanes on one day, each at its own park, until each goes', async () => {
+    const at = '2027-03-10'
+    const multi = await engine.addReservation(tripId, { ...lane(at, 'epcot'), name: 'Lightning Lane Multi Pass', perPersonCents: 3_000 })
+    const premier = await engine.addReservation(tripId, { ...lane(at, 'magic_kingdom'), name: 'Lightning Lane Premier Pass', perPersonCents: 40_000 })
+    await engine.addReservation(tripId, { ...lane(at, 'magic_kingdom'), name: 'Lightning Lane Single Pass: TRON' })
+    const day = await dayOn(at)
+    expect(dayParks(day)).toEqual(['epcot', 'magic_kingdom'])
+    // Two parks in a day say the trip has Park Hopper.
+    expect(await engine.tripHopper(tripId)).toMatchObject({ who: 'everyone', said: true })
+    await expect(engine.pickDayPark(tripId, day.id, 'magic_kingdom', 'drop')).rejects.toThrow('booked at Magic Kingdom')
+    await expect(engine.clearTripDay(tripId, day.id)).rejects.toThrow('A Lightning Lane is booked')
+    // Changing one leaves the other, and the park it left goes once nothing holds it.
+    await engine.updateReservation(tripId, multi.id, { park: 'animal_kingdom' })
+    expect(dayParks(await dayOn(at))).toEqual(['magic_kingdom', 'animal_kingdom'])
+    await engine.removeReservation(tripId, multi.id)
+    expect((await engine.parkSettleView(tripId))!.comparison.find((d) => d.date === at)).toMatchObject({ held: 'lightning_lane' })
+    expect((await engine.listReservations(tripId)).map((r) => [r.name, r.perPersonCents])).toEqual([['Lightning Lane Premier Pass', 40_000], ['Lightning Lane Single Pass: TRON', null]])
+    for (const r of await engine.listReservations(tripId)) await engine.removeReservation(tripId, r.id)
+    expect((await engine.parkSettleView(tripId))!.comparison.find((d) => d.date === at)!.held).toBeNull()
+    await engine.clearTripDay(tripId, day.id)
+    // A pick of the person's own stays beside what they bought, unless they said no Park Hopper.
+    await engine.pickDayPark(tripId, day.id, 'hollywood_studios', 'only')
+    const beside = await engine.addReservation(tripId, lane(at, 'epcot'))
+    expect(dayParks(await dayOn(at))).toEqual(['hollywood_studios', 'epcot'])
+    await engine.removeReservation(tripId, beside.id)
+    await engine.pickDayPark(tripId, day.id, 'epcot', 'drop')
+    await engine.setTripParkHopper(tripId, false)
+    const instead = await engine.addReservation(tripId, lane(at, 'epcot'))
+    expect(dayParks(await dayOn(at))).toEqual(['epcot'])
+    await engine.removeReservation(tripId, instead.id)
+    await engine.clearTripDay(tripId, day.id)
+    expect(premier.park).toBe('magic_kingdom')
+  })
+
   it('"Use this plan" settles the days and the to-do goes', async () => {
     await engine.applyParkDayPlan(tripId, (await engine.parkDayPlan(tripId)).assignments)
     expect((await parks()).filter((p) => p === 'rest')).toEqual([])
@@ -119,6 +153,29 @@ describeDb('settling the parks', () => {
     expect((await on('2027-04-08')).plan.parkChosen).toBe(false)
     expect(dayParks(await on('2027-04-09'))).toEqual(['magic_kingdom'])
     await expect(engine.moveDayPark(trip.id, 'epcot', a, b)).rejects.toThrow(/not on Apr 8 any more/)
+  })
+
+  it('swaps two days, locks one so it stays, and clears a day back to unselected', async () => {
+    const trip = await engine.createTrip({ name: 'Swapping', startDate: '2027-04-07', endDate: '2027-04-11', travelers: [{ name: 'Josh', band: 'adult', driver: false }], car: { pick: 'none' } })
+    const on = async (date: string) => (await engine.listTripDays(trip.id)).find((d) => d.date === date)!
+    const [a, b] = [(await on('2027-04-08')).id, (await on('2027-04-09')).id]
+    const parks = async () => [dayParks(await on('2027-04-08')), dayParks(await on('2027-04-09'))]
+    await expect(engine.lockTripDay(trip.id, a, true)).rejects.toThrow(/Pick something/)
+    await engine.pickDayPark(trip.id, a, 'animal_kingdom', 'only', 'hollywood_studios')
+    await engine.pickDayPark(trip.id, b, 'rest', 'only')
+    const swap = () => engine.swapDayParks(trip.id, [{ dayId: a, now: ['animal_kingdom', 'hollywood_studios'] }, { dayId: b, now: ['rest'] }])
+    await swap()
+    expect(await parks()).toEqual([['rest'], ['animal_kingdom', 'hollywood_studios']])
+    await expect(swap()).rejects.toThrow(/changed since/)
+    // Locked: no other park, no undo, no swap, and the other day of a refused swap is untouched.
+    await engine.lockTripDay(trip.id, b, true)
+    expect((await engine.parkSettleView(trip.id))!.comparison.find((d) => d.dayId === b)!.held).toBe('locked')
+    for (const change of [() => engine.pickDayPark(trip.id, b, 'epcot', 'only'), () => engine.clearTripDay(trip.id, b), () => engine.swapDayParks(trip.id, [{ dayId: a, now: ['rest'] }, { dayId: b, now: ['animal_kingdom', 'hollywood_studios'] }])]) await expect(change()).rejects.toThrow(/Fri Apr 9 is locked in|Friday Apr 9 is locked in/)
+    expect(await parks()).toEqual([['rest'], ['animal_kingdom', 'hollywood_studios']])
+    await engine.lockTripDay(trip.id, b, false)
+    await engine.clearTripDay(trip.id, b)
+    expect(await on('2027-04-09')).toMatchObject({ park: 'rest', plan: { parkChosen: false } })
+    expect((await engine.parkSettleView(trip.id))!.comparison.find((d) => d.dayId === b)).toMatchObject({ undecided: true, held: null, places: ['rest'] })
   })
 
   it('adding a second park says the trip has Park Hopper; a no refuses it, and handing the day back clears it', async () => {

@@ -9,18 +9,19 @@
  */
 
 import { lastUpdateCheckWords, runningBuild, shortRevision, updateStatus } from '@/server/version'
-import { selfUpdateOffered } from '@/server/self-update'
+import { selfUpdateOffered, updatedFrom } from '@/server/self-update'
 import { requireEngine } from '@/server/session'
 import { dismissBackupNoticeAction } from '@/server/actions'
 import { UpdateNow } from './update-now'
 import { CheckForUpdates } from './check-for-updates'
+import { NowRunning } from './now-running'
 
 const REPO = 'https://github.com/jmorganthall/BallastFinance'
 
 export async function AppFooter() {
   const build = runningBuild()
   const { engine } = await requireEngine()
-  const [status, backupNotice] = await Promise.all([
+  const [status, backupNotice, attempts] = await Promise.all([
     updateStatus(),
     engine.backupNotice(),
     // Settles a press of Update now on the first page the new build serves,
@@ -39,6 +40,8 @@ export async function AppFooter() {
 
   return (
     <footer className="mx-auto mt-10 w-full max-w-2xl px-4 pb-6 text-xs text-[var(--color-ink-soft)] group-has-[[data-wide]]/shell:max-w-[100rem] md:px-6">
+      {build.revision ? <NowRunning revision={build.revision} updatedFrom={updatedFrom(attempts, build.revision)} /> : null}
+
       {status.kind === 'behind' ? (
         <div
           role="status"

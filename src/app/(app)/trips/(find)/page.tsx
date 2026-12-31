@@ -14,11 +14,24 @@ import { DriveNotice } from '../explore'
 import { ChipMenus } from '../chip-menus'
 import { FindChips, FindSearch, StartGrid, WindowList } from '../explorer'
 import { sectionTitle, smallButton, TripsHeader } from '../shared'
+import WorkingItOut from '../working-it-out'
 
 export const dynamic = 'force-dynamic'
 
-export default async function TripsFindPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const { error, saved, drive: driveParam, ...params } = flatParams(await searchParams)
+type Address = Record<string, string | string[] | undefined>
+
+/** The loading screen is a Suspense here and never a loading.tsx: see working-it-out.tsx. A new search shows it again. */
+export default async function TripsFindPage({ searchParams }: { searchParams: Promise<Address> }) {
+  const address = await searchParams
+  return (
+    <Suspense key={JSON.stringify(address)} fallback={<WorkingItOut />}>
+      <Find address={address} />
+    </Suspense>
+  )
+}
+
+async function Find({ address }: { address: Address }) {
+  const { error, saved, drive: driveParam, ...params } = flatParams(address)
   const { engine } = await requireEngine()
   const today = engine.today()
   // Find lists dates; opened dates live on their own page, so a focus in the address is dropped here.

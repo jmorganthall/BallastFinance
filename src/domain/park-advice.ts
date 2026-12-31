@@ -12,7 +12,11 @@
  * says how it differs from the first one, and why.
  *
  * A PARK HOP, on both, for a trip with Park Hopper (recommendHops): every day
- * at a Disney park says where to go on to, or that it isn't worth it.
+ * at a Disney park says where to start or where to go on to, or that it isn't
+ * worth it.
+ *
+ * A SWAP (swapsAmong): two days somebody picked that are better the other way
+ * round.
  *
  * Nothing here is stored.
  */
@@ -20,10 +24,14 @@
 import { compareDates, type CivilDate } from './dates'
 import type { Id } from './types'
 import type { Person, TripTraveler } from './person'
-import { DEFAULT_PARK_PRIORITIES, hourWords, isDayOff, isThemePark, lockedPark, planParkDays, RAIN_THRESHOLD_PERCENT, type ParkDayAssignment, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkOnDay, type ParkPriorities, type ThemePark } from './park-day-plan'
+import { DEFAULT_PARK_PRIORITIES, hourWords, isDayOff, isThemePark, lockedPark, PARK_COVER, planParkDays, RAIN_THRESHOLD_PERCENT, RAIN_WEIGHT, scoreParkDay, ticketedPark, type ParkDayAssignment, type ParkDayComparison, type ParkDayPlan, type ParkDayPlanInput, type ParkOnDay, type ParkPriorities, type ThemePark, type TicketedPark, type WeatherLookup, weatherAtParks } from './park-day-plan'
+import type { WeatherAtPark } from './park-hours-weather'
 import { hopsFor, type TripAddOns } from './trip-party'
 import { PARK_HOPPER_LINE_LABEL, type TripLine } from './trip'
-import { dayParks, dayParksWords, PARK_LABELS, shortDate, TripPlanError, weekdayName, type DayPlanNotes, type TripDay, type TripPark } from './trip-plan'
+import { dayParks, dayParksWords, isUniversalPark, PARK_LABELS, shortDate, TripPlanError, weekdayName, type DayPlanNotes, type TripDay, type TripPark } from './trip-plan'
+import { stayOnNight } from './trip-stay'
+
+const isTicketed = (park: TripPark): park is TicketedPark => isThemePark(park) || isUniversalPark(park)
 
 const dayName = (date: CivilDate) => `${weekdayName(date).slice(0, 3)} ${shortDate(date)}`
 
@@ -66,8 +74,8 @@ export const mayAddParks = (hopper: TripHopper): boolean => hopper.who !== 'nobo
 
 // ---------------------------------------------------------------- picking a day's parks
 
-/** only: this and nothing else. then: go on to it after what the day has. drop: take it off the day. */
-export type ParkPick = 'only' | 'then' | 'drop'
+/** only: this and nothing else. first: start there, before what the day has. then: go on to it after what the day has. drop: take it off the day. */
+export type ParkPick = 'only' | 'first' | 'then' | 'drop'
 
 /** What a day becomes when a person takes a park and the hop off it together. */
 export function dayWithBoth(day: Pick<TripDay, 'park' | 'plan'>, park: TripPark, then: TripPark): ReturnType<typeof dayWithPick> {
@@ -79,8 +87,9 @@ export function dayWithBoth(day: Pick<TripDay, 'park' | 'plan'>, park: TripPark,
 export function dayWithPick(day: Pick<TripDay, 'park' | 'plan'>, park: TripPark, how: ParkPick): { park: TripPark; plan: Pick<DayPlanNotes, 'parkChosen' | 'alsoParks'> } {
   if (how === 'only') return { park, plan: { parkChosen: true, alsoParks: [] } }
   const now = dayParks(day)
-  if (how === 'then') {
+  if (how === 'first' || how === 'then') {
     if (now.includes(park)) throw new TripPlanError(`${PARK_LABELS[park]} is already on that day.`)
+    if (how === 'first') return { park, plan: { parkChosen: true, alsoParks: now } }
     return { park: day.park, plan: { parkChosen: true, alsoParks: [...(day.plan.alsoParks ?? []), park] } }
   }
   const [first, ...rest] = now.filter((p) => p !== park)
@@ -123,38 +132,45 @@ export function planOnMyOwn(input: ParkDayPlanInput): ParkDayPlan {
 export interface HopAdvice {
   /** Null when no other park is worth going on to, or nothing is known yet. */
   park: ThemePark | null
-  /** I'd go on to EPCOT, I'd stay put, or it's too soon to say. */
+  /** Whether that park comes before the day's own or after it. */
+  when: 'first' | 'then'
+  /** I'd start at Animal Kingdom, I'd go on to EPCOT, I'd stay put, or it's too soon to say. */
   answer: string
   why: string
 }
 
-/** A second park has to stay open at least this much longer to be worth it for the evening alone: getting between two takes a good part of an hour. */
+/** A second park has to stay open at least this much later, or open this much earlier, to be worth it for the hours alone: getting between two takes a good part of an hour. */
 export const HOP_LATER_MINUTES = 90
 /** Or be at least this many levels quieter. */
 export const HOP_QUIETER_LEVELS = 2
 
-const goOn = (park: ThemePark) => `I'd go on to ${PARK_LABELS[park]}`
+const hopTo = (h: { park: ThemePark; when: HopAdvice['when'] }, from: ThemePark): Pick<HopAdvice, 'park' | 'when' | 'answer'> => ({ park: h.park, when: h.when, answer: h.when === 'first' ? `I'd start at ${PARK_LABELS[h.park]}, then go on to ${PARK_LABELS[from]}` : `I'd go on to ${PARK_LABELS[h.park]}` })
 
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
 
 /**
- * Where to go on to each day, for a trip with Park Hopper. First, a park with
+ * Where else to go each day, for a trip with Park Hopper, and in which order:
+ * the park that closes first is the one to start at, or on a tie the one that
+ * opens first. First, a park with
  * no day of its own: days are given to must dos, so a hop is how a park they
  * would like still gets a visit when days run short. Each such park goes to
- * one day, a must do choosing first, the day it is quietest and open latest.
+ * one day, a must do choosing first, the day it is quietest and adds the most hours.
  * Every other day hops only for a reason: a park open HOP_LATER_MINUTES or
- * more after the first one closes, which is an evening they would not have
- * had, so a busier park counts too and the crowd is said; or one
- * HOP_QUIETER_LEVELS or more quieter that does not close so much earlier that
- * the quiet is lost. A park they skip, or one closed that day, is never said.
+ * more after theirs closes, or from that much before it opens, which are hours
+ * they would not have had, so a busier park counts too and the crowd is said;
+ * or one HOP_QUIETER_LEVELS or more quieter. On a day a Lightning Lane holds,
+ * starting elsewhere is said to depend on its times. Rain counts over the
+ * hours at the second park: one with more cover than theirs gains by the plan's
+ * own measure, one with less loses, and either is said. A park they skip, or
+ * one closed that day, is never said.
  */
-export function recommendHops(input: { days: readonly { dayId: Id; date: CivilDate; from: TripPark; parks: readonly ParkOnDay[] }[]; visited: ReadonlySet<TripPark>; priorities: ParkPriorities }): Map<Id, HopAdvice> {
-  const { visited, priorities } = input
+export function recommendHops(input: { days: readonly { dayId: Id; date: CivilDate; from: TripPark; parks: readonly ParkOnDay[]; held?: boolean }[]; visited: ReadonlySet<TripPark>; priorities: ParkPriorities; weatherAt?: WeatherLookup }): Map<Id, HopAdvice> {
+  const { visited, priorities, weatherAt = () => null } = input
   const options = input.days.flatMap((day) => {
     const from = day.parks.find((p) => p.park === day.from)
     if (!from) return []
     const others = day.parks.filter((p) => p.park !== from.park && p.open && priorities[p.park] !== 'skip')
-    return [{ day, from, to: others.map((p) => ({ dayId: day.dayId, park: p.park, on: p, ...hopGain(from, p) })) }]
+    return [{ day, from, to: others.map((p) => ({ dayId: day.dayId, from: from.park, park: p.park, ...hopGain(from, p, day.held === true, (places) => weatherAt(day.date, p.park, places)) })) }]
   })
   const out = new Map<Id, HopAdvice>()
 
@@ -165,29 +181,47 @@ export function recommendHops(input: { days: readonly { dayId: Id; date: CivilDa
     if (out.has(h.dayId) || placed.has(h.park)) continue
     placed.add(h.park)
     const no = must(h) === 0 ? "it's a must do with no day of its own" : "you'd like it and it has no day of its own"
-    out.set(h.dayId, { park: h.park, answer: goOn(h.park), why: [no, ...h.reasons].join(', ') })
+    out.set(h.dayId, { ...hopTo(h, h.from), why: [no, ...h.reasons].join(', ') })
   }
 
   for (const { day, from, to } of options) {
     if (out.has(day.dayId)) continue
     const best = to.filter((h) => h.worth).reduce<(typeof to)[number] | null>((a, h) => (a === null || h.gain > a.gain ? h : a), null)
     const known = to.some((h) => h.known)
-    out.set(day.dayId, best ? { park: best.park, answer: goOn(best.park), why: best.reasons.join(', ') } : known ? { park: null, answer: "I'd stay put", why: `nowhere else is open enough later than ${PARK_LABELS[from.park]}, or enough quieter, to be worth the trip` } : { park: null, answer: "It's too soon to say", why: 'there are no hours or crowds for that day yet' })
+    out.set(day.dayId, best ? { ...hopTo(best, from.park), why: best.reasons.join(', ') } : known ? { park: null, when: 'then', answer: "I'd stay put", why: `nowhere else opens enough earlier or closes enough later than ${PARK_LABELS[from.park]}, or is enough quieter, to be worth the trip` } : { park: null, when: 'then', answer: "It's too soon to say", why: 'there are no hours or crowds for that day yet' })
   }
   return out
 }
 
-/** What going on from one park to another gives: hours of evening and levels of quiet, one for one, to choose between them; the reasons; and whether they are enough by themselves. */
-function hopGain(from: ParkOnDay, to: ParkOnDay): { gain: number; reasons: string[]; worth: boolean; known: boolean } {
-  const later = from.hours && to.hours ? minutesOf(to.hours.closes) - minutesOf(from.hours.closes) : null
-  const quieter = from.busyness !== null && to.busyness !== null ? from.busyness - to.busyness : null
-  const gain = (later ?? 0) / 60 + (quieter ?? 0)
+interface HopGain {
+  when: HopAdvice['when']
+  gain: number
+  reasons: string[]
+  worth: boolean
+  known: boolean
+}
+
+/** What a second park gives a day: which of the two to start at; hours they would not have had and levels of quiet, one for one, to choose between parks; the reasons; and whether they are enough by themselves. */
+function hopGain(own: ParkOnDay, other: ParkOnDay, held: boolean, weatherThere: (places: readonly TripPark[]) => WeatherAtPark | null): HopGain {
+  const later = own.hours && other.hours ? minutesOf(other.hours.closes) - minutesOf(own.hours.closes) : null
+  const sooner = own.hours && other.hours ? minutesOf(own.hours.opens) - minutesOf(other.hours.opens) : null
+  const when = later !== null && sooner !== null && (later < 0 || (later === 0 && sooner > 0)) ? 'first' : 'then'
+  const more = when === 'first' ? sooner : later
+  const quieter = own.busyness !== null && other.busyness !== null ? own.busyness - other.busyness : null
+  const crowd = `at ${other.busyness} against ${own.busyness}${other.source === 'last_year' ? ', going by last year' : ''}`
   const reasons: string[] = []
-  const evening = later !== null && later >= HOP_LATER_MINUTES
-  if (evening && to.hours && from.hours) reasons.push(`it's open till ${hourWords(to.hours.closes)}, after ${PARK_LABELS[from.park]} closes at ${hourWords(from.hours.closes)}`)
-  if (quieter !== null && quieter >= HOP_QUIETER_LEVELS) reasons.push(`it's quieter, at ${to.busyness} against ${from.busyness}${to.source === 'last_year' ? ', going by last year' : ''}`)
-  else if (evening && quieter !== null && quieter <= -HOP_QUIETER_LEVELS) reasons.push(`though it's busier that day, at ${to.busyness} against ${from.busyness}${to.source === 'last_year' ? ', going by last year' : ''}`)
-  return { gain, reasons, worth: evening || (quieter !== null && quieter >= HOP_QUIETER_LEVELS && gain > 0), known: later !== null || quieter !== null }
+  const hours = more !== null && more >= HOP_LATER_MINUTES
+  if (hours && other.hours && own.hours) reasons.push(when === 'first' ? `it opens at ${hourWords(other.hours.opens)}, before ${PARK_LABELS[own.park]} does at ${hourWords(own.hours.opens)}` : `it's open till ${hourWords(other.hours.closes)}, after ${PARK_LABELS[own.park]} closes at ${hourWords(own.hours.closes)}`)
+  const there = weatherThere(when === 'first' ? [other.park, own.park] : [own.park, other.park])
+  const chance = there?.precipChance ?? 0
+  const drier = chance >= RAIN_THRESHOLD_PERCENT ? (PARK_COVER[other.park] - PARK_COVER[own.park]) * RAIN_WEIGHT : 0
+  const calmer = quieter !== null && quieter > 0 && quieter + drier >= HOP_QUIETER_LEVELS
+  if (calmer) reasons.push(`it's quieter, ${crowd}`)
+  else if (hours && quieter !== null && quieter <= -HOP_QUIETER_LEVELS) reasons.push(`though it's busier that day, ${crowd}`)
+  if (when === 'first' && own.hours && other.hours && later !== null && later <= -HOP_LATER_MINUTES) reasons.push(`and ${PARK_LABELS[own.park]} stays open till ${hourWords(own.hours.closes)}`)
+  if (there && drier !== 0) reasons.push(`${drier > 0 ? '' : 'though '}rain is ${chance}% ${there.over === 'park_hours' ? `from ${hourWords(there.from)} to ${hourWords(there.to)}` : 'that day'} and it has ${drier > 0 ? 'more' : 'less'} under cover`)
+  if (when === 'first' && held) reasons.push('if your Lightning Lane times leave the morning free')
+  return { when, gain: Math.max(more ?? 0, 0) / 60 + (quieter ?? 0) + drier, reasons, worth: hours || calmer, known: later !== null || quieter !== null }
 }
 
 // ---------------------------------------------------------------- around your picks
@@ -195,8 +229,15 @@ function hopGain(from: ParkOnDay, to: ParkOnDay): { gain: number; reasons: strin
 export interface OnMyOwnDay extends Pick<ParkDayAssignment, 'dayId' | 'date' | 'park' | 'reasons'> {
   /** What the person picked for the day, in words; null while they have not. */
   yours: string | null
-  agrees: boolean
-  /** With Park Hopper: where Ballast would go on to; null without it, and on a day that is not at a Disney park. */
+  /** The picked day is held: by a person's lock, or by a booked Lightning Lane. */
+  held: ParkDayComparison['held']
+  /**
+   * The sign beside the day. same: they picked the park Ballast would, a hop besides or not.
+   * consider: they picked something else and can still change it. Null means neither: no pick
+   * yet, or a different one that is locked in, held by a Lightning Lane, a travel day or gone.
+   */
+  sign: 'same' | 'consider' | null
+  /** With Park Hopper: where else Ballast would go; null without it, and on a day that is not at a Disney park. */
   hop: HopAdvice | null
 }
 
@@ -205,7 +246,9 @@ export interface DayAdvice {
   better: ParkMove | null
   /** Why this day's advice is not what Ballast would do on its own; null when it is. */
   differs: string | null
-  /** With Park Hopper: where to go on to from the park picked or proposed; null once the day has a second park. */
+  /** Two picked days better the other way round, when this is one of them. */
+  swap: ParkSwap | null
+  /** With Park Hopper: where else to go besides the park picked or proposed; null once the day has a second park or is locked in. */
   hop: HopAdvice | null
 }
 
@@ -214,19 +257,23 @@ export interface ParkAdvice {
   onMyOwn: OnMyOwnDay[]
   /** Days still to come that a person picked or a Lightning Lane holds. */
   picked: number
+  /** Picked days that may be better swapped. */
+  swaps: ParkSwap[]
+  /** Whether any two picked days could be compared at all. */
+  swapsCompared: boolean
   /** By day id; read through adviceOn. */
   days: Record<Id, DayAdvice>
 }
 
 /** What there is to say about one day; nothing on a day the advice does not cover. */
-export const adviceOn = (advice: ParkAdvice, dayId: Id): DayAdvice => advice.days[dayId] ?? { better: null, differs: null, hop: null }
+export const adviceOn = (advice: ParkAdvice, dayId: Id): DayAdvice => advice.days[dayId] ?? { better: null, swap: null, differs: null, hop: null }
 
 /** At least this many levels quieter before a leftover day is said to beat the day picked. */
 export const BETTER_DAY_LEVELS = 2
 
 /** A park moved onto a day left without one, off the day a person picked for it. */
 export interface ParkMove {
-  park: ThemePark
+  park: TicketedPark
   fromDayId: Id
   from: CivilDate
   why: string
@@ -234,24 +281,22 @@ export interface ParkMove {
 
 /**
  * Days left without a park that beat a day somebody picked: which park to move
- * there. Biggest gain first, each picked day and each leftover day once. Days
- * a Lightning Lane holds cannot move, a wet day is no gain, and levels from
- * two sources are never compared.
+ * there. Biggest gain first, each picked day and each leftover day once. A
+ * locked day never moves, a day wet while that park is open is no gain, anything booked against it is
+ * said, and levels from two sources are never compared.
  */
-function betterThanPicked(comparison: readonly ParkDayComparison[], picks: readonly ParkDayComparison[], today: CivilDate): Map<Id, ParkMove> {
-  const wet = (d: ParkDayComparison) => (d.weather?.precipChance ?? 0) >= RAIN_THRESHOLD_PERCENT
+function betterThanPicked(comparison: readonly ParkDayComparison[], picks: readonly ParkDayComparison[], input: Pick<ParkDayPlanInput, 'reservations' | 'stays'>): Map<Id, ParkMove> {
+  const wet = (on: ParkOnDay<TicketedPark>) => (on.weather?.precipChance ?? 0) >= RAIN_THRESHOLD_PERCENT
   const left = comparison.filter((d) => d.state === 'open' && d.proposed !== null && isDayOff(d.proposed.park))
   const gains = left.flatMap((day) =>
     picks.flatMap((pick) =>
-      pick.state !== 'yours' || compareDates(pick.date, today) < 0 || (wet(day) && !wet(pick))
-        ? []
-        : pick.parks.flatMap((there) => {
-            const here = day.parks.find((p) => p.park === there.park)
-            if (!pick.places.includes(there.park) || !here?.open || here.busyness === null || there.busyness === null || here.source !== there.source) return []
-            const by = there.busyness - here.busyness
-            const move: ParkMove = { park: there.park, fromDayId: pick.dayId, from: pick.date, why: `it's at ${here.busyness} for how busy here, against ${there.busyness} on ${dayName(pick.date)}` }
-            return by >= BETTER_DAY_LEVELS ? [{ by, dayId: day.dayId, move }] : []
-          }),
+      factsOn(pick).flatMap((there) => {
+        const here = factsOn(day).find((p) => p.park === there.park)
+        if (!pick.places.includes(there.park) || !here?.open || here.busyness === null || there.busyness === null || here.source !== there.source || (wet(here) && !wet(there))) return []
+        const by = there.busyness - here.busyness
+        const move: ParkMove = { park: there.park, fromDayId: pick.dayId, from: pick.date, why: [`it's at ${here.busyness} for how busy here, against ${there.busyness} on ${dayName(pick.date)}`, ...catchesOf(pick, day, [there.park], input)].join(', ') }
+        return by >= BETTER_DAY_LEVELS ? [{ by, dayId: day.dayId, move }] : []
+      }),
     ),
   )
   const out = new Map<Id, ParkMove>()
@@ -262,6 +307,116 @@ function betterThanPicked(comparison: readonly ParkDayComparison[], picks: reado
     moved.add(g.move.fromDayId)
   }
   return out
+}
+
+/** Two picked days that may be better the other way round. */
+export interface ParkSwap {
+  days: [SwapSide, SwapSide]
+  /** Better by the plan's own reckoning, with nothing booked against it. Otherwise it is quieter with a catch, which `why` says. */
+  worth: boolean
+  why: string
+}
+export interface SwapSide {
+  dayId: Id
+  date: CivilDate
+  /** What the day has now. */
+  now: TripPark[]
+  /** What it would have: the other day's. */
+  then: TripPark[]
+}
+
+/** Picked days still to come that nobody has locked in: only these are moved or swapped. */
+const signOf = (park: TripPark, pick: ParkDayComparison | undefined, changeable: ReadonlySet<string>): OnMyOwnDay['sign'] => {
+  if (!pick) return null
+  if (pick.places.includes(park)) return 'same'
+  return changeable.has(pick.dayId) ? 'consider' : null
+}
+
+const freePicks = (picks: readonly ParkDayComparison[], today: CivilDate) => picks.filter((d) => d.state === 'yours' && d.held === null && d.current !== 'travel' && compareDates(d.date, today) >= 0)
+
+const factsOn = (day: ParkDayComparison): ParkOnDay<TicketedPark>[] => [...day.parks, ...day.universal]
+
+/** What stands against taking a day's plans to another date: a booking there that names the place, or a hotel at the other resort that night. */
+function catchesOf(from: ParkDayComparison, to: ParkDayComparison, places: readonly TripPark[], input: Pick<ParkDayPlanInput, 'reservations' | 'stays'>): string[] {
+  const reservations = input.reservations ?? []
+  const booked = reservations.filter((r) => r.date === from.date && ((r.park !== null && places.includes(r.park)) || places.some((p) => p === ticketedPark(from.date, [r]))))
+  const stay = stayOnNight(input.stays ?? [], to.date)
+  const away = stay?.brand === 'universal' ? places.some((p) => isThemePark(p) || p === 'disney_springs') : stay?.brand === 'disney' ? places.some((p) => isUniversalPark(p) || p === 'citywalk') : false
+  return [...booked.map((r) => `though ${r.name} is booked for ${dayName(from.date)}`), ...(stay && away ? [`though you sleep at ${stay.name} on ${dayName(to.date)}`] : [])]
+}
+
+/** One "though", then "and" for each catch after it. */
+const thoughOnce = (said: readonly string[]) => said.map((w, i) => (w.startsWith('though ') && said.slice(0, i).some((x) => x.startsWith('though ')) ? w.replace('though', 'and') : w))
+
+const mean = (of: readonly number[]) => (of.length === 0 ? 0 : of.reduce((n, x) => n + x, 0) / of.length)
+
+/**
+ * Every pair of picked days, rest days and Universal days too, against the
+ * same two the other way round. A day costs the average of its parks by the
+ * plan's own fit (scoreParkDay: crowds, rain, heat and hours) and a day with no
+ * park costs nothing, so only what changes counts. Better by
+ * BETTER_DAY_LEVELS or more over both days with nothing booked against it is
+ * worth doing; that much quieter with a catch is still said, catch and all.
+ * Worth doing first, then the biggest gain, each day in one swap at most. A
+ * crowd nobody knows, or two levels from different sources, is never compared.
+ */
+function swapsAmong(free: readonly ParkDayComparison[], input: ParkDayPlanInput): { swaps: ParkSwap[]; compared: boolean } {
+  const weatherAt = weatherAtParks(input)
+  const fit = (d: ParkDayComparison, on: ParkOnDay<TicketedPark>, places: readonly TripPark[]) =>
+    scoreParkDay({ date: d.date, park: on.park, busyness: on.busyness, source: on.source, weather: weatherAt(d.date, on.park, places), hours: factsOn(d).flatMap((p) => (p.hours ? [p.hours] : [])) }).score
+  /** What one day's parks gain on the other day; null when any cannot be compared. */
+  const moved = (from: ParkDayComparison, to: ParkDayComparison) => {
+    const parks = from.places.filter(isTicketed)
+    const out = parks.flatMap((park) => {
+      const was = factsOn(from).find((p) => p.park === park)
+      const now = factsOn(to).find((p) => p.park === park)
+      if (!was?.open || !now?.open || was.busyness === null || now.busyness === null || was.source !== now.source) return []
+      const early = was.hours && now.hours && minutesOf(was.hours.closes) - minutesOf(now.hours.closes) >= HOP_LATER_MINUTES ? [`though ${PARK_LABELS[park]} would close at ${hourWords(now.hours.closes)}, not ${hourWords(was.hours.closes)}`] : []
+      return [{ by: fit(from, was, from.places) - fit(to, now, from.places), quieter: was.busyness - now.busyness, crowd: `${PARK_LABELS[park]} goes from ${was.busyness} to ${now.busyness}`, early }]
+    })
+    return out.length === parks.length ? out : null
+  }
+  const exposed = (places: readonly TripPark[]) => mean(places.filter(isTicketed).map((p) => 1 - PARK_COVER[p]))
+  const rain = (on: ParkDayComparison, other: ParkDayComparison) => {
+    // The wettest any park either day has would be, over the hours there.
+    const chance = Math.max(0, ...[on.places, other.places].flatMap((places) => places.filter(isTicketed).map((p) => weatherAt(on.date, p, places)?.precipChance ?? 0)))
+    const change = exposed(other.places) - exposed(on.places)
+    if (chance < RAIN_THRESHOLD_PERCENT || change === 0) return []
+    return [change > 0 ? `though ${dayName(on.date)} has a ${chance}% chance of rain` : `${dayName(on.date)} has a ${chance}% chance of rain, which suits ${dayParksWords(other.places)} better`]
+  }
+
+  let compared = false
+  const found = free.flatMap((a, i) =>
+    free.slice(i + 1).flatMap((b) => {
+      const there = moved(a, b)
+      const here = moved(b, a)
+      if (!there || !here || there.length + here.length === 0) return []
+      compared = true
+      const by = mean(there.map((m) => m.by)) + mean(here.map((m) => m.by))
+      const quieter = mean(there.map((m) => m.quieter)) + mean(here.map((m) => m.quieter))
+      if (Math.max(by, quieter) < BETTER_DAY_LEVELS || a.places.join() === b.places.join()) return []
+      const all = [...there, ...here]
+      const catches = [...catchesOf(a, b, a.places, input), ...catchesOf(b, a, b.places, input)]
+      const swap: ParkSwap = {
+        days: [
+          { dayId: a.dayId, date: a.date, now: a.places, then: b.places },
+          { dayId: b.dayId, date: b.date, now: b.places, then: a.places },
+        ],
+        worth: by >= BETTER_DAY_LEVELS && catches.length === 0,
+        why: thoughOnce([`for how busy, ${all.map((m) => m.crowd).join(' and ')}`, ...rain(a, b), ...rain(b, a), ...all.flatMap((m) => m.early), ...catches]).join(', '),
+      }
+      return [{ by, swap }]
+    }),
+  )
+  const used = new Set<Id>()
+  const swaps = found
+    .sort((a, b) => Number(b.swap.worth) - Number(a.swap.worth) || b.by - a.by)
+    .flatMap(({ swap }) => {
+      if (swap.days.some((d) => used.has(d.dayId))) return []
+      for (const d of swap.days) used.add(d.dayId)
+      return [swap]
+    })
+  return { swaps, compared }
 }
 
 /** Both kinds of advice for the page, over the plan and the comparison already worked out. */
@@ -284,26 +439,34 @@ export function parkAdvice(input: ParkDayPlanInput, plan: ParkDayPlan, compariso
     return `On my own I'd have said ${PARK_LABELS[mine.park]}. This fits better around your picks.`
   }
 
-  const moves = betterThanPicked(comparison, picks, input.today)
+  const free = freePicks(picks, input.today)
+  const changeable = new Set(free.map((d) => d.dayId))
+  const moves = betterThanPicked(comparison, free, input)
+  // One piece of advice about a day at a time: a park already better moved to an open day is not also swapped.
+  const moving = new Set([...moves.values()].map((m) => m.fromDayId))
+  const { swaps, compared } = swapsAmong(free.filter((d) => !moving.has(d.dayId)), input)
 
+  const weatherAt = weatherAtParks(input)
   // Hops on both plans: off the park each day starts at, picked or proposed.
   const facts = new Map(comparison.map((d) => [d.dayId, d.parks]))
   const has = hopper.who !== 'nobody'
-  const ownHops = has ? recommendHops({ days: own.assignments.map((a) => ({ dayId: a.dayId, date: a.date, from: a.park, parks: facts.get(a.dayId) ?? [] })), visited: new Set(own.assignments.map((a) => a.park)), priorities }) : new Map<Id, HopAdvice>()
+  const ownHops = has ? recommendHops({ days: own.assignments.map((a) => ({ dayId: a.dayId, date: a.date, from: a.park, parks: facts.get(a.dayId) ?? [] })), visited: new Set(own.assignments.map((a) => a.park)), priorities, weatherAt }) : new Map<Id, HopAdvice>()
   const starts = comparison.flatMap((d) => {
     const from = pickOn.has(d.dayId) ? d.places[0] : d.proposed?.park
-    return from === undefined || compareDates(d.date, input.today) < 0 || (pickOn.has(d.dayId) && d.places.length > 1) ? [] : [{ dayId: d.dayId, date: d.date, from, parks: d.parks }]
+    return from === undefined || compareDates(d.date, input.today) < 0 || d.held === 'locked' || (pickOn.has(d.dayId) && d.places.length > 1) ? [] : [{ dayId: d.dayId, date: d.date, from, parks: d.parks, held: d.held !== null }]
   })
-  const hops = has ? recommendHops({ days: starts, visited, priorities }) : new Map<Id, HopAdvice>()
+  const hops = has ? recommendHops({ days: starts, visited, priorities, weatherAt }) : new Map<Id, HopAdvice>()
 
   return {
     hopper,
     onMyOwn: own.assignments.map((a) => {
       const pick = pickOn.get(a.dayId)
-      return { dayId: a.dayId, date: a.date, park: a.park, reasons: a.reasons, yours: pick ? dayParksWords(pick.places) : null, agrees: pick !== undefined && pick.places.includes(a.park), hop: ownHops.get(a.dayId) ?? null }
+      return { dayId: a.dayId, date: a.date, park: a.park, reasons: a.reasons, yours: pick ? dayParksWords(pick.places) : null, held: pick?.held ?? null, sign: signOf(a.park, pick, changeable), hop: ownHops.get(a.dayId) ?? null }
     }),
     picked: picks.filter((d) => compareDates(d.date, input.today) >= 0).length,
-    days: Object.fromEntries(comparison.map((d) => [d.dayId, { better: moves.get(d.dayId) ?? null, differs: differs(d), hop: hops.get(d.dayId) ?? null }])),
+    swaps,
+    swapsCompared: compared,
+    days: Object.fromEntries(comparison.map((d) => [d.dayId, { better: moves.get(d.dayId) ?? null, swap: swaps.find((s) => s.days.some((x) => x.dayId === d.dayId)) ?? null, differs: differs(d), hop: hops.get(d.dayId) ?? null }])),
   }
 }
 

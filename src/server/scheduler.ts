@@ -24,6 +24,7 @@ import { Engine } from '@/server/engine'
 import { runCrowds } from '@/server/crowd-run'
 import { runDvcPull } from '@/server/dvc-pull-runner'
 import { fetchMarketMortgageRate, marketRateFetchEnabled } from '@/server/market-rate'
+import { checkDining } from '@/server/dining-check'
 import { checkWaits } from '@/server/wait-check'
 import { parkDataFetchEnabled } from '@/server/park-fetch'
 import { tripFetchEnabled } from '@/server/trip-fetch'
@@ -58,8 +59,14 @@ const MARKET_RATE_CRON = process.env.MARKET_RATE_CRON ?? '0 9 * * *'
  * data shared by every household, so each runs once.
  */
 const PARK_WEATHER_CRON = process.env.PARK_WEATHER_CRON ?? '15 3 * * *'
+/** The forecast again through the day: a new one is made every six hours and can change a lot. Off with the overnight one. */
+const PARK_FORECAST_CRON = process.env.PARK_FORECAST_CRON ?? '15 9,15,21 * * *'
 const PARK_HOURS_CRON = process.env.PARK_HOURS_CRON ?? '45 3 * * *'
 const WAIT_POLL_CRON = process.env.WAIT_POLL_CRON ?? '*/30 7-23 * * *'
+/** Looked at each night, read every few days, and only while a trip is coming up (Engine.refreshDining). */
+const DINING_CRON = process.env.DINING_CRON ?? '30 3 * * *'
+/** Lightning Lane prices and sellout times, each night while a Disney World trip is coming up (Engine.refreshLightningLanes). */
+const LIGHTNING_LANE_CRON = process.env.LIGHTNING_LANE_CRON ?? '50 3 * * *'
 /** 6 AM to midnight Central is 7 AM to 1 AM at the parks: early entry to the last extended evening. */
 const TRIP_WAIT_POLL_CRON = process.env.TRIP_WAIT_POLL_CRON ?? '*/5 6-23 * * *'
 /**
@@ -173,6 +180,14 @@ async function refreshParkWeather(): Promise<void> {
   console.log(`[cron:park-weather] stored ${done.weather} weather days and ${done.outlook} outlook park-days`)
 }
 
+async function refreshForecast(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await engine.refreshParkData({ parts: ['weather'], duringDay: true })
+  for (const line of done.notes) console.error(`[cron:park-forecast] ${line}`)
+  console.log(`[cron:park-forecast] stored ${done.weather} forecast days`)
+}
+
 /** Every night: the forecasts, then whatever of the past year's crowds is new. */
 async function refreshParkWeatherAndPast(): Promise<void> {
   await refreshParkWeather()
@@ -205,10 +220,37 @@ async function pollWaitsOnTrip(): Promise<void> {
   if (onTrip) await pollWaits()
 }
 
+/** How hard each restaurant is to book, every few days while a trip is coming up; the engine decides whether it is time. */
+async function refreshDining(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await checkDining(engine)
+  if (done.problem) console.error(`[cron:dining] ${done.problem}`)
+  if (done.asked > 0) console.log(`[cron:dining] read ${done.asked} pages from SupaPark`)
+}
+
+/** What Lightning Lanes cost and when they run out; the engine decides whether there is anything to ask. */
+async function refreshLightningLanes(): Promise<void> {
+  const engine = await referenceEngine()
+  if (!engine) return
+  const done = await engine.refreshLightningLanes()
+  if (done.problem) console.error(`[cron:lightning-lanes] ${done.problem}`)
+  if (done.asked > 0) console.log(`[cron:lightning-lanes] read ${done.asked} pages from SupaPark`)
+}
+
 async function pullCrowdCalendars(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine) return
   if ((await runCrowds(engine, { past: false, calendar: true })) === null) console.log('[cron:crowd-calendars] a read is already running; this one was not started')
+}
+
+/** At start, once per hold: what waited for a person before collected data saved itself (Dec 27, 2026). */
+async function settleWaitingData(): Promise<void> {
+  await forEachHousehold('settle-waiting', async (householdId, timezone) => {
+    const done = await new Engine({ householdId, actorUserId: null, timezone }).settleWaitingData()
+    for (const line of done.notes) console.error(`[settle-waiting] ${line}`)
+    if (done.crowds + done.rates + done.nights > 0) console.log(`[settle-waiting] saved what was waiting: ${done.crowds} park-days, ${done.rates} rates, ${done.nights} nights of points`)
+  })
 }
 
 /**
@@ -234,6 +276,8 @@ async function catchUpParkData(): Promise<void> {
     if (on(PARK_WEATHER_CRON) && (have.weather.fetchedOn !== today || have.outlook.fetchedOn !== today || have.forecast.fetchedOn !== today || have.rainOwed)) await each('weather and outlook', refreshParkWeather)
     if (on(PARK_HOURS_CRON) && have.hours.fetchedOn !== today) await each('hours', refreshParkHours)
     if (on(WAIT_POLL_CRON)) await each('waits', pollWaits)
+    if (on(DINING_CRON)) await each('dining', refreshDining)
+    if (on(LIGHTNING_LANE_CRON)) await each('lightning lanes', refreshLightningLanes)
   }
   const crowdsOn = tripFetchEnabled() && CROWD_CALENDAR_CRON.trim().toLowerCase() !== 'off'
   // The past year's crowds are always looked at: a month already read is not asked for again.
@@ -245,10 +289,9 @@ async function catchUpParkData(): Promise<void> {
 async function pullLodgingPrices(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine || !(await engine.lodgingPullOn())) return
-  const done = await engine.pullAndKeepLodging()
+  const done = await engine.pullLodgingPage()
   if (done.unchanged) console.log('[cron:lodging-prices] resortings.com unchanged')
-  else if (done.swings.length > 0) console.log(`[cron:lodging-prices] ${done.swings.length} rates moved more than a fifth; the pull waits on Data collection`)
-  else console.log(`[cron:lodging-prices] kept ${done.kept} rates`)
+  else console.log(`[cron:lodging-prices] kept ${done.kept} rates; ${done.swings.length} moved more than a fifth and wait on Data collection as one question`)
 }
 
 async function pullPointsCharts(): Promise<void> {
@@ -256,12 +299,7 @@ async function pullPointsCharts(): Promise<void> {
   if (!engine || !(await engine.pointsPullOn())) return
   const done = await engine.pullPointCharts()
   for (const line of done.failed) console.error(`[cron:points-charts] ${line}`)
-  if (done.read === 0) {
-    console.log(`[cron:points-charts] ${done.unchanged} charts unchanged, ${done.reread} waiting read again`)
-    return
-  }
-  const kept = await engine.keepPointsPull()
-  console.log(`[cron:points-charts] kept ${kept.nights} nights across ${kept.resorts} resorts`)
+  console.log(`[cron:points-charts] ${done.unchanged} charts unchanged, kept ${done.nights} nights across ${done.resorts} resorts, ${done.leftOut} left out`)
 }
 
 async function pullDvcAvailability(): Promise<void> {
@@ -284,9 +322,12 @@ export function startScheduler(): void {
 
   if (parkDataFetchEnabled()) {
     schedule(PARK_WEATHER_CRON, 'park-weather', refreshParkWeatherAndPast)
+    if (PARK_WEATHER_CRON.trim().toLowerCase() !== 'off') schedule(PARK_FORECAST_CRON, 'park-forecast', refreshForecast)
     schedule(PARK_HOURS_CRON, 'park-hours', refreshParkHours)
     schedule(WAIT_POLL_CRON, 'wait-poll', pollWaits)
     schedule(TRIP_WAIT_POLL_CRON, 'trip-wait-poll', pollWaitsOnTrip)
+    schedule(DINING_CRON, 'dining', refreshDining)
+    schedule(LIGHTNING_LANE_CRON, 'lightning-lanes', refreshLightningLanes)
   }
 
   if (tripFetchEnabled()) schedule(CROWD_CALENDAR_CRON, 'crowd-calendars', pullCrowdCalendars)
@@ -294,7 +335,9 @@ export function startScheduler(): void {
   if (tripFetchEnabled()) schedule(POINTS_CHARTS_CRON, 'points-charts', pullPointsCharts)
   if (tripFetchEnabled()) schedule(DVC_AVAILABILITY_CRON, 'dvc-availability', pullDvcAvailability)
 
-  void catchUpParkData().catch((error) => console.error('[cron:park-catch-up] failed:', error))
+  void settleWaitingData()
+    .then(catchUpParkData)
+    .catch((error) => console.error('[cron:park-catch-up] failed:', error))
 
   if (marketRateFetchEnabled()) {
     schedule(MARKET_RATE_CRON, 'market-rate', refreshMarketRate)

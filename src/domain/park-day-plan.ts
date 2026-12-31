@@ -21,8 +21,8 @@
  * WHAT IS BOOKED. A Lightning Lane reservation that names a theme park ties
  * the family to that park that day, so the day is locked to it: kept and
  * planned around like a hand pick, whoever set the day (lockedPark). With
- * reservations in two parks on one day (a hop) the day's own park stands
- * when it is one of them, else the first booked that day.
+ * reservations in several parks on one day (a hop) the day goes to each of
+ * them (parksWithLanes) and counts as one park day.
  *
  * HOW MUCH EACH PARK MATTERS (ParkPriorities, per trip). "Skip" is never
  * proposed. "Must do" decides whether a park gets a day, never which: the
@@ -53,8 +53,9 @@
  *
  *   busyness level that day, 1 quiet to 10 packed (MISSING_BUSYNESS, the
  *     middle of the scale, when nothing is known -- said in the reasons)
- *   + (1 - PARK_COVER[park]) × RAIN_WEIGHT   when the chance of rain is at
- *     or above RAIN_THRESHOLD_PERCENT: a wet day sends the plan to the
+ *   + (1 - PARK_COVER[park]) × RAIN_WEIGHT   when the chance of rain while
+ *     that park is open (park-hours-weather.ts; the whole day's where no
+ *     hourly forecast reaches) is at or above RAIN_THRESHOLD_PERCENT: a wet day sends the plan to the
  *     parks with the most under cover
  *   - HEAT_EARLY_BONUS                       when the high is at or above
  *     HEAT_THRESHOLD_F and this park opens earliest that day: a hot day
@@ -77,6 +78,7 @@
 
 import { compareDates, type CivilDate } from './dates'
 import { blendWeather, busynessFor, splitWeather, type BlendedWeather, type Busyness, type BusynessSource, type BusynessSources, type ParkHours, type ParkWeather } from './park-data'
+import { hopLegs, weatherAtPark, type ParkHourlyWeather, type WeatherAtPark } from './park-hours-weather'
 import { dayParks, isUniversalPark, needsPark, PARK_LABELS, shortDate, sortReservations, THEME_PARKS, TripPlanError, UNIVERSAL_PARKS, type TripDay, type TripPark, type TripReservation, type UniversalPark } from './trip-plan'
 import { stayOnNight, type TripStay } from './trip-stay'
 import type { Id } from './types'
@@ -168,9 +170,29 @@ export function validateParkPriorities(priorities: ParkPriorities): void {
 
 // ---------------------------------------------------------------- what a Lightning Lane locks
 
+/** The Disney parks a day has a Lightning Lane at, each once: it can have one at several. */
+export function lanedParks(date: CivilDate, reservations: readonly TripReservation[]): ThemePark[] {
+  return [...new Set(sortReservations(reservations.filter((r) => r.kind === 'lightning_lane' && r.date === date)).flatMap((r) => (r.park && isThemePark(r.park) ? [r.park] : [])))]
+}
+
+/**
+ * Where a day goes once every park it has a Lightning Lane at is on it, or
+ * null when they all are. Parks already there stay when they are the
+ * person's own pick (`keep`) or another Lightning Lane is among them; else
+ * the booking says where the day is. `left` is a park a changed booking has
+ * just moved away from: it goes unless another booking is there.
+ */
+export function parksWithLanes(day: Pick<TripDay, 'park' | 'plan'>, laned: readonly ThemePark[], keep: boolean, left: TripPark | null = null): ThemePark[] | null {
+  const now = dayParks(day)
+  if (laned.every((p) => now.includes(p))) return null
+  const stays = keep || now.some((p) => laned.some((l) => l === p))
+  const kept = stays ? now.filter(isThemePark).filter((p) => p !== left || laned.includes(p)) : []
+  return [...kept, ...laned.filter((p) => !kept.includes(p))]
+}
+
 /** The park a day is locked to by its Lightning Lane, or null when none is booked that names a theme park. */
 export function lockedPark(day: Pick<TripDay, 'date' | 'park'> & { plan?: TripDay['plan'] }, reservations: readonly TripReservation[]): ThemePark | null {
-  const parks = sortReservations(reservations.filter((r) => r.kind === 'lightning_lane' && r.date === day.date)).flatMap((r) => (r.park && isThemePark(r.park) ? [r.park] : []))
+  const parks = lanedParks(day.date, reservations)
   return parks.find((p) => dayParks(day).includes(p)) ?? parks[0] ?? null
 }
 
@@ -187,6 +209,21 @@ export function ticketedPark(date: CivilDate, reservations: readonly TripReserva
 export interface ParkDayWeather {
   highF: number
   precipChance: number | null
+  /** The hours it covers: the park's own while open, or the whole day, which is also what nothing said means. */
+  over?: WeatherAtPark['over']
+}
+
+/** The weather a park is judged on that day: over its own open hours, or over its share of them on a day with more than one park. */
+export type WeatherLookup = (date: CivilDate, park: TripPark, places?: readonly TripPark[]) => WeatherAtPark | null
+
+/** Every park's weather on every date, from the facts the plan reads. */
+export function weatherAtParks(input: Pick<ParkDayPlanInput, 'weather' | 'hourly' | 'hours'>): WeatherLookup {
+  const split = splitWeather(input.weather)
+  return (date, park, places = []) => {
+    const hoursOf = (p: TripPark) => input.hours.find((h) => h.date === date && h.park === p && h.closes > h.opens) ?? null
+    const during = places.length > 1 ? hopLegs(places.map(hoursOf))[places.indexOf(park)] : undefined
+    return weatherAtPark({ date, day: blendWeather({ ...split, date }), hourly: input.hourly ?? [], hours: hoursOf(park), ...(during ? { during } : {}) })
+  }
 }
 
 export interface ParkDayScore<P extends TicketedPark = ThemePark> {
@@ -247,7 +284,7 @@ export function scoreParkDay<P extends TicketedPark>(input: { date: CivilDate; p
   if (weather && weather.precipChance !== null && weather.precipChance >= RAIN_THRESHOLD_PERCENT) {
     const cover = PARK_COVER[park]
     score += (1 - cover) * RAIN_WEIGHT
-    reasons.push(`${weather.precipChance}% rain, ${coverWords(cover)}`)
+    reasons.push(`${weather.precipChance}% rain${weather.over === 'park_hours' ? " while it's open" : ''}, ${coverWords(cover)}`)
   }
 
   if (weather && weather.highF >= HEAT_THRESHOLD_F && own) {
@@ -272,6 +309,8 @@ export interface ParkDayPlanInput {
   days: readonly TripDay[]
   busyness: BusynessSources
   weather: readonly ParkWeather[]
+  /** The forecast hour by hour, for the dates it reaches; without it every park goes by the whole day. */
+  hourly?: readonly ParkHourlyWeather[]
   hours: readonly ParkHours[]
   today: CivilDate
   /** How much each park matters; every park "would like" when left out. */
@@ -353,11 +392,10 @@ function layOut(input: ParkDayPlanInput) {
 
   const weatherOf = (date: CivilDate) => blendWeather({ ...split, date })
   const hoursOf = (date: CivilDate) => input.hours.filter((h) => h.date === date)
+  const weatherAt = weatherAtParks(input)
   const scoreAll = <P extends TicketedPark>(list: readonly P[], date: CivilDate): Map<P, ParkDayScore<P>> => {
-    const blended = weatherOf(date)
-    const weather = blended ? { highF: blended.highF, precipChance: blended.precipChance } : null
     const hours = hoursOf(date)
-    return new Map(list.map((park) => [park, scoreParkDay({ date, park, ...levelOf(busynessFor({ ...input.busyness, date, park })), weather, hours })]))
+    return new Map(list.map((park) => [park, scoreParkDay({ date, park, ...levelOf(busynessFor({ ...input.busyness, date, park })), weather: weatherAt(date, park), hours })]))
   }
   const scoresOn = (date: CivilDate) => scoreAll(PARK_LIST, date)
   const universalOn = (date: CivilDate) => scoreAll(UNIVERSAL_PARKS, date)
@@ -376,7 +414,7 @@ function layOut(input: ParkDayPlanInput) {
   })
   /** How many of the plannable days get a park. */
   const parkCount = input.parkDays === null || input.parkDays === undefined ? plannable.length : Math.min(plannable.length, Math.max(0, input.parkDays - fixed))
-  return { priorities, parks, days, uses, unchanged, locked, open, scores, scoresOn, universalOn, weatherOf, hoursOf, unplanned, plannable, parkCount, universal: open.filter(atUniversal) }
+  return { priorities, parks, days, uses, unchanged, locked, open, scores, scoresOn, universalOn, weatherOf, weatherAt, hoursOf, unplanned, plannable, parkCount, universal: open.filter(atUniversal) }
 }
 
 type Proposal = Pick<ParkDayAssignment, 'park' | 'score' | 'reasons' | 'busyness'>
@@ -430,7 +468,9 @@ function planDaysOff(off: readonly TripDay[], laid: ReturnType<typeof layOut>, p
   const out = new Map<Id, { park: DayOff; reasons: string[] }>()
   let next: DayOff = 'rest'
   for (const day of off) {
-    const rain = laid.weatherOf(day.date)?.precipChance ?? null
+    // The driest any of the parks would be: a day is left off as wet only when every park is.
+    const chances = [...laid.scores.get(day.id)!.values()].flatMap((s) => (s.available ? [laid.weatherAt(day.date, s.park)?.precipChance ?? null] : []))
+    const rain = chances.reduce<number | null>((least, c) => (c === null ? least : least === null ? c : Math.min(least, c)), null)
     const wet = rain !== null && rain >= RAIN_THRESHOLD_PERCENT
     const levels = [...laid.scores.get(day.id)!.values()].flatMap((s) => (s.available && s.busyness !== null ? [s.busyness] : []))
     // Why it is left over, and nothing about how good it is: picks can use up the park days whatever the crowds say.
@@ -611,6 +651,8 @@ export interface ParkOnDay<P extends TicketedPark = ThemePark> {
   hours: ParkHours | null
   /** False when its hours say it is closed that day. */
   open: boolean
+  /** The weather this park is judged on: over the hours it is open, or on a day with several parks the hours there; `over` says when only the whole day is known. */
+  weather: WeatherAtPark | null
   /** Null on a day the plan does not choose, and where there is nothing to weigh. */
   versus: VersusPlan | null
 }
@@ -626,6 +668,8 @@ export interface ParkDayComparison {
   undecided: boolean
   /** locked: held by a Lightning Lane. yours: picked by hand. open: the plan's to choose. off: a travel day and the like, or a day gone. */
   state: 'locked' | 'yours' | 'open' | 'off'
+  /** Why the day stays as it is: a booked Lightning Lane, or a person locked it in; null when it is free to change. */
+  held: 'lightning_lane' | 'locked' | null
   /** The park the day is held at, or the one the plan proposes. */
   park: ThemePark | null
   /** What the plan proposes for the day, a day off included, and why; null on a day it does not choose. */
@@ -644,7 +688,7 @@ export interface ParkDayComparison {
  */
 export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
   const laid = layOut(input)
-  const { priorities, parks, days, uses, locked, scores, scoresOn, weatherOf, hoursOf, plannable, parkCount } = laid
+  const { priorities, parks, days, uses, locked, scores, scoresOn, weatherOf, weatherAt, hoursOf, plannable, parkCount } = laid
   const proposals = new Map(planParkDays(input).assignments.map((a) => [a.dayId, a]))
   const choosing = { days: plannable, scores, fixedUses: uses, parks, priorities, parkCount }
   const best = chooseParks(choosing)
@@ -680,6 +724,7 @@ export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
       places: dayParks(day),
       undecided: !lock && needsPark(day),
       state,
+      held: lock ? 'lightning_lane' : day.plan.locked ? 'locked' : null,
       park: lock ? lock.park : index !== undefined ? (best?.parks[index] ?? null) : isThemePark(day.park) ? day.park : null,
       proposed: proposals.get(day.id) ?? null,
       weather: weatherOf(day.date),
@@ -689,15 +734,23 @@ export function compareParkDays(input: ParkDayPlanInput): ParkDayComparison[] {
         source: byPark.get(park)!.source,
         hours: hours.find((h) => h.park === park) ?? null,
         open: byPark.get(park)!.available,
+        weather: weatherAt(day.date, park, dayParks(day).includes(park) ? dayParks(day) : []),
         versus: index === undefined ? null : versus(day, park),
       })),
       universal: UNIVERSAL_PARKS.map((park): ParkOnDay<UniversalPark> => {
         const there = laid.universalOn(day.date).get(park)!
         const planned = proposals.get(day.id)?.park === park
-        return { park, busyness: there.busyness, source: there.source, hours: hours.find((h) => h.park === park) ?? null, open: there.available, versus: planned ? { kind: 'plan' } : null }
+        return { park, busyness: there.busyness, source: there.source, hours: hours.find((h) => h.park === park) ?? null, open: there.available, weather: weatherAt(day.date, park), versus: planned ? { kind: 'plan' } : null }
       }),
     }
   })
+}
+
+/** What to say beside a park: its own weather, and whether that covers only part of its hours; null when closed, or when only the whole day is known. */
+export function ownWeather(on: Pick<ParkOnDay<TicketedPark>, 'open' | 'hours' | 'weather'>): (Extract<WeatherAtPark, { over: 'park_hours' }> & { part: boolean }) | null {
+  const { hours, weather } = on
+  if (!on.open || !hours || !weather || weather.over === 'day') return null
+  return { ...weather, part: weather.from !== hours.opens || weather.to !== hours.closes }
 }
 
 /** A cost in fit, which is counted in levels of busy, as a person would say it. */

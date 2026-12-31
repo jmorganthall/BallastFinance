@@ -9,6 +9,7 @@ import {
   settleAttempt,
   testWatchtower,
   type UpdateAttempt,
+  updatedFrom,
 } from '../self-update'
 
 const RUNNING = '8d3ea70f1c2b3a4d5e6f708192a3b4c5d6e7f809'
@@ -151,6 +152,23 @@ describe('whether the button is offered', () => {
     expect(selfUpdateOffered({ ...base, BALLAST_IMAGE: `${IMAGE}:v1.2.0` })).toBe(false)
     expect(selfUpdateOffered({ ...base, BALLAST_IMAGE: 'ghcr.io/someone/fork:latest' })).toBe(false)
     expect(selfUpdateOffered({ ...base, BALLAST_IMAGE: 'ballast-app' })).toBe(false)
+  })
+})
+
+describe('the update a person is told about', () => {
+  const now = new Date('2026-12-27T12:00:00Z')
+  const update = {
+    createdAt: new Date('2026-12-27T11:00:00Z'),
+    verdict: 'updated' as const,
+    revisionBefore: 'aaaaaaa',
+    revisionAfter: 'bbbbbbb',
+  }
+
+  it('is the one in the last day that brought the running build', () => {
+    expect(updatedFrom([update], 'bbbbbbb', now)).toBe('aaaaaaa')
+    expect(updatedFrom([update], 'ccccccc', now)).toBeNull()
+    expect(updatedFrom([{ ...update, verdict: 'no_change' }], 'bbbbbbb', now)).toBeNull()
+    expect(updatedFrom([{ ...update, createdAt: new Date('2026-12-26T11:00:00Z') }], 'bbbbbbb', now)).toBeNull()
   })
 })
 
