@@ -488,8 +488,9 @@ principles, and they are non-negotiable.
   `Ledger.debtBalanceSteps` (the last balance stated by then, the zero a
   clearing payment writes included, less the payments recorded after it, plus
   plan charges after it less their payments; as the balance today is worked
-  out but with no payment-day assumption), a debt with no figure yet left out,
-  never guessed. Each line comes cut to 3, 6, 12 months and all
+  out but with no payment-day assumption). A line starts on the first day every
+  debt it counts has a balance (before that the total only rose as debts were
+  entered), never guessed backwards. Each line comes cut to 3, 6, 12 months and all
   (`debtLineWithin`: the range opens with where the line stood on its first
   day); each card picks its range by a link (`?all=|no_mortgage=|consumer=`,
   `debtRangeFrom`, default 6). Nothing is stored.
