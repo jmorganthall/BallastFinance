@@ -17,7 +17,8 @@ import {
   nightCosts,
   nightGrid,
   quotesAgainstList,
-  rateSwings,
+  settleRates,
+  swingSummary,
   yearOnYearChange,
   parseResortingsPrices,
   priceFactsFor,
@@ -26,7 +27,6 @@ import {
   stayFromKey,
   windowPrice,
   windowPriceOnGrid,
-  ratesPullSummary,
   staysIn,
   stayKey,
   validateLodgingQuote,
@@ -140,7 +140,6 @@ describe('resortings.com, pasted', () => {
 
   it('lists the stays it can price and sums the pull for the screen', () => {
     expect(staysIn(parsed.rates).slice(0, 5)).toEqual(['all', 'tier:value', 'tier:moderate', 'tier:deluxe', 'All-Star Sports Resort'])
-    expect(ratesPullSummary(parsed.rates)).toMatchObject({ resorts: 4, weeks: 5, from: '2026-10-01', to: '2027-09-06' })
   })
 })
 
@@ -409,22 +408,31 @@ describe('every night priced once (D68, proposed)', () => {
   })
 })
 
-describe('rateSwings (D70 proposed)', () => {
-  const rate = (stay: string, periodStart: string, nightlyCents: number) => ({ stay, period: 'month' as const, periodStart, nightlyCents })
+describe('settleRates (D70 proposed)', () => {
+  const rate = (stay: string, periodStart: string, nightlyCents: number, observedOn = '2026-11-01'): LodgingRate => ({
+    source: 'resortings', stay, period: 'month', periodStart, nightlyCents, observedOn, fetchedOn: '2026-11-02', sourceUrl: 'https://resortings.com/',
+  })
+  const starts = (rates: readonly LodgingRate[]) => rates.map((r) => r.periodStart)
 
-  it('flags only rates that moved more than a fifth from the kept one', () => {
-    const kept = [rate('tier:value', '2027-03-01', 200_00), rate('tier:deluxe', '2027-03-01', 600_00)]
-    const pulled = [rate('tier:value', '2027-03-01', 241_00), rate('tier:deluxe', '2027-03-01', 660_00)]
-    expect(rateSwings(pulled, kept)).toEqual([{ stay: 'tier:value', period: 'month', periodStart: '2027-03-01', fromCents: 200_00, toCents: 241_00 }])
+  it('asks only about rates that moved more than a fifth, up or down, and saves the rest', () => {
+    const kept = [rate('all', '2027-03-01', 200_00), rate('all', '2027-04-01', 100_00), rate('all', '2027-05-01', 100_00)]
+    const got = settleRates([rate('all', '2027-03-01', 241_00), rate('all', '2027-04-01', 79_00), rate('all', '2027-05-01', 120_00)], kept)
+    expect(starts(got.ask)).toEqual(['2027-03-01', '2027-04-01'])
+    expect(got.swings[0]).toEqual({ stay: 'all', period: 'month', periodStart: '2027-03-01', fromCents: 200_00, toCents: 241_00 })
+    expect(starts(got.save)).toEqual(['2027-05-01'])
+    expect(swingSummary(got.swings)).toEqual({ count: 2, way: '1 up and 1 down', largestPercent: 21 })
+    expect(swingSummary(got.swings.slice(0, 1))).toEqual({ count: 1, way: 'up', largestPercent: 21 })
+    expect(swingSummary([])).toBeNull()
   })
 
-  it('treats a drop the same as a rise, and exactly a fifth as no swing', () => {
-    const kept = [rate('all', '2027-04-01', 100_00), rate('all', '2027-05-01', 100_00)]
-    const pulled = [rate('all', '2027-04-01', 79_00), rate('all', '2027-05-01', 120_00)]
-    expect(rateSwings(pulled, kept).map((s) => s.periodStart)).toEqual(['2027-04-01'])
+  it('saves a first read whole: a rate with nothing kept before is new, not a swing', () => {
+    expect(settleRates([rate('all', '2027-06-01', 500_00)], [])).toMatchObject({ save: [{ nightlyCents: 500_00 }], ask: [] })
   })
 
-  it('keeps a first pull: a rate with nothing kept before is new, not a swing', () => {
-    expect(rateSwings([rate('all', '2027-06-01', 500_00)], [])).toEqual([])
+  it('leaves alone a figure already kept, one dated before the kept one, and one already declined', () => {
+    const kept = [rate('all', '2027-03-01', 200_00), rate('all', '2027-04-01', 200_00), rate('all', '2027-05-01', 200_00)]
+    const read = [rate('all', '2027-03-01', 200_00), rate('all', '2027-04-01', 210_00, '2026-10-01'), rate('all', '2027-05-01', 400_00)]
+    expect(settleRates(read, kept, [read[2]!])).toEqual({ save: [], ask: [], swings: [] })
+    expect(settleRates([rate('all', '2027-05-01', 410_00)], kept, [read[2]!]).ask).toHaveLength(1)
   })
 })

@@ -102,6 +102,8 @@ export interface DayPlanNotes {
   ropeDrop: boolean
   /** A person picked this day's park (or rest, or travel) by hand: the park plan keeps it and plans around it (D32). */
   parkChosen: boolean
+  /** A person locked the day in: it keeps its parks until they unlock it, and nothing is suggested in its place. Absent means no. */
+  locked?: boolean
   /** A rest day the park plan set: settled, and still the plan's to move. Absent means no. */
   restPlanned?: boolean
   /** With Park Hopper: the parks gone on to after the day's first, in order. Absent means none. Read through dayParks. */
@@ -362,6 +364,19 @@ export const SETTLE_PARKS_KEY = 'settle_parks'
 
 export const LIGHTNING_LANE_PASS_NAMES = { multi_pass: 'Lightning Lane Multi Pass', premier: 'Lightning Lane Premier Pass' } as const
 
+/** What can be bought for a day. A day can hold several, each at its own park: Disney sells a Multi Pass at one and a Premier Pass at another (checked Dec 27, 2026). No mix is refused, because a person records what they bought. */
+export const LIGHTNING_LANE_PURCHASES = { ...LIGHTNING_LANE_PASS_NAMES, single_pass: 'Lightning Lane Single Pass' } as const
+export type LightningLanePurchase = keyof typeof LIGHTNING_LANE_PURCHASES
+
+/** The name a purchase is kept under: the pass, and for a Single Pass its ride. */
+export function purchaseName(pass: LightningLanePurchase, ride: string): string {
+  const name = LIGHTNING_LANE_PURCHASES[pass]
+  return pass === 'single_pass' && ride.trim() ? `${name}: ${ride.trim()}` : name
+}
+
+/** The same said beside a park, where "Lightning Lane" is already known. */
+export const shortPassName = (name: string): string => name.replace(/^Lightning Lane (?=\S)/, '')
+
 export interface LightningLaneWindow {
   opensOn: CivilDate
   /** 7 for a stay at a Disney resort (rented DVC points are one), 3 for everyone else. */
@@ -391,9 +406,13 @@ export function lightningLaneWindow(trip: Pick<Trip, 'startDate'>, choices: Trip
   return { opensOn: addDays(first ?? trip.startDate, -LIGHTNING_LANE_OTHER_DAYS), daysBefore: LIGHTNING_LANE_OTHER_DAYS, countedFrom: 'first_park_day', pass }
 }
 
-/** Where a to-do is done in Ballast: the parks page for the one about parks, else the trip's to-do list. */
+/** The to-do to book the restaurants. */
+export const DINING_KEY = 'dining'
+
+/** Where a to-do is done in Ballast: the parks page for the one about parks, the dining page for the restaurants, else the trip's to-do list. */
 export function taskHref(task: Pick<TripTask, 'key' | 'tripId'>): string {
-  return task.key === SETTLE_PARKS_KEY ? `/trips/${task.tripId}/parks` : `/trips/${task.tripId}#to-do`
+  if (task.key === SETTLE_PARKS_KEY) return `/trips/${task.tripId}/parks`
+  return task.key === DINING_KEY ? `/trips/${task.tripId}/dining` : `/trips/${task.tripId}#to-do`
 }
 
 /**
@@ -427,7 +446,7 @@ export function bookingTimeline(
     push('dvc_pay', 'pay', 'Pay the DVC rental in full when it is booked', minDate(addDays(today, 14), before(RESORT_BALANCE_DAYS)), 'lodging')
   }
   push(
-    'dining',
+    DINING_KEY,
     'book',
     resort ? 'Book the restaurants. Disney resort guests: the whole stay opens on that day' : 'Book the restaurants',
     before(DINING_WINDOW_DAYS),
@@ -546,37 +565,6 @@ export function resortLevel(levels: readonly CrowdLevel[], date: CivilDate): num
 /** The sources busynessFor reads: the ones given, with the crowd levels laid under them. */
 export function busynessSources(crowdLevels: readonly CrowdLevel[], given?: BusynessSources): BusynessSources {
   return { crowdLevels, ...(given ?? {}) }
-}
-
-export interface CrowdPullSummary {
-  park: TripPark
-  /** The park's name; a level for park "other" is the whole resort (a crowd calendar's own figure), never "somewhere else". */
-  label: string
-  days: number
-  from: CivilDate
-  to: CivilDate
-  lowest: number
-  highest: number
-}
-
-/** What a pull found, park by park, for the person to look at before keeping it. */
-export function crowdPullSummary(levels: readonly ParsedCrowdLevel[]): CrowdPullSummary[] {
-  const out: CrowdPullSummary[] = []
-  for (const park of TRIP_PARKS) {
-    const mine = levels.filter((l) => l.park === park)
-    if (mine.length === 0) continue
-    const dates = mine.map((l) => l.date).sort()
-    out.push({
-      park,
-      label: park === 'other' ? 'Whole resort' : PARK_LABELS[park],
-      days: mine.length,
-      from: dates[0]!,
-      to: dates[dates.length - 1]!,
-      lowest: Math.min(...mine.map((l) => l.level)),
-      highest: Math.max(...mine.map((l) => l.level)),
-    })
-  }
-  return out
 }
 
 export function crowdFreshness(level: Pick<CrowdLevel, 'fetchedOn'>, today: CivilDate, staleAfterDays: number = CROWD_STALE_AFTER_DAYS): { ageDays: number; stale: boolean } {

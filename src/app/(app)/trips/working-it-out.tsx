@@ -1,19 +1,21 @@
 /**
- * What a tap on Trips, or on any of its tabs, shows at once while the page
+ * What a tap on Trips, or on its slower tabs, shows at once while the page
  * is worked out: the heading and the tabs, still tappable, and where the
- * page will land. Without this file the old page stays on screen until the
- * new one is ready, which reads as a tap that did nothing.
+ * page will land. Without it the old page stays on screen until the new one
+ * is ready, which reads as a tap that did nothing.
  *
- * Kept beside each tab's page and never in trips/ itself: there it also covers
- * a trip's own pages (/trips/[id]), where Next.js then saves a form but never
- * leaves the page, the button stuck on what it said when pressed.
+ * Only a page with no form on it may use this as its loading.tsx. Under a
+ * loading.tsx Next.js 15.5 saves a form, then now and then shows a blank page
+ * or never leaves the old one. Find has a form (the drive from home), so it
+ * wraps itself in a Suspense instead; the tabs that are mostly forms answer
+ * quickly and go without.
  */
 import { Card } from '@/components/ui'
-import { TripsHeader } from '../shared'
+import { TripsHeader } from './shared'
 
 const bar = 'rounded-lg bg-[var(--color-line)] motion-safe:animate-pulse'
 
-export default function TripsLoading() {
+export default function WorkingItOut() {
   return (
     <div data-wide="">
       <TripsHeader current="" error={undefined} saved={undefined} />

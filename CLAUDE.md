@@ -42,9 +42,9 @@ principles, and they are non-negotiable.
 
 | Path | What lives there |
 | --- | --- |
-| `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `in-park.ts` is a trip's day in the park: which day and park, and whether each wait, the hours and the weather are current, old or missing. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-advice.ts` is what Ballast would do on its own, its advice around the picks, and Park Hopper days. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing.  `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
+| `src/domain/` | The engine's math. Pure, tested hardest, no imports from `server` or `db`. `position.ts` is the one position (D35, D40): money today, the run-forward, the level weekly amount and the one-time move, the status words, each part's tick and parts counted automatically, the surplus move between accounts, the derived to-dos, the plan chart. `ledger.ts` is the middle layer: `ledgerOf` puts the household's events in order once (counts, transfers, moves, spends, rounds, snoozes, instructions, debt payments and history) and every reader of those reads it, through `Engine.ledger()`. `rounds.ts` works out a part's open rounds (D53): which are past and still open, what each still needs after its spends, the round saving now, and the name suffix. `rollup.ts` only lists plans with their totals; `plan-order.ts` orders the plans list (D41). `trip.ts` is the first planner module: it prices a trip and emits a package through the intake contract. `trip-plan.ts` plans it: the day cut, the booking timeline and its merge, the week comparison, the day plan, reservation money, and the parsers for the crowd calendars and the geocoder. `trip-when.ts` proposes dates: federal holidays, long weekends, the candidate windows and their score, the iCal reader, the DVC listing parser. `school-year.ts` is where each school year runs (D59): its first and last day of school, which days are school (`isSchoolDay` in trip-when reads it) and which the calendar shades (`outOfSchool`), and the first and last days a feed names. `trip-shape.ts` is the family's trip shape (D55): park days, the easy stretch, the split-drive rules and the "Plan this" layout. `trip-party.ts` is the usual party and its extras (D68, proposed): each person's ticket band, Park Hopper for the whole party (`hopsFor`, with person by person underneath), Memory Maker, and Lightning Lane park by park, kept as the `trip_add_ons` setting; the people themselves are `person.ts` (D73, proposed): validation, who usually goes, the account choices and how a name typed on a trip finds one of our people. `explore.ts` ranks the best times to go in that shape, with no trip, and shades the year strip; `measureWindows` is its shaping and measuring, shared with the explorer. `trip-option.ts` is the trip explorer's options (D68, proposed): the search read from the address (`explorerSearchFrom`), each window at each resort kept, the whole trip by car part by part (sleeping, fuel, tolls, tickets, Park Hopper, Lightning Lane by park, Memory Maker, food, souvenirs, each with its own certainty), ranked on sleeping between options with the same park days (`exploreOptions`), and the chips under the screen with what each costs (`narrowingChips`). `night-cost.ts` is what a night costs (D55 (5)): the trust ladder, a window's price, and the resortings.com parser, `priceFactsFor`, which meets a stay and its facts by resort, and `nightGrid`, which prices each night of a stay once per request so the many windows a ranking prices share their nights (D68, proposed). `resort.ts` is the resort as a fact (D64, proposed): the two tier ladders, the name match and the canonical stay key, and where each resort is and how it reaches the parks (`placeResorts`, `narrowResorts`, D68, proposed). `source-pull.ts` is the raw layer's rules: a pull, its media type and its limits. `park-data.ts` is Ballast's own park data: the weather blend by horizon, the normals, `busynessFor`, the wait-history ranking, the calendar month, and the parsers for Open-Meteo, ThemeParks.wiki, the crowd outlook and Queue-Times. `park-hours-weather.ts` is the high and the chance of rain while a park is open. `in-park.ts` is a trip's day in the park: which day and park, and whether each wait, the hours and the weather are current, old or missing. `park-day-plan.ts` proposes which park on which day: the fit score with its plain constants, the day-by-day choice under each-park-once, how much each park matters, the day a Lightning Lane holds, every park against the plan, the diff "Use this plan" would write. `park-advice.ts` is what Ballast would do on its own, its advice around the picks, and Park Hopper days. `park-settle.ts` says whether the parks are settled before Lightning Lane booking opens, and what the plan is missing.  `annual-fee.ts` is a card's annual fee, read off its part in the fees plan. `debt-transfer.ts` is "Is a transfer worth it?" (D61): `transferCheck` and the offer's words. `recurring.ts` reads the Simplifi paste and links its rows; `income.ts` works a paystub down to take-home (D52) |
 | `src/db/` | Drizzle schema and the connection. Facts only |
-| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
+| `src/server/` | The service layer, session bridge, server actions, scheduled jobs. `market-rate.ts`, `trip-fetch.ts` and `park-fetch.ts` are the only outbound data calls (Parky's crowd forecast, FRED CSVs, the OSRM router, Nominatim for the home address, Thrill Data's crowd calendar, resortings.com's prices-by-month page (only while the household switches it on, on the trip screen), Disney's free DVC points-chart PDFs (likewise, monthly; `pdf-items.ts` reads their text with positions), a district's iCal feed, a DVC broker's public page, the National Weather Service, Open-Meteo, ThemeParks.wiki, Queue-Times' waits and crowd calendar, SupaPark's dining figures; public, key-free, each switchable off by env, every request with the app's own User-Agent and **never an `origin` or `referer` header**, and never an endpoint a site's own front end uses privately). `self-update.ts` is the one call to the household's own Watchtower on the LAN ("Update now"), off unless `WATCHTOWER_URL` is set; `db-backup.ts` runs `pg_dump` for the bootstrap.  Nothing calls a language model, and no trip or park data needs a key |
 | `src/app/` | Screens. They render; they do not calculate |
 | `drizzle/` | Migrations. `0001` is the append-only enforcement — read it before touching events |
 | `scripts/` | Bootstrap, seed, backup, quickstart, and the Disney demo for checking against the spreadsheet |
@@ -478,6 +478,22 @@ principles, and they are non-negotiable.
   The chart is `src/components/balance-history-chart.tsx`, stepped inline SVG
   flat to today. The line is picked by GET (`?show=owed|held|account:<id>|debt:<id>`,
   `balanceSeriesFor`). Nothing is stored.
+- **Debt over time, three cards on `/balances`** (asked for by the household on
+  Dec 31, 2026; not yet in the PRD), so a payoff that is charged back up reads
+  as no progress: Total Debt, Total Debt Without Mortgage, and Consumer Debt
+  (every debt whose kind is `consumer`, "Credit card or loan"; paid off ones as
+  their zero). `debtOverTime` in `src/domain/debt-over-time.ts`, read through
+  `Engine.debtOverTime()`, puts a point on every day a counted debt has
+  something recorded, and today: each debt's figure from
+  `Ledger.debtBalanceSteps` (the last balance stated by then, the zero a
+  clearing payment writes included, less the payments recorded after it, plus
+  plan charges after it less their payments; as the balance today is worked
+  out but with no payment-day assumption). A line starts on the first day every
+  debt it counts has a balance (before that the total only rose as debts were
+  entered), never guessed backwards. Each line comes cut to 3, 6, 12 months and all
+  (`debtLineWithin`: the range opens with where the line stood on its first
+  day); each card picks its range by a link (`?all=|no_mortgage=|consumer=`,
+  `debtRangeFrom`, default 6). Nothing is stored.
 - **A debt can carry a standing transfer offer, worked out only when asked**
   (PRD D61, design `docs/superpowers/specs/2026-11-12-transfer-offers-design.md`).
   `debts.transfer_offer` (migration 0030, `TransferOffer` in `debt.ts`) is a
@@ -614,7 +630,7 @@ principles, and they are non-negotiable.
   to-do a person edited (`generated = false`) or ticked. `crowd_levels` is
   household-independent reference data (1 quiet – 10 packed, per date and
   park, with source and fetched-on), still written only through the engine;
-  a pull is held in a setting and shown before it is kept, a typed level
+  a read saves itself (D70), a typed level
   always shows over a fetched one, and one older than 30 days is flagged.
   TouringPlans is subscriber-only and never fetched. Home is an **address**
   (D24): saving geocodes it once through Nominatim (one request a second,
@@ -671,7 +687,8 @@ principles, and they are non-negotiable.
   `year_days`. `dvc_listings` is household-independent
   reference data like `crowd_levels`: what a broker had on a date, shown
   beside the lodging line and never the line itself, never in money math.
-  Both pulls are held in a setting and shown before they are kept.
+  The school and listings pulls are held in a setting and shown before
+  they are kept.
 - **Ballast collects its own park data, and the calendar comes first**
   (PRD §16, D28–D29, rev 41). `park_weather` (per date and horizon:
   forecast / subseasonal / normal), `park_hours` (per park and date, "HH:MM"
@@ -681,7 +698,8 @@ principles, and they are non-negotiable.
   data like `crowd_levels` (migration 0014), written only through the
   engine, each row with a source and fetched-on; the crowd outlook is
   stored in `crowd_levels` under source `queue_times`. Adapters in
-  `src/server/park-fetch.ts`: Open-Meteo (forecast, seasonal, archive),
+  `src/server/park-fetch.ts`: the National Weather Service (the week ahead),
+  Open-Meteo (forecast after that, seasonal, archive),
   ThemeParks.wiki (park ids resolved once from the destination's children
   by name and kept in setting `park_hours_ids`; a name not found is an
   error in the log), Queue-Times (its live waits, and its public crowd
@@ -695,8 +713,8 @@ principles, and they are non-negotiable.
   by month until one is empty) and that early entry arrives as a
   `TICKETED_EVENT`. Check a new adapter live before trusting a fixture.
   At start `catchUpParkData` (scheduler.ts) fetches whatever today's jobs
-  have not, and "What has arrived" on Data collection
-  (`Engine.parkDataArrived`) says how far each source reaches. **Queue-Times' data must appear with "Powered by Queue-Times.com"
+  have not, and Data collection (`Engine.dataSources`) says how far each
+  source reaches. **Queue-Times' data must appear with "Powered by Queue-Times.com"
   linking to https://queue-times.com/en-US** wherever it is shown. **No
   request sets `origin` or `referer`.** Busyness is derived, never stored:
   `busynessFor` (a typed level, else that day's one source, below; the order
@@ -710,8 +728,8 @@ principles, and they are non-negotiable.
   `/resort/wdw/<year>`, one `cal-cell lN` per day for the whole resort, read as park `other` at level 2N − 1; it answered a cloud address with a
   Cloudflare check on 2026-12-27, which Ballast does not try to pass)
   for the month shown and the next,
-  through `Engine.checkCrowds`, and holds what came back on `/trips/data` for a
-  person to keep (D42); it is the same hold "Check how busy" uses on a trip. Jobs
+  through `Engine.checkCrowds`, and saves what came back, as "Check
+  how busy" on a trip does. Jobs
   (`PARK_WEATHER_CRON`, `PARK_HOURS_CRON`, `WAIT_POLL_CRON`, all off with
   `PARK_DATA_FETCH=off`, each off with its cron set to `off`) run once
   through the first household's engine, not per household. The calendar
@@ -719,16 +737,34 @@ principles, and they are non-negotiable.
   server-rendered with `?month=` and `?day=` links and colours busyness
   with the green-to-red scale `--color-busy-1..5` in `globals.css` (below);
   the number is printed too.
-- **The chance of rain is the whole day's** (reported by the household on Dec
-  27, 2026: 18% here beside AccuWeather's 65%). Open-Meteo's own daily figure,
-  `precipitation_probability_max`, is the day's wettest single hour, so it is
-  never read. `parseOpenMeteoRainRuns` counts the share of 82 forecast runs
-  (`RAIN_MODELS`, the American and European ensembles) with at least 0.01
-  inch at any time that day, night included, which is what a forecast's
-  "chance of rain" means; `RAIN_THRESHOLD_PERCENT` reads that. If that read
-  fails the day says nothing about rain. Highs and lows are still one
-  forecast (Open-Meteo's default), which past a week can sit 12 degrees from
-  another service.
+- **Rain and heat are judged while a park is open** (asked for by the
+  household on Dec 27, 2026; not yet in the PRD). `src/domain/park-hours-weather.ts`
+  documents it at the top. `park_weather_hours` (migration 0044) keeps the
+  forecast by the hour, about 15 days: temperatures averaged over all 154
+  forecast runs (`FORECAST_MODELS`: American, European, European AI and
+  Canadian, one request), and the rain in each hour of each, kept run by run because hourly
+  chances cannot be added up. A chance of rain is always the share of runs with
+  at least 0.03 inch between two times (`MEASURABLE_RAIN`, which says why it is
+  not the gauge's 0.01) (`rainChanceBetween`): midnight to midnight for the day's own
+  figure in `park_weather`, a park's open hours for the park advice.
+  `weatherAtParks` is the one lookup the plan, moves, swaps and hops read, so
+  two parks on one day can differ; on a day with several parks each has an
+  equal share of the time (`hopLegs`). Past the hourly forecast, or where a
+  park's hours are not posted, it is the whole day's and `over: 'day'` says
+  so; the card prints a park's own figures only for `park_hours`. A day off
+  is wet only when every open park would be. Open-Meteo's own daily chance,
+  `precipitation_probability_max`, is the wettest single hour and is never
+  read (18% here beside AccuWeather's 65%, reported Dec 27, 2026). One run
+  alone is never read: it said 81 for a day the average put at 66. For the days
+  the National Weather Service covers (about a week) its own hourly
+  temperatures and chance are used instead (`bestForecast`,
+  `park_weather_hours.chances`, source `weather_gov`): on Dec 27, 2026 it was
+  far nearer AccuWeather than any average for those days. A
+  read that fails keeps the last good forecast. `PARK_FORECAST_CRON` reads the
+  forecast again at 9:15 AM, 3:15 PM and 9:15 PM, because a new one is made
+  every six hours; those reads are not kept raw, the night's is. AccuWeather
+  can still differ a lot on rain past a week (it went from 65% to 5% for one
+  day overnight); Ballast never fetches it.
 - **A trip's day card shows the day's weather** (asked for by the household
   on Dec 26, 2026; not yet in the PRD). `DayView.weather` is `blendWeather`
   for the date, from the same one read of `park_weather` the park plan uses;
@@ -774,8 +810,7 @@ principles, and they are non-negotiable.
   Data's own site, "crowd-calendar" in the path, the asked year preferred)
   and read by `parseThrillDataCrowd(text, month, park)`, which never falls
   back to the general reader for a park page. No park address is guessed;
-  a resort page with no such links, or a park page that fails, is a note
-  in the held pull. `pullCrowdCalendar` reads each address once a pull.
+  a resort page with no such links, or a park page that fails, is a note with the read. `pullCrowdCalendar` reads each address once a pull.
   Trips not put away (`tripStage` in `src/domain/trip.ts`: `working`,
   `plan` once sent to Plans, `put_away`) come in through
   `Engine.calendarTrips` as `CalendarCell.trips` (plans first, with
@@ -1010,22 +1045,39 @@ principles, and they are non-negotiable.
   and `/trips/window` for one set of dates), Calendar, Our trips, New trip (`/trips/new`, the
   form "Make this a trip" and a tapped day open), Preferences (who goes,
   how we like to go, weeks we cannot go), Settings (home, school calendar,
-  usual figures) and Data collection (park data and its held pulls, night
-  cost, sources). Server actions land back on the tab that holds the form
+  usual figures) and Data collection (how each source is
+  doing, and the prices we were quoted). Server actions land back on the tab that holds the form
   through `TRIPS_PAGE_OF` in `actions.ts`, keyed by the section's anchor.
 - **Trip data runs itself; only a big price move waits** (D70 proposed).
   Overnight: weather, outlook and hours. Weekly (`CROWD_CALENDAR_CRON`,
   Sunday 4 AM): `Engine.pullAndKeepCrowds` reads the crowd calendars for
   the next twelve months a month at a time and keeps them with no hold,
   stopping at the first month no source has. Weekly resortings.com
-  (`pullAndKeepLodging`) keeps itself unless `rateSwings` finds a rate
-  more than `RATE_SWING_LIMIT` (a fifth) from the kept one; then the pull
-  waits on Data collection with the swings listed. Monthly points charts
-  keep themselves. Raw pages are always kept (D64 (1)), so any of it can be
+  (`pullLodgingPage`) and the monthly points charts save themselves too.
+  Raw pages are always kept (D64 (1)), so any of it can be
   read again. `WAIT_POLL_CRON` reads the waits every half
   hour from 7 AM to 11 PM to build the history behind how busy a day
   usually is. D70 also said waits are never shown live; the in-park page
   below reverses that, for that page only.
+- **Data collection asks one question a source at most, and nothing waits
+  to be kept** (Josh, Dec 27, 2026: confirming hundreds of data points is
+  "very nonsensical"). The only question is resortings.com's: `settleRates`
+  saves every rate but those that moved more than `RATE_SWING_LIMIT` (a
+  fifth) from the kept one, which wait together in `trip_lodging_pull` for
+  "Use the new ones" (`useMovedRates`) or "Keep the old ones"
+  (`declineMovedRates`, kept in `trip_lodging_declined` so the same figure is
+  not asked about again). Three protections, never to be dropped: what a
+  person typed is a source of its own and wins; an older read never replaces
+  a newer one; and an empty, unreadable or broken read (`crowdReadProblem`: a
+  page gone flat) changes nothing. `settleWaitingData`, at start, saves what
+  was waiting from before this. The page is one folded row a source from
+  `Engine.dataSources`, judged by `sourceHealth` in
+  `src/domain/data-health.ts` (up to date, late, not answering, nothing yet,
+  off) on what arrived and the last try (`data_try_<source>`), with
+  `dataHeadline` over them. Queue-Times' own forecast and Thrill Data stand
+  apart as `BACKUP_SOURCES`: a day turns to them only when Parky and last year
+  have nothing, so neither failing makes the headline. "Check now" asks every source but the points
+  charts and the DVC calendar, which have their own buttons.
 - **The in-park page shows waits, and never an old one as current** (asked
   for by the household on Dec 26, 2026; not yet in the PRD). `/trips/[id]/today`
   is one day of a trip on a phone: the park, its hours, the weather, what is
@@ -1061,8 +1113,7 @@ principles, and they are non-negotiable.
   lower level more than 25% away. The rates are resortings.com's
   prices-by-month page (Disney's own average a night for a four-night
   midweek stay, dated by the month the page says Disney published them),
-  pasted and read by `parseResortingsPrices`, held in setting
-  `trip_lodging_pull` and shown before kept, credited with a link wherever
+  pasted and read by `parseResortingsPrices`, saved (`settleRates`), credited with a link wherever
   they show. With the weekly read switched on on the trip screen (setting
   `resortings_weekly_pull`, off by default; `Engine.lodgingPullOn`) the same
   page is also fetched (D64 (7), proposed): `Engine.pullLodgingPage`, weekly
@@ -1070,7 +1121,7 @@ principles, and they are non-negotiable.
   by "Read it now". `TRIP_FETCH=off` still stops it on a machine that
   should not reach the internet. It is landed raw, read by the same parser and
   held the same way; a page whose every rate is already kept at the same
-  figure and date is not held again. resortings.com's terms (Nov 10, 2026)
+  figure and date changes nothing. resortings.com's terms (Nov 10, 2026)
   bar extracting its price data into a dataset without its written license;
   the household owns that license and turning the switch on. Its robots.txt
   allows the page. Its by-week page is a later step; dvcrequest.com's
@@ -1085,8 +1136,8 @@ principles, and they are non-negotiable.
   lands raw as base64 (`application/pdf`, migration 0033), is read with
   positions (`src/server/pdf-items.ts`, unpdf) by `parseDvcChart` /
   `parseCollectionChart` (`src/domain/point-charts.ts`, with their weekly
-  and coverage checks; a failed check cannot be kept), held in setting
-  `points_chart_pull` and shown before kept; kept charts become
+  and coverage checks; a failed check cannot be kept), saved at once; one that failed a check waits in setting
+  `points_chart_pull` and is read again; saved charts become
   `resort_night_points` (per resort and night, points per column, the
   chart's name and pull). A night at levels 3-5 is shaped: figure ×
   points ÷ the Sun–Thu mean of its month (or its week), column 0; a tier
@@ -1185,8 +1236,12 @@ principles, and they are non-negotiable.
   reservation that names a theme park locks its day (`lockedPark`):
   `followLightningLanes` sets the day to that park when the reservation is
   written or the dates move, and `updateTripDay` refuses another park until
-  the reservation changes; with one in each of two parks the day's own
-  stands. `lightningLaneWindow` is the one answer to when booking opens: 7
+  the reservation changes. A day can hold several, each its own reservation
+  with its own park, pass (`LIGHTNING_LANE_PURCHASES`: Multi, Single or
+  Premier, kept in the name) and cost: every park with one is on the day
+  (`lanedParks`, `parksWithLanes`), the day stays held while any is left, and
+  two parks say the trip has Park Hopper. No mix is refused: a person records
+  what they bought. `lightningLaneWindow` is the one answer to when booking opens: 7
   days before check-in at the first Disney hotel of a locked-in trip, else 7
   days before the trip's first day at a Disney resort or on rented DVC
   points, else 3 days before the first park day (checked Dec 27, 2026). The
@@ -1226,7 +1281,10 @@ principles, and they are non-negotiable.
   clears the later parks. With Park Hopper both kinds of advice answer "Park
   hop?" on every day at a Disney park (`recommendHops`): must dos get the days
   and a would-like park with none is fitted in by a hop, each on its best day;
-  else a park open 90 minutes or more later or two levels quieter; else it says
+  else a park open 90 minutes or more later, or that opens that much sooner,
+  or is two levels quieter. The park that closes first is the one to start at
+  (`HopAdvice.when`, `ParkPick` `first`), so the hop can come before the park
+  picked: Animal Kingdom at 8 am, then EPCOT. Else it says
   to stay put, or that it is too soon to say. "Yes, do both" takes a day's
   park and its hop in one press (`dayWithBoth`). Taking Park Hopper off changes no day:
   `hopsWithoutHopper` says so under "What this plan is missing".
@@ -1238,6 +1296,42 @@ principles, and they are non-negotiable.
   `ticketedPark` reads a dated Universal ticket off an experience or other
   reservation that names the park: that day is planned there, and a Universal
   park with a pick or a ticket on one day is never proposed for another.
+- **A day can be locked in, undone, or swapped with another** (asked for by the
+  household on Dec 27, 2026; not yet in the PRD). `trip_days.plan.locked`
+  (plan JSON, absent means no) is the lock icon on a day: its parks cannot
+  change and it cannot be undone until it is unlocked (`changeTripDay`
+  refuses), and no swap, move or hop is suggested for it. A booked Lightning
+  Lane shows the same closed lock and is undone by its booking;
+  `ParkDayComparison.held` says which. A dated Universal ticket does not hold
+  a day, only the lock does. The undo icon is `clearTripDay`: back to
+  unselected, not to the park an earlier plan set. `swapsAmong` in
+  `park-advice.ts` compares every pair of picked, unlocked days, rest days and
+  Universal days too, each day costed as the average of its parks'
+  `scoreParkDay`: `worth` when better by `BETTER_DAY_LEVELS` with nothing
+  booked against it; that much quieter with a catch (rain, an early close, a
+  booking, a hotel at the other resort) is "Worth a look", the catch said.
+  `swapDayParks` and `moveDayPark` write both days in one transaction. The
+  icons are `parks/day-controls.tsx`, each named for a screen reader.
+- **One icon at the far left says how a day's pick compares** (asked for by
+  the household on Dec 27, 2026; not yet in the PRD). In "If I was planning
+  this trip" (`OnMyOwnDay.sign`): a green check where they picked the park
+  Ballast would, a hop besides or not, and nothing more is said; an amber
+  mark and "You: <pick>" where it differs and can still be changed; the pick
+  alone where the day is held or gone; nothing before a pick.
+- **A tap on the parks page saves without moving the page** (asked for by the
+  household on Dec 27, 2026; not yet in the PRD). Its forms are `StayForm`
+  inside `StayPut` (`src/components/stay-put.tsx`): the action answers with
+  what went wrong or null (`stayHere` in `actions.ts`) and never redirects,
+  what was tapped stays at the same height on the screen however much changed
+  above it, and "Saved" or the problem shows at the bottom of the screen. A
+  new form on that page is a `StayForm`, never a plain form with a redirect.
+- **Disney Springs and CityWalk say "usually quiet", never a level** (asked for
+  by the household on Dec 27, 2026, by day and not by hour; not yet in the
+  PRD). Nobody publishes crowds for either by date, so `usualCrowd` in
+  `src/domain/usual-crowds.ts` is a pattern by weekday and season from two
+  guides that cite no data. It has a park's row, with the colour of its word
+  and "usually" to mark it, and no number: nobody publishes one. It
+  is not comparable with a park's 1 to 10: no plan, swap or score reads it.
 - **Locking a trip in is how a person says "this is what we're doing"** (asked
   for by the household on Dec 26, 2026; not yet in the PRD).
   `/trips/[id]/lock` takes the dates and every hotel; `Engine.lockInTrip`
@@ -1259,6 +1353,21 @@ principles, and they are non-negotiable.
   Universal hotel. `plan.restPlanned` marks a rest day the plan set, so it is
   decided but still the plan's to move. A night at a Universal hotel
   is one of Universal's parks: see the next entry.
+- **A trip's page leads with the question that is live** (asked for by the
+  household on Dec 31, 2026; not yet in the PRD). `tripStep` in
+  `src/domain/trip-next.ts`: `choosing` (when, how, what it costs),
+  `planning` (a day is undecided), `ready` (every day is decided), `on`,
+  `over`, by the parks' date; never stored. A trip is being gone on once it is
+  locked in, sent to Plans, or has a Lightning Lane, flight or room booked.
+  From then on the page opens with `NextUp` (today and tomorrow, or the first
+  two days once ready or within `NEXT_DAYS_WITHIN` days: where to go with its
+  hours, what is booked, which hotel, directions) and what was decided, and
+  there is no How: the priced ways sit folded inside Money (`#ways`) and the
+  other dates fold away last. `PARTS` and `FOLDED` in the page hold the order.
+  A priced way is a comparison, never what was booked: hotels are
+  `trip_stays`, Lightning Lanes are reservations, parks are the days.
+  "Directions" is a plain map link carrying a place's name; Ballast asks no
+  map service.
 - **On any one day every park's crowd level comes from one source** (asked
   for by the household on Dec 27, 2026; not yet in the PRD). A forecast for
   Disney's parks beside last year's level for Universal's is two scales, and
@@ -1303,10 +1412,36 @@ principles, and they are non-negotiable.
   Thrill Data address is asked once a run, a second apart (`politely`). How
   the last try went is kept (`crowd_calendar_try`), and Data collection says
   why when it brought nothing.
-- **No `loading.tsx` in `src/app/(app)/trips/` itself.** There it covers
-  `/trips/[id]` too, and a form on those pages then saves but never leaves the
-  page (Next 15.5, seen Dec 27, 2026). Each tab has its own, all exporting
-  `(find)/loading.tsx`; the `(find)` group only gives Find one of its own.
+- **No `loading.tsx` over a page that saves a form.** Next 15.5 then saves it
+  and now and then shows a blank page, or never leaves the old one (seen Dec
+  27, 2026, on a trip's pages, Preferences, Data collection and Find; it does
+  not happen every time, so press a few times against `next build` before
+  trusting a try). On Trips only Calendar and `/trips/window` have one, both
+  exporting `trips/working-it-out.tsx`; one in `trips/` itself would cover
+  `/trips/[id]` too. Find has a form, so its page wraps itself in a
+  `Suspense` with the same screen. `src/__tests__/trips-loading.test.ts`
+  holds it.
+- **Dining comes after the parks, and never says a table is open** (asked for
+  by the household on Dec 27, 2026; not yet in the PRD). `/trips/[id]/dining`
+  (`Engine.diningView`, reads only; `src/domain/dining.ts`) shows each day its
+  parks' restaurants: how hard each is to book, at which hours tables other
+  people gave up came back, the day Disney opens booking (`diningOpensOn`: a
+  Disney hotel's first ten nights open together 60 days before check-in), and
+  a link to Disney. A Park Hopper day lists each of its parks, in the order of
+  `dayParks`. The
+  figures are SupaPark's two public, key-free tools (`supaParkDiningUrls`, ten
+  addresses, a second apart), kept raw and parsed at view time, never a table
+  of their own: looked at nightly (`DINING_CRON`), read every
+  `DINING_READ_EVERY_DAYS` (3) and only while a trip is coming up, or by "Read
+  it now". They describe the last month or two. **SupaPark's name, a link and
+  the date read must appear wherever a figure shows** (its data licence). A
+  table booked is an ordinary `dining` reservation. Universal is not covered,
+  and the page says so. `SUPAPARK_KEY` is optional and nothing needs it: with
+  the household's own free key (`sp_`) a press of "Watch for a table" adds a
+  watch to their SupaPark account (`watchForTable`), and SupaPark sends the
+  alert. It is read from the environment for that one call, never stored,
+  shown or logged. Open times and odds need SupaPark's Gold plan and are not
+  built.
 - **There is no AI reader any more** (removed Dec 27, 2026 at Josh's
   request; it was PRD §16, D27). It wanted `READER_API_KEY` in the
   environment, which nobody had asked for. A district's PDF or web page is
@@ -1438,7 +1573,7 @@ principles, and they are non-negotiable.
 ## Working on it
 
 ```bash
-npm test            # 1525 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
+npm test            # 1559 tests. Database tests skip when DATABASE_URL is unset (the pending-migrations test needs DATABASE_MIGRATION_URL, the owner)
 npm run typecheck
 npm run demo        # the Disney scenario, for checking against the sheet
 npm run bootstrap   # migrate + set the app role's password + seed, as the container does

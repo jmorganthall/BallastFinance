@@ -9,11 +9,11 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { drizzle } from 'drizzle-orm/postgres-js'
-import { and, eq, gte, lte, or } from 'drizzle-orm'
+import { and, eq, gte, lte, or, inArray } from 'drizzle-orm'
 import postgres from 'postgres'
 import * as schema from '@/db/schema'
 import { Engine, EngineError } from '@/server/engine'
-import { addDays, busynessFor, shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation } from '@/domain'
+import { addDays, busynessFor, shiftMonth, summariseWaits, type CrowdSource, type ThemePark, type WaitObservation, weatherBetween } from '@/domain'
 
 const url = process.env.DATABASE_URL
 /** The parks Queue-Times lists at the two resorts, as its own list names them. */
@@ -128,11 +128,14 @@ describeDb('park data', () => {
 
   it('"Refresh park data" stores what each fake source answered, finds the park ids once, and says what it could not read', async () => {
     const asked: string[] = []
+    let serviceUp = false
+    const hourStamps = [27, 28].flatMap((d) => Array.from({ length: 24 }, (_, h) => `2026-09-${d}T${String(h).padStart(2, '0')}:00`))
     const fake = (async (url: string) => {
       asked.push(url)
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
-      if (url.startsWith('https://api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], temperature_2m_max: [90, 88], temperature_2m_min: [74, 72] } })
-      if (url.startsWith('https://ensemble-api.open-meteo.com/')) return json({ daily: { time: ['2026-09-27', '2026-09-28'], ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_sum_member${i}`, [i < 3 ? 0.2 : 0, i < 6 ? 0.2 : 0]])) } })
+      if (url.startsWith('https://ensemble-api.open-meteo.com/')) return json({ hourly: { time: hourStamps, ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [[`precipitation_member${i}`, hourStamps.map((t) => ((t === '2026-09-27T04:00' && i < 3) || (t === '2026-09-28T13:00' && i < 6) ? 0.2 : 0))], [`temperature_2m_member${i}`, hourStamps.map((t) => (t.includes('T14') ? 90 : 75))]]).flat()) } })
+      if (url.startsWith('https://api.weather.gov/points/')) return json({ properties: { forecastHourly: 'https://api.weather.gov/gridpoints/MLB/20,61/forecast/hourly' } })
+      if (url.startsWith('https://api.weather.gov/gridpoints/')) return serviceUp ? json({ properties: { periods: hourStamps.slice(0, 24).map((t) => ({ startTime: `${t}:00-04:00`, temperature: 80, temperatureUnit: 'F', probabilityOfPrecipitation: { value: 5 } })) } }) : new Response('busy', { status: 500 })
       if (url.startsWith('https://seasonal-api.open-meteo.com/')) return json({ daily: { time: ['2026-09-28', '2026-10-20'], temperature_2m_max_member01: [86, 84], temperature_2m_max_member02: [88, 86], temperature_2m_min_member01: [70, 66], temperature_2m_min_member02: [72, 68] } })
       if (url.startsWith('https://archive-api.open-meteo.com/')) return json({ daily: { time: ['2016-10-25', '2017-10-25', '2016-11-30'], temperature_2m_max: [80, 84, 76], temperature_2m_min: [62, 66, 55] } })
       if (url.endsWith('/children')) return json({ children: [{ id: 'mk', name: 'Magic Kingdom Park', entityType: 'PARK' }, { id: 'ep', name: 'EPCOT', entityType: 'PARK' }] })
@@ -156,25 +159,41 @@ describeDb('park data', () => {
     expect(done.weather).toBeGreaterThan(4) // 2 forecast + 2 subseasonal + the typical rows laid over 18 months
     expect(done.hours).toBe(1)
     expect(done.outlook).toBe(18) // Parky's two days for six parks, then Queue-Times' September and October for three
-    expect([...done.notes].sort()).toEqual(['Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd forecast, EPCOT: Parky answered 429', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503', ...['Universal Studios', 'Islands of Adventure', 'Epic Universe'].map((name) => `${name} hours: The park service answered 404`)].sort())
+    expect([...done.notes].sort()).toEqual(['Forecast for the week ahead: The National Weather Service answered 500', 'Park hours: the park service did not list Hollywood Studios, Animal Kingdom under Walt Disney World.', 'EPCOT hours: The park service answered 503', 'Magic Kingdom hours: The park service answered 404 for 2026-10; the days before it are kept.', 'Crowd forecast, EPCOT: Parky answered 429', 'Crowd outlook, Animal Kingdom: Queue-Times answered 503', ...['Universal Studios', 'Islands of Adventure', 'Epic Universe'].map((name) => `${name} hours: The park service answered 404`)].sort())
     expect(await engine.themeParkIds()).toEqual([{ park: 'magic_kingdom', id: 'mk', name: 'Magic Kingdom Park' }, { park: 'epcot', id: 'ep', name: 'EPCOT' }])
     // The chance of rain is the day's, from its own read.
     expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.date} ${r.precipChance}%`)).toEqual(['2026-09-27 30%', '2026-09-28 60%'])
     expect((await engine.parkDataArrived()).rainOwed).toBe(false)
-    // The rain read alone failing keeps the highs and lows, says nothing about rain, says why, and is owed at the next start.
-    const noRain = (async (url: string) => (url.startsWith('https://ensemble-api.') ? new Response('busy', { status: 503 }) : fake(url))) as unknown as typeof fetch
-    const dry = await engine.refreshParkData({ fetchImpl: noRain, parts: ['weather'] })
-    expect(dry.weatherByHorizon.forecast).toBe(2)
-    expect(dry.notes).toEqual(['Chance of rain: The rain service answered 503'])
-    expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.highF} ${r.precipChance}`)).toEqual(['90 null', '88 null'])
+    // The hours are kept too: rain at 3 in the morning is not rain while a park is open.
+    const hourly = await engine.hourlyWeather({ from: '2026-09-27', to: '2026-09-28' })
+    expect(hourly.map((h) => [h.date, h.rainRuns.length, weatherBetween(h, '09:00', '21:00')])).toEqual([
+      ['2026-09-27', 10, { highF: 90, precipChance: 0 }],
+      ['2026-09-28', 10, { highF: 90, precipChance: 60 }],
+    ])
+    // A read that fails keeps the last good forecast, rain and all, and says why.
+    const down = (async (url: string) => (url.startsWith('https://ensemble-api.') ? new Response('busy', { status: 503 }) : fake(url))) as unknown as typeof fetch
+    const failed = await engine.refreshParkData({ fetchImpl: down, parts: ['weather'] })
+    expect(failed.weatherByHorizon.forecast).toBe(0)
+    expect(failed.notes).toEqual(['Forecast: The weather service answered 503', 'Forecast for the week ahead: The National Weather Service answered 500'])
+    expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.highF} ${r.precipChance}`)).toEqual(['90 30', '90 60'])
+    // Through the day only the forecast is read again.
+    asked.length = 0
+    expect((await engine.refreshParkData({ fetchImpl: fake, parts: ['weather'], duringDay: true })).weatherByHorizon).toEqual({ forecast: 2, subseasonal: 0, normal: 0 })
+    expect([...new Set(asked.map((url) => new URL(url).host))].sort()).toEqual(['api.weather.gov', 'ensemble-api.open-meteo.com'])
+    // The National Weather Service's day replaces the runs' for the date it covers, and the next date keeps the runs'.
+    serviceUp = true
+    expect((await engine.refreshParkData({ fetchImpl: fake, parts: ['weather'], duringDay: true })).notes).toEqual([])
+    expect((await engine.parkWeather({ from: '2026-09-27', to: '2026-09-28' })).filter((r) => r.horizon === 'forecast').map((r) => `${r.source} ${r.highF} ${r.precipChance}`)).toEqual(['weather_gov 80 5', 'open_meteo 90 60'])
+    expect((await engine.hourlyWeather({ from: '2026-09-27', to: '2026-09-28' })).map((h) => weatherBetween(h, '09:00', '21:00'))).toEqual([{ highF: 80, precipChance: 5 }, { highF: 90, precipChance: 60 }])
+    serviceUp = false
     const normals = (await engine.parkWeather({ from: '2026-10-25', to: '2027-11-30' })).filter((r) => r.horizon === 'normal')
     expect(normals.map((r) => `${r.date} ${r.highF}/${r.lowF}`)).toEqual(['2026-10-25 82/64', '2026-11-30 76/55', '2027-10-25 82/64', '2027-11-30 76/55'])
     expect((await engine.crowdLevels('wdw', '2026-10-20', '2026-10-20')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['magic_kingdom 6 queue_times', 'epcot 5 queue_times', 'hollywood_studios 7 queue_times'])
     expect(await engine.parkDataArrived()).toMatchObject({ weather: { reaches: '2026-10-01', fetchedOn: TODAY }, hours: { fetchedOn: TODAY }, outlook: { reaches: '2026-10-20', fetchedOn: TODAY }, forecast: { reaches: '2026-09-29', fetchedOn: TODAY } })
     // Each page the refresh read is kept raw under its host first (D64 (1)); a 503 is not.
-    const raw = await db.select().from(schema.sourcePulls).where(or(eq(schema.sourcePulls.source, 'queue-times.com'), eq(schema.sourcePulls.source, 'api.open-meteo.com')))
+    const raw = await db.select().from(schema.sourcePulls).where(or(eq(schema.sourcePulls.source, 'queue-times.com'), eq(schema.sourcePulls.source, 'ensemble-api.open-meteo.com')))
     expect(raw.some((r) => r.url === 'https://queue-times.com/parks/6/calendar/2026/10' && r.how === 'fetched')).toBe(true)
-    expect(raw.some((r) => r.source === 'api.open-meteo.com')).toBe(true)
+    expect(raw.some((r) => r.source === 'ensemble-api.open-meteo.com')).toBe(true)
 
     // A second refresh reads the park ids from the setting, and typical figures fetched today are not fetched again.
     asked.length = 0
@@ -187,7 +206,7 @@ describeDb('park data', () => {
     expect(asked.every((u) => /queue-times\.com\/parks\/\d\/calendar\/|api\.parkypass\.com/.test(u))).toBe(true)
   })
 
-  it('how busy from the crowd calendars: the first source that reads every month is held, nothing kept until a person says so', async () => {
+  it('how busy from the crowd calendars: the first source that reads every month is saved, and what a person typed is left alone', async () => {
     const source = (key: CrowdSource['key'], label: string, levels: number | null): CrowdSource => ({
       key,
       label,
@@ -198,22 +217,60 @@ describeDb('park data', () => {
     const fake = (async () => new Response('<html></html>')) as unknown as typeof fetch
     const months = ['2026-10', '2026-11']
 
-    // The first source reads nothing; the second reads both months and is held, not kept.
+    // The first source reads nothing; the second reads both months and is saved beside what a person typed.
+    await engine.recordCrowdLevels([{ date: '2026-10-14', park: 'epcot', level: 9 }], { destination: 'wdw', source: 'typed', fetchedOn: TODAY })
     const held = await engine.checkCrowds({ destination: 'wdw', months }, { fetchImpl: fake, sources: [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', 3)] })
     expect(held).toEqual({ ok: true, count: 2 })
-    expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'undercover_tourist', label: 'Undercover Tourist', months, notes: ['Thrill Data: Nothing on the page read as a crowd calendar.', 'Undercover Tourist: 2 park-days read.'] })
-    expect(await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).toEqual([])
-    expect(await engine.keepCrowdPull()).toBe(2)
-    expect((await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).map((l) => `${l.park} ${l.level} ${l.source}`)).toEqual(['epcot 3 undercover_tourist'])
+    expect((await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).map((l) => `${l.park} ${l.level} ${l.source}`).sort()).toEqual(['epcot 3 undercover_tourist', 'epcot 9 typed'])
 
-    // Neither reads: each says why, and nothing is held.
+    // Neither reads: each says why, and what is saved stays.
     const nothing = [source('thrill_data', 'Thrill Data', null), source('undercover_tourist', 'Undercover Tourist', null)]
     expect(await engine.checkCrowds({ destination: 'wdw', months }, { fetchImpl: fake, sources: nothing })).toEqual({
       ok: false,
       notes: ['Thrill Data: Nothing on the page read as a crowd calendar.', 'Undercover Tourist: Nothing on the page read as a crowd calendar.'],
     })
-    expect(await engine.pendingCrowdPull()).toBeNull()
-    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
+    expect(await engine.crowdLevels('wdw', '2026-10-14', '2026-10-14')).toHaveLength(2)
+    await db.delete(schema.crowdLevels).where(or(eq(schema.crowdLevels.source, 'undercover_tourist'), eq(schema.crowdLevels.source, 'typed')))
+  })
+
+  it('a crowd read never replaces a newer one, and one that reads every day the same is refused', async () => {
+    const days = Array.from({ length: 20 }, (_, i) => `2030-03-${String(i + 1).padStart(2, '0')}`)
+    const as = (level: (i: number) => number) => days.map((date, i) => ({ date, park: 'epcot' as const, level: level(i) }))
+    const meta = { destination: 'wdw' as const, source: 'thrill_data' }
+    const saved = async () => (await engine.crowdLevels('wdw', days[0]!, days[19]!)).map((l) => l.level)
+    await engine.recordCrowdLevels(as((i) => (i % 5) + 1), { ...meta, fetchedOn: TODAY })
+    const good = await saved()
+    await engine.recordCrowdLevels(as((i) => (i % 3) + 7), { ...meta, fetchedOn: '2026-01-01' })
+    expect(await saved()).toEqual(good)
+    await expect(engine.recordCrowdLevels(as(() => 1), { ...meta, fetchedOn: TODAY })).rejects.toThrow(/same level/)
+    expect(await saved()).toEqual(good)
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
+  })
+
+  it('what was waiting to be kept is saved once at start, never over a newer read', async () => {
+    await engine.recordCrowdLevels([{ date: '2030-01-02', park: 'epcot', level: 8 }], { destination: 'wdw', source: 'thrill_data', fetchedOn: TODAY })
+    await engine.putSetting('trip_crowd_pull', {
+      source: 'thrill_data', label: 'Thrill Data', destination: 'wdw', months: ['2030-01'], fetchedOn: '2026-01-31', notes: [],
+      levels: [{ date: '2030-01-01', park: 'epcot', level: 4 }, { date: '2030-01-02', park: 'epcot', level: 2 }],
+    })
+    expect((await engine.settleWaitingData()).notes).toEqual([])
+    expect((await engine.crowdLevels('wdw', '2030-01-01', '2030-01-02')).map((l) => l.level)).toEqual([4, 8])
+    expect(await engine.settleWaitingData()).toEqual({ crowds: 0, rates: 0, nights: 0, notes: [] })
+    await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
+  })
+
+  it('Data collection says a source is not answering, and since when, only while its newest try failed', async () => {
+    const outlook = async () => (await engine.dataSources()).find((s) => s.key === 'outlook')!.health
+    const page = (async (url: string) =>
+      String(url).includes('/calendar/') ? new Response(`<a class="calendar-day" href="/parks/5/calendar/2026/10/21"><span class='calendar-day-percent'>40<small>%</small></span></a>`) : new Response('no', { status: 503 })) as unknown as typeof fetch
+    await engine.refreshParkData({ fetchImpl: page, parts: ['outlook'] })
+    expect(await outlook()).toMatchObject({ state: 'current', goodOn: TODAY })
+    // Parky did not answer, and one crowd source answering never covers for another.
+    expect((await engine.dataSources()).find((s) => s.key === 'forecast')!.health).toMatchObject({ problem: expect.stringMatching(/503/), triedOn: TODAY })
+    const next = new Engine({ householdId, actorUserId: null, db, today: '2026-09-30' })
+    await next.refreshParkData({ fetchImpl: (async () => new Response('no', { status: 503 })) as unknown as typeof fetch, parts: ['outlook'] })
+    expect((await next.dataSources()).find((s) => s.key === 'outlook')!.health).toMatchObject({ state: 'failed', goodOn: TODAY, triedOn: '2026-09-30', problem: expect.stringMatching(/503/) })
+    await db.delete(schema.settings).where(inArray(schema.settings.key, ['data_try_outlook', 'data_try_forecast']))
   })
 
   it('a crowd calendar that refuses is said on Data collection until it answers', async () => {
@@ -225,7 +282,7 @@ describeDb('park data', () => {
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'thrill_data'))
   })
 
-  it('the weekly crowd run keeps each month as it comes, stops at the first month no source has, and leaves a held pull alone (D70 proposed)', async () => {
+  it('the weekly crowd run keeps each month as it comes, stops at the first month no source has (D70 proposed)', async () => {
     const published = new Set([TODAY.slice(0, 7), shiftMonth(TODAY.slice(0, 7), 1)])
     const source: CrowdSource = {
       key: 'undercover_tourist',
@@ -234,8 +291,6 @@ describeDb('park data', () => {
       parse: (_text, month) => (published.has(month) ? { levels: [{ date: `${month}-28`, park: 'hollywood_studios', level: 4 }], reason: null } : { levels: [], reason: 'Not published yet.' }),
     }
     const fake = (async () => new Response('<html></html>')) as unknown as typeof fetch
-    const held = { source: 'manual', label: 'Held', destination: 'wdw' as const, months: ['2030-01'], fetchedOn: TODAY, levels: [], notes: [] }
-    await engine.stashCrowdPull(held)
 
     const done = await engine.pullAndKeepCrowds({ fetchImpl: fake, sources: [source], months: 12, pauseMs: 0 })
     expect(done.months).toEqual([...published])
@@ -243,8 +298,6 @@ describeDb('park data', () => {
     expect([...done.notes].sort()).toEqual([`${shiftMonth(TODAY.slice(0, 7), 2)}: Undercover Tourist: Not published yet.`])
     const first = `${TODAY.slice(0, 7)}-28`
     expect((await engine.crowdLevels('wdw', first, first)).filter((l) => l.source === 'undercover_tourist').map((l) => `${l.park} ${l.level}`)).toEqual(['hollywood_studios 4'])
-    expect(await engine.pendingCrowdPull()).toMatchObject({ source: 'manual' })
-    await engine.stashCrowdPull(null)
     await db.delete(schema.crowdLevels).where(eq(schema.crowdLevels.source, 'undercover_tourist'))
   })
 

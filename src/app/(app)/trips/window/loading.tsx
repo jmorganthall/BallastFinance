@@ -1,1 +1,1 @@
-export { default } from '../(find)/loading'
+export { default } from '../working-it-out'

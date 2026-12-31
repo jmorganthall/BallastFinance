@@ -198,6 +198,10 @@ export default async function DebtsPage({
             <Link href="/balances?show=owed" className="underline">
               See how it has changed
             </Link>
+            {' · '}
+            <Link href="/balances#debt-consumer" className="underline">
+              Consumer debt over time
+            </Link>
           </p>
         </Card>
       ) : null}

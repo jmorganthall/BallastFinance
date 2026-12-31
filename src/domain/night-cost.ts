@@ -183,7 +183,7 @@ export function validateLodgingRate(r: LodgingRate): void {
   if (r.period === 'month' && !r.periodStart.endsWith('-01')) throw new TripPlanError("A month's rate starts on the first.")
 }
 
-/** How far a nightly rate may move from the one already kept before a weekly pull waits for a person (D70 proposed): a fifth. */
+/** How far a nightly rate may move from the one already kept before Ballast asks instead of saving it (D70 proposed): a fifth. */
 export const RATE_SWING_LIMIT = 0.2
 
 /** A rate that moved more than the limit from the one kept for the same stay and period. */
@@ -195,28 +195,71 @@ export interface RateSwing {
   toCents: Cents
 }
 
+/** A rate a person said not to use: the same figure is not asked about again. */
+export interface DeclinedRate {
+  stay: string
+  period: 'week' | 'month'
+  periodStart: CivilDate
+  nightlyCents: Cents
+}
+
+export interface SettledRates {
+  /** Rates to save as they are: new, or moved a fifth or less. */
+  save: LodgingRate[]
+  /** Rates that moved too far to save unasked, and the swing of each. */
+  ask: LodgingRate[]
+  swings: RateSwing[]
+}
+
 /**
- * The rates in a pull that moved more than `limit` (a fraction) from the
- * kept rate for the same stay, period and start (D70 proposed). A rate with
- * nothing kept to compare against is new, not a swing, so a first pull keeps
- * itself. Ordered by stay, then start, so the list reads the same each time.
+ * What to do with each rate just read (D70, proposed; one question a source
+ * since Dec 27, 2026). A rate that moved more than `limit` from the one kept
+ * for the same stay, period and start is asked about; every other one is
+ * saved. Left alone: a figure already kept, one the source dated before the
+ * kept one, and one a person already said not to use. A rate with nothing
+ * kept to compare against is new, not a swing, so a first read saves itself.
+ * Swings come ordered by stay, then start, so the list reads the same each time.
  */
-export function rateSwings(
-  pulled: readonly Pick<LodgingRate, 'stay' | 'period' | 'periodStart' | 'nightlyCents'>[],
-  kept: readonly Pick<LodgingRate, 'stay' | 'period' | 'periodStart' | 'nightlyCents'>[],
+export function settleRates(
+  read: readonly LodgingRate[],
+  kept: readonly Pick<LodgingRate, 'stay' | 'period' | 'periodStart' | 'nightlyCents' | 'observedOn'>[],
+  declined: readonly DeclinedRate[] = [],
   limit: number = RATE_SWING_LIMIT,
-): RateSwing[] {
+): SettledRates {
   const keyOf = (r: Pick<LodgingRate, 'stay' | 'period' | 'periodStart'>) => `${r.stay}|${r.period}|${r.periodStart}`
-  const known = new Map(kept.map((r) => [keyOf(r), r.nightlyCents]))
-  const swings: RateSwing[] = []
-  for (const r of pulled) {
+  const known = new Map(kept.map((r) => [keyOf(r), r]))
+  const refused = new Set(declined.map((r) => `${keyOf(r)}|${r.nightlyCents}`))
+  const out: SettledRates = { save: [], ask: [], swings: [] }
+  for (const r of [...read].sort((a, b) => (a.stay === b.stay ? compareDates(a.periodStart, b.periodStart) : a.stay < b.stay ? -1 : 1))) {
     const before = known.get(keyOf(r))
-    if (before === undefined || before <= 0) continue
-    if (Math.abs(r.nightlyCents - before) / before > limit) {
-      swings.push({ stay: r.stay, period: r.period, periodStart: r.periodStart, fromCents: before, toCents: r.nightlyCents })
-    }
+    if (before && compareDates(r.observedOn, before.observedOn) < 0) continue
+    if (before && before.nightlyCents === r.nightlyCents && before.observedOn === r.observedOn) continue
+    if (refused.has(`${keyOf(r)}|${r.nightlyCents}`)) continue
+    if (before && before.nightlyCents > 0 && Math.abs(r.nightlyCents - before.nightlyCents) / before.nightlyCents > limit) {
+      out.ask.push(r)
+      out.swings.push({ stay: r.stay, period: r.period, periodStart: r.periodStart, fromCents: before.nightlyCents, toCents: r.nightlyCents })
+    } else out.save.push(r)
   }
-  return swings.sort((a, b) => (a.stay === b.stay ? compareDates(a.periodStart, b.periodStart) : a.stay < b.stay ? -1 : 1))
+  return out
+}
+
+/** What reading the rates page did: how many were saved, and which moved too far to save unasked. */
+export interface LodgingRead {
+  kept: number
+  swings: RateSwing[]
+  /** True when the page said nothing Ballast did not already have. */
+  unchanged: boolean
+}
+
+/** The one question a source's swings make: how many moved, which way, and the furthest. Null when none did. */
+export function swingSummary(swings: readonly RateSwing[]): { count: number; way: string; largestPercent: number } | null {
+  if (swings.length === 0) return null
+  const up = swings.filter((s) => s.toCents > s.fromCents).length
+  return {
+    count: swings.length,
+    way: up === 0 ? 'down' : up === swings.length ? 'up' : `${up} up and ${swings.length - up} down`,
+    largestPercent: Math.max(...swings.map((s) => Math.round((Math.abs(s.toCents - s.fromCents) / s.fromCents) * 100))),
+  }
 }
 
 // ---------------------------------------------------------------- the ladder
@@ -897,18 +940,6 @@ export function staysIn(rates: readonly Pick<LodgingRate, 'stay'>[]): string[] {
   const seen = [...new Set(rates.map((r) => r.stay))]
   const head = ['all', 'tier:value', 'tier:moderate', 'tier:deluxe'].filter((s) => seen.includes(s))
   return [...head, ...seen.filter((s) => !head.includes(s)).sort()]
-}
-
-/** A held pull summarised for the screen: how many rates, which stays, which months. */
-export function ratesPullSummary(rates: readonly Pick<LodgingRate, 'stay' | 'period' | 'periodStart'>[]): { rates: number; resorts: number; weeks: number; from: CivilDate | null; to: CivilDate | null } {
-  const starts = rates.map((r) => r.periodStart).sort(compareDates)
-  return {
-    rates: rates.length,
-    resorts: new Set(rates.filter((r) => r.stay !== 'all' && !r.stay.startsWith('tier:')).map((r) => r.stay)).size,
-    weeks: rates.filter((r) => r.period === 'week').length,
-    from: starts[0] ?? null,
-    to: starts[starts.length - 1] ?? null,
-  }
 }
 
 // ---------------------------------------------------------------- the calendar's price level (D65, proposed)

@@ -23,6 +23,12 @@
  * goes to whatever actually costs something. A deal the household is on track
  * to clear attracts nothing: paying it early saves nothing, and saying so is
  * better than pretending.
+ *
+ * The same holds for anything at 0% (a phone plan, a 0% deal it is on track to
+ * clear): no step sends money to the part of a debt that costs nothing, not
+ * even to clear it outright. Only the part a deal would leave at the full rate
+ * is a target. With no interest-bearing debt left, the money is left over
+ * rather than paid early.
  */
 
 import { compareDates, monthsBetween, type CivilDate } from './dates'
@@ -160,14 +166,22 @@ export function optimiseLumpSum(args: {
   }
   let remaining = args.amountCents
 
-  // 1. Promo cliffs this amount can actually clear, soonest deadline first.
-  const urgentClearable = open
-    .filter((d) => promoUrgent(d, args.today, leadWeeks) && (balance.get(d.id) ?? 0) <= remaining)
-    .sort((a, b) => (balance.get(a.id) ?? 0) - (balance.get(b.id) ?? 0))
-  for (const d of urgentClearable) {
-    const owed = balance.get(d.id) ?? 0
-    if (owed <= 0 || owed > remaining) continue
-    pay(d, owed, 'Its promotional rate is about to end — clearing it now beats paying interest on it later.')
+  // 1. Promo cliffs about to end that would leave money at the full rate,
+  //    soonest deadline first: cover what the payments would leave, and no
+  //    more. The part the payments already clear costs nothing to wait on.
+  const urgent = open
+    .filter((d) => promoUrgent(d, args.today, leadWeeks))
+    .map((d) => ({ debt: d, cliff: promoCliff(asNow(d), args.today) }))
+    .filter((c): c is { debt: Debt; cliff: NonNullable<typeof c.cliff> } => c.cliff !== null && c.cliff.shortCents > 0)
+    .sort((a, b) => compareDates(a.cliff.untilDate, b.cliff.untilDate))
+  for (const { debt: d, cliff } of urgent) {
+    if (remaining <= 0) break
+    const cents = Math.min(remaining, cliff.shortCents)
+    pay(
+      d,
+      cents,
+      `Its promotional rate is about to end, and ${formatCents(cliff.shortCents)} would still be there at ${percent(d.aprBasisPoints)}% after ${cliff.untilDate}. This ${cents >= cliff.shortCents ? 'covers it' : 'covers part of it'}.`,
+    )
   }
 
   // 2. Knockouts: anything this amount can eliminate outright, best value first.
@@ -184,8 +198,36 @@ export function optimiseLumpSum(args: {
   const score = new Map(
     scored.map((r, i) => [r.debt.id, (1 - weight) * (normalisedFreed[i] ?? 0) + weight * (normalisedApr[i] ?? 0)]),
   )
+  // Only a debt that costs something can be a knockout: nothing at 0%, and
+  // nothing on a 0% deal, whose costly part (if any) step 3 covers alone.
+  const costsSomething = (d: Debt) => {
+    const now = asNow(d)
+    if (effectiveAprBasisPoints(now, args.today, leadWeeks) <= 0) return false
+    const cliff = promoCliff(now, args.today)
+    return !(cliff && cliff.promoRateBasisPoints === 0)
+  }
+  // A knockout must be worth at least what the same money does at the best
+  // debt it cannot clear, where a partial payment counts only for its rate.
+  // Hard over to "avoid the most interest", a cheaper debt is never cleared
+  // ahead of a pricier one; hard over to "free up cash flow now", clearing
+  // anything wins as before.
+  const bestPartial = (exclude: Id) =>
+    Math.max(
+      0,
+      ...scored
+        .map((r, i) => ({ id: r.debt.id, value: weight * (normalisedApr[i] ?? 0) }))
+        .filter(
+          ({ id }) =>
+            id !== exclude &&
+            (balance.get(id) ?? 0) > remaining &&
+            effectiveAprBasisPoints(asNow(open.find((d) => d.id === id)!), args.today, leadWeeks) > 0,
+        )
+        .map(({ value }) => value),
+    )
   const knockouts = open
-    .filter((d) => !paid.has(d.id) && (balance.get(d.id) ?? 0) > 0 && (balance.get(d.id) ?? 0) <= remaining)
+    .filter(
+      (d) => !paid.has(d.id) && (balance.get(d.id) ?? 0) > 0 && (balance.get(d.id) ?? 0) <= remaining && costsSomething(d),
+    )
     .sort(
       (a, b) =>
         (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0) || (balance.get(a.id) ?? 0) - (balance.get(b.id) ?? 0),
@@ -193,6 +235,7 @@ export function optimiseLumpSum(args: {
   for (const d of knockouts) {
     const owed = balance.get(d.id) ?? 0
     if (owed <= 0 || owed > remaining) continue
+    if ((score.get(d.id) ?? 0) < bestPartial(d.id)) continue
     pay(d, owed, `Paying it off completely frees ${formatCents(monthlyPaymentCents(asNow(d), args.today))} a month.`)
   }
 
@@ -207,7 +250,17 @@ export function optimiseLumpSum(args: {
       .map((d) => ({ debt: d, now: asNow(d) }))
       .filter(({ now }) => now.balanceCents > 0)
       .map((c) => ({ ...c, apr: effectiveAprBasisPoints(c.now, args.today, leadWeeks), cliff: promoCliff(c.now, args.today) }))
-      .filter((c) => c.apr > 0)
+      // What may go at it: all of it, less a 0% deal its payments already
+      // clear (inside the lead window that deal's rate ramps up, but paying
+      // it early still saves nothing).
+      .map((c) => ({
+        ...c,
+        payable:
+          c.cliff && c.cliff.shortCents <= 0 && c.cliff.promoRateBasisPoints === 0
+            ? c.now.balanceCents - c.cliff.amountCents
+            : c.now.balanceCents,
+      }))
+      .filter((c) => c.apr > 0 && c.payable > 0)
       .sort((a, b) => b.apr - a.apr || (score.get(b.debt.id) ?? 0) - (score.get(a.debt.id) ?? 0))
     const target = candidates[0]
     if (!target) {
@@ -217,7 +270,7 @@ export function optimiseLumpSum(args: {
           : 'Every debt is on a deal it is on track to clear, so paying it early saves nothing.'
       break
     }
-    const { debt, now, cliff } = target
+    const { debt, now, cliff, payable } = target
     if (cliff && cliff.shortCents > 0) {
       const cents = Math.min(remaining, cliff.shortCents)
       pay(
@@ -227,7 +280,7 @@ export function optimiseLumpSum(args: {
       )
       continue
     }
-    const cents = Math.min(remaining, now.balanceCents)
+    const cents = Math.min(remaining, payable)
     pay(
       debt,
       cents,

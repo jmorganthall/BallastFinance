@@ -261,9 +261,9 @@ describeDb('debts, the ladder and the optimizer', () => {
     expect(warnings[0]!.monthlyToClearCents).toBe(status.miss!.clearPerMonthCents)
     await engine.removeDebt(missing.id)
 
-    // And it jumps the queue when there is money that could clear it.
+    // And money that could clear it is not spent on it: its payments already
+    // clear the 0% deal in time, so paying it early saves nothing.
     const result = await engine.optimiseLumpSum(120000)
-    expect(result.allocations[0]!.debtName).toBe('Balance transfer')
-    expect(result.allocations[0]!.reason).toContain('promotional rate is about to end')
+    expect(result.allocations.map((a) => a.debtId)).not.toContain(promo.id)
   })
 })
