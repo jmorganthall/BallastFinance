@@ -12,20 +12,23 @@ concurrency:
 
 jobs:
   # A published image that was never tested is worse than no image: people pull
-  # it and trust it. Publishing waits for the full suite.
+  # it and trust it. The image is built while the full suite runs, to save the
+  # wait, but it goes up without a tag, so nobody can pull it by name and no
+  # app is offered it. Only `publish`, which needs both, gives it its tags.
   test:
     uses: ./.github/workflows/ci.yml
 
-  publish:
-    name: Build and push to GHCR
-    needs: test
+  build:
+    name: Build the image, untagged
     runs-on: ubuntu-latest
 
     permissions:
       contents: read
       packages: write # required for GITHUB_TOKEN to push to ghcr.io
-      attestations: write
-      id-token: write
+
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      tags: ${{ steps.meta.outputs.tags }}
 
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +66,7 @@ jobs:
             org.opencontainers.image.description=Self-hosted family reservation engine. Never moves money, holds no bank credentials.
             org.opencontainers.image.licenses=${{ github.event.repository.license.spdx_id }}
 
-      - name: Build and push
+      - name: Build and push by digest
         id: push
         uses: docker/build-push-action@v6
         with:
@@ -74,8 +77,9 @@ jobs:
           # docker/setup-qemu-action above) if this
           # ever needs to run on a Raspberry Pi or Apple Silicon.
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          # No `tags` here, ever: a tag set in this job would publish an image
+          # whose tests have not finished.
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/ballastfinance,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           # The running app compares this with the revision label on `latest`
           # (which metadata-action sets from the same sha) to offer an update.
@@ -86,11 +90,45 @@ jobs:
           provenance: true
           sbom: true
 
+  publish:
+    name: Publish to GHCR
+    needs: [test, build]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ballastfinance
+      DIGEST: ${{ needs.build.outputs.digest }}
+      TAGS: ${{ needs.build.outputs.tags }}
+
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Points every tag at the image already in the registry: the same digest
+      # the build job pushed, nothing rebuilt or uploaded again.
+      - name: Tag it
+        run: |
+          args=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then args+=(--tag "$tag"); fi
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+
       - name: Attest the build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/ballastfinance
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
 
       - name: Summary
@@ -99,10 +137,10 @@ jobs:
             echo "### Pushed"
             echo
             echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
+            echo "$TAGS"
             echo '```'
             echo
-            echo "Digest: \`${{ steps.push.outputs.digest }}\`"
+            echo "Digest: \`$DIGEST\`"
             echo
             echo "New packages are **private** by default. Make it public once, under"
             echo "Packages → ballastfinance → Package settings → Change visibility."

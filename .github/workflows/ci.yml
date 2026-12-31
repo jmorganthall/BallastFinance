@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   test:
-    name: Typecheck, test, build
+    name: Typecheck and test
     runs-on: ubuntu-latest
 
     # The integration tests run against a real PostgreSQL 16 on purpose: the
@@ -60,6 +60,21 @@ jobs:
 
       - name: Test
         run: npm test
+
+  # Beside the tests rather than after them, so neither waits for the other.
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
 
       - name: Build
         # No credentials here on purpose: the database client connects lazily,
