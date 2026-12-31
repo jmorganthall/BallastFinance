@@ -264,6 +264,24 @@ export function settleAttempt(
   return null
 }
 
+/** How long after an update a browser that never noted a build is still told about it. */
+const UPDATE_NEWS_FOR_MS = 24 * 60 * 60 * 1000
+
+/** The build an update in the last day moved Ballast off to get to the running one, or null. */
+export function updatedFrom(
+  attempts: Pick<UpdateAttempt, 'createdAt' | 'verdict' | 'revisionBefore' | 'revisionAfter'>[],
+  runningRevision: string,
+  now: Date = new Date(),
+): string | null {
+  const update = attempts.find(
+    (attempt) =>
+      attempt.verdict === 'updated' &&
+      attempt.revisionAfter === runningRevision &&
+      now.getTime() - attempt.createdAt.getTime() < UPDATE_NEWS_FOR_MS,
+  )
+  return update?.revisionBefore ?? null
+}
+
 const short = (revision: string | null) => (revision ? revision.slice(0, 7) : 'unknown')
 
 export function attemptWords(attempt: UpdateAttempt): {

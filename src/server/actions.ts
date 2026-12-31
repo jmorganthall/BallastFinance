@@ -25,6 +25,8 @@ import {
 } from '@/domain'
 import type { Engine } from '@/server/engine'
 import { checkForUpdatesNow, runningBuild } from '@/server/version'
+import { buildChangesSince } from '@/server/build-changes'
+import type { BuildChange } from '@/domain/build-changes'
 import { runCrowds } from '@/server/crowd-run'
 import { startDvcPull } from '@/server/dvc-pull-runner'
 import {
@@ -2808,6 +2810,12 @@ export async function checkForUpdatesAction(): Promise<void> {
   await requireEngine()
   await checkForUpdatesNow()
   revalidatePath('/', 'layout')
+}
+
+/** "What changed" on the card after an update: reads GitHub and writes nothing. */
+export async function buildChangesAction(since: string): Promise<BuildChange[] | null> {
+  await requireEngine()
+  return buildChangesSince(String(since))
 }
 
 // ---------------------------------------------------------------- "Update now"

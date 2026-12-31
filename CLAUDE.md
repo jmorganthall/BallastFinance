@@ -1558,6 +1558,13 @@ principles, and they are non-negotiable.
   half filled) and `src/app/error.tsx` says the press was not saved. The
   footer is in its own `Suspense`, because a fresh container's first page
   waits there for the registry.
+- **After an update a card says "Ballast is now on build abc1234"**, once per
+  browser (`NowRunning`, noted in localStorage; a browser that never noted a
+  build goes by an update recorded in the last day, `buildReplaced`). "What
+  changed" lists the merged titles from GitHub's public compare
+  (`src/server/build-changes.ts`), asked only on the press and never with
+  `BALLAST_UPDATE_CHECK=off`. So a pull request's title is something the
+  household reads: write it in plain words.
 - **Nothing is seeded but the household and the allowlist.** Account names
   belong to a family's real bank, not to the software. The trip planner's
   usual figures are a constant in `src/domain/trip.ts`, laid over by a
