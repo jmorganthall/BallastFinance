@@ -72,18 +72,17 @@ describeDb('resorts and raw pulls', () => {
   })
 
   it('keeps a paste raw before its rates, once however often it is pasted, and the rates name it', async () => {
-    const first = await engine.readLodgingPaste(PAGE)
-    expect(first.pullId).toBeDefined()
-    const again = await engine.readLodgingPaste(PAGE)
-    expect(again.pullId).toBe(first.pullId)
-    const raw = await engine.sourcePull(first.pullId!)
+    expect((await engine.readLodgingPaste(PAGE)).kept).toBeGreaterThan(0)
+    await engine.readLodgingPaste(PAGE)
+    const landed = await db.select({ id: schema.sourcePulls.id }).from(schema.sourcePulls).where(eq(schema.sourcePulls.body, PAGE))
+    expect(landed).toHaveLength(1)
+    const raw = await engine.sourcePull(landed[0]!.id)
     expect(raw).toMatchObject({ source: 'resortings', how: 'pasted', mediaType: 'text/plain', body: PAGE, pulledOn: TODAY })
     expect(raw!.sha256).toMatch(/^[0-9a-f]{64}$/)
 
-    expect(await engine.keepLodgingPull()).toBeGreaterThan(0)
     const rows = await db.select().from(schema.lodgingRates).where(eq(schema.lodgingRates.stay, 'Pop Century Resort'))
     expect(rows).toHaveLength(2)
-    expect(rows.every((r) => r.pullId === first.pullId)).toBe(true)
+    expect(rows.every((r) => r.pullId === landed[0]!.id)).toBe(true)
   })
 
   it('will not let a kept pull be changed or removed', async () => {
@@ -226,26 +225,55 @@ describeDb('resorts and raw pulls', () => {
     expect(asked[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
     expect(asked[0]!.headers).not.toHaveProperty('origin')
     expect(asked[0]!.headers).not.toHaveProperty('referer')
-    expect(first.pull!.rates.some((r) => r.stay === 'Art of Animation Resort' && r.nightlyCents === 240_00)).toBe(true)
-    expect(await engine.sourcePull(first.pull!.pullId!)).toMatchObject({ source: 'resortings', how: 'fetched', mediaType: 'text/html' })
-    expect((await engine.pendingLodgingPull())!.pullId).toBe(first.pull!.pullId)
-    expect(await engine.keepLodgingPull()).toBeGreaterThan(0)
+    expect(first).toMatchObject({ swings: [] })
+    const saved = async (stay = 'Art of Animation Resort') => (await db.select().from(schema.lodgingRates).where(eq(schema.lodgingRates.stay, stay)))[0]!
+    expect((await saved()).nightlyCents).toBe(240_00)
+    expect(await engine.sourcePull((await saved()).pullId!)).toMatchObject({ source: 'resortings', how: 'fetched', mediaType: 'text/html' })
+    expect(await engine.sourceTry('rates')).toEqual({ on: TODAY, problem: null, goodOn: TODAY })
 
-    // The same prices on a fresh copy of the page: kept raw, nothing held.
+    // The same prices on a fresh copy of the page: kept raw, nothing to save.
     body = page('$240')
-    expect(await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).toEqual({ pull: null, unchanged: true })
+    expect(await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).toEqual({ kept: 0, swings: [], unchanged: true })
     expect(await engine.pendingLodgingPull()).toBeNull()
 
-    // A price moved: held again for a person to keep.
+    // A price moved a little: saved, no question.
     body = page('$255')
     const moved = await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })
-    expect(moved.unchanged).toBe(false)
-    expect(moved.pull!.rates.find((r) => r.stay === 'Art of Animation Resort')!.nightlyCents).toBe(255_00)
-    await engine.stashLodgingPull(null)
+    expect(moved).toEqual({ kept: 1, swings: [], unchanged: false })
+    expect((await saved()).nightlyCents).toBe(255_00)
 
-    // The site down, or a page the parser cannot date: a refusal, nothing held.
+    // It moved more than a fifth: one question about that price alone, and the saved one stands until it is answered.
+    body = page('$400')
+    expect(await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).toMatchObject({ kept: 0, swings: [{ stay: 'Art of Animation Resort', fromCents: 255_00, toCents: 400_00 }] })
+    expect((await saved()).nightlyCents).toBe(255_00)
+    expect(await engine.pendingLodgingSwings()).toHaveLength(1)
+    // "Keep the old ones": gone, and the same price next week is not asked about again.
+    await engine.declineMovedRates()
+    expect(await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).toEqual({ kept: 0, swings: [], unchanged: true })
+    expect((await saved()).nightlyCents).toBe(255_00)
+    // Another figure is a new question; "Use the new prices" saves it.
+    body = page('$410')
+    await engine.pullLodgingPage({ fetchImpl: fake, enabled: true })
+    expect(await engine.useMovedRates()).toBe(1)
+    expect((await saved()).nightlyCents).toBe(410_00)
+    await expect(engine.useMovedRates()).rejects.toThrow(/already answered/)
+
+    // A whole page held before pages saved themselves: at start all of it is saved but the price that moved.
+    const row = await saved()
+    const rate = (stay: string, nightlyCents: number) => ({ source: row.source, stay, period: 'month' as const, periodStart: row.periodStart, nightlyCents, observedOn: row.observedOn, fetchedOn: TODAY, sourceUrl: row.sourceUrl })
+    await engine.putSetting('trip_lodging_pull', { source: row.source, label: 'resortings.com', url: row.sourceUrl, basis: null, fetchedOn: TODAY, rates: [rate('Art of Animation Resort', 900_00), rate('Contemporary Resort', 700_00)] })
+    expect(await engine.settleWaitingData()).toEqual({ crowds: 0, rates: 1, nights: 0, notes: [] })
+    expect((await saved('Contemporary Resort')).nightlyCents).toBe(700_00)
+    expect((await saved()).nightlyCents).toBe(410_00)
+    expect(await engine.pendingLodgingSwings()).toMatchObject([{ fromCents: 410_00, toCents: 900_00 }])
+    expect((await engine.settleWaitingData()).rates).toBe(0)
+    await engine.declineMovedRates()
+
+    // The site down, or a page the parser cannot date: a refusal, kept as the last try, and the saved prices stand.
     status = 503
     await expect(engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).rejects.toThrow(/answered 503/)
+    expect(await engine.sourceTry('rates')).toMatchObject({ problem: expect.stringMatching(/503/), goodOn: TODAY })
+    expect((await saved()).nightlyCents).toBe(410_00)
     status = 200
     body = `<html><body>Under maintenance ${crypto.randomUUID()}</body></html>`
     await expect(engine.pullLodgingPage({ fetchImpl: fake, enabled: true })).rejects.toThrow(/was read, but the page does not say when/)

@@ -702,6 +702,25 @@ export function heldChartSummary(chart: HeldPointChart, catalogue: { resorts: re
   }
 }
 
+/** What reading Disney's points charts did. */
+export interface PointsRead {
+  read: number
+  reread: number
+  unchanged: number
+  /** Charts that could not be downloaded, each with why. */
+  failed: string[]
+  nights: number
+  resorts: number
+  /** Charts and resorts left out: a check failed, or no resort matched. */
+  leftOut: number
+}
+
+/** Why a chart was not saved, in one line: its resort (or its file) and the first check that failed. */
+export function refusedChartLine(chart: HeldPointChart): string {
+  const name = chart.resorts[0]?.sourceName ?? chart.url.slice(chart.url.lastIndexOf('/') + 1)
+  return `${name}: ${chart.failures[0] ?? 'no resort could be read from it.'}`
+}
+
 /** A held chart can be kept only when every check passed. */
 export function chartKeepable(chart: Pick<HeldPointChart, 'failures' | 'resorts'>): boolean {
   return chart.failures.length === 0 && chart.resorts.length > 0

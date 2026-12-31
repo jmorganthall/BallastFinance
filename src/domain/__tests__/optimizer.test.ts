@@ -187,30 +187,122 @@ describe('the slider changes the answer', () => {
 })
 
 describe('promo urgency overrides the ranking', () => {
+  // $800 on a 0% deal ending inside the 8-week lead window, paid at $100 a
+  // month: $700 of it would still be there at 26.99% once the deal ends.
   const debts = [
     debt({
       id: 'promo',
       name: 'Balance transfer',
       balanceCents: 80000,
       aprBasisPoints: 2699,
-      minPaymentRule: { type: 'fixed', amountCents: 80000 },
-      // Inside the 8-week lead window.
+      minPaymentRule: { type: 'fixed', amountCents: 10000 },
       promoRules: [{ rateBasisPoints: 0, appliesTo: 'full', untilDate: '2026-10-19' }],
     }),
     debt({ id: 'plain', name: 'Plain card', balanceCents: 80000, aprBasisPoints: 2999, minPaymentRule: { type: 'fixed', amountCents: 8000 } }),
   ]
 
-  it('clears the expiring promo first even though another debt scores higher', () => {
+  it('covers what the expiring promo would leave at the full rate before anything else', () => {
     const result = optimiseLumpSum({ debts, amountCents: 80000, today: TODAY })
     expect(result.allocations[0]!.debtName).toBe('Balance transfer')
+    expect(result.allocations[0]!.amountCents).toBe(70000)
     expect(result.allocations[0]!.reason).toContain('promotional rate is about to end')
+    // The part its own payment clears in time is not paid early.
+    expect(result.allocations[1]!.debtName).toBe('Plain card')
+    expect(result.allocations[1]!.amountCents).toBe(10000)
   })
 
-  it('does not jump the queue when the amount cannot clear it anyway', () => {
-    const result = optimiseLumpSum({ debts, amountCents: 20000, today: TODAY })
-    // Too little to clear either, so it goes at the most expensive one.
+  it('does not pay early an expiring 0% deal the payments already clear', () => {
+    const onTrack = [
+      { ...debts[0]!, minPaymentRule: { type: 'fixed' as const, amountCents: 80000 } },
+      debts[1]!,
+    ]
+    const result = optimiseLumpSum({ debts: onTrack, amountCents: 80000, today: TODAY })
+    expect(result.allocations.map((a) => a.debtName)).toEqual(['Plain card'])
+    expect(result.allocations[0]!.amountCents).toBe(80000)
+  })
+})
+
+describe('0% debts never take debt money', () => {
+  // The share out that put $497.81 of $770.25 on a 0% phone plan.
+  const phone = debt({
+    id: 'phone',
+    name: 'iPhone installments',
+    balanceCents: 49781,
+    aprBasisPoints: 0,
+    minPaymentRule: { type: 'fixed', amountCents: 4149 },
+  })
+  const delta = debt({
+    id: 'delta',
+    name: 'Delta card',
+    balanceCents: 300000,
+    aprBasisPoints: 2999,
+    minPaymentRule: { type: 'fixed', amountCents: 9000 },
+  })
+
+  it.each([0, 0.7, 1])('sends it all to the interest-bearing debt at weight %s', (weight) => {
+    const result = optimiseLumpSum({ debts: [phone, delta], amountCents: 77025, today: TODAY, weight })
     expect(result.allocations).toHaveLength(1)
-    expect(result.allocations[0]!.clearsIt).toBe(false)
+    expect(result.allocations[0]!.debtName).toBe('Delta card')
+    expect(result.allocations[0]!.amountCents).toBe(77025)
+    expect(result.unallocatedCents).toBe(0)
+  })
+
+  it('does not clear a 0% deal it is on track to clear, even when it could', () => {
+    const deal = debt({
+      id: 'deal',
+      name: 'Citi transfer',
+      balanceCents: 50000,
+      aprBasisPoints: 2174,
+      minPaymentRule: { type: 'fixed', amountCents: 10000 },
+      promoRules: [{ rateBasisPoints: 0, appliesTo: 'full', untilDate: '2028-07-11' }],
+    })
+    const result = optimiseLumpSum({ debts: [deal, delta], amountCents: 77025, today: TODAY, weight: 0 })
+    expect(result.allocations.map((a) => a.debtName)).toEqual(['Delta card'])
+  })
+
+  it('pays only the full-rate part of a card with a 0% deal on part of it', () => {
+    const split = debt({
+      id: 'split',
+      name: 'Split card',
+      balanceCents: 300000,
+      aprBasisPoints: 2499,
+      minPaymentRule: { type: 'fixed', amountCents: 20000 },
+      promoRules: [{ rateBasisPoints: 0, appliesTo: 'amount', amountCents: 200000, untilDate: '2027-09-19' }],
+    })
+    const result = optimiseLumpSum({ debts: [split, phone], amountCents: 150000, today: TODAY, weight: 1 })
+    expect(result.allocations).toHaveLength(1)
+    expect(result.allocations[0]!.debtName).toBe('Split card')
+    expect(result.allocations[0]!.amountCents).toBe(100000)
+    expect(result.unallocatedCents).toBe(50000)
+  })
+
+  it('leaves the money over when nothing left costs interest', () => {
+    const result = optimiseLumpSum({ debts: [phone], amountCents: 77025, today: TODAY })
+    expect(result.allocations).toHaveLength(0)
+    expect(result.unallocatedCents).toBe(77025)
+    expect(result.why).toContain('left over')
+  })
+})
+
+describe('set to avoid the most interest, a cheaper debt is not cleared first', () => {
+  const cheap = debt({
+    id: 'loan',
+    name: 'Personal loan',
+    balanceCents: 30000,
+    aprBasisPoints: 899,
+    minPaymentRule: { type: 'fixed', amountCents: 15000 },
+  })
+  const pricey = debt({ id: 'delta', name: 'Delta card', balanceCents: 300000, aprBasisPoints: 2999 })
+
+  it('puts it all on the priciest debt at weight 1', () => {
+    const result = optimiseLumpSum({ debts: [cheap, pricey], amountCents: 77025, today: TODAY, weight: 1 })
+    expect(result.allocations.map((a) => [a.debtName, a.amountCents])).toEqual([['Delta card', 77025]])
+  })
+
+  it('still clears the cheap one first when set to free up cash flow', () => {
+    const result = optimiseLumpSum({ debts: [cheap, pricey], amountCents: 77025, today: TODAY, weight: 0 })
+    expect(result.allocations[0]!.debtName).toBe('Personal loan')
+    expect(result.allocations[0]!.clearsIt).toBe(true)
   })
 })
 

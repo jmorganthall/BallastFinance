@@ -167,10 +167,11 @@ export default async function SettleParksPage({ params, searchParams }: { params
               ? `${window.daysBefore} days before check-in, taken as the trip's first day. If you check in later, it opens later.`
               : `${window.daysBefore} days before your first park day, for a stay outside a Disney resort.`
             : null}{' '}
-          {window ? null : (
-            <Link href={`/trips/${trip.id}#how`} className="text-[var(--color-accent)] underline underline-offset-4">
-              Choose a pass under How
-            </Link>
+          {/* A plain link: only a full load opens the fold the ways sit in once the trip is booked. */}
+          {window || status.booked > 0 ? null : (
+            <a href={`/trips/${trip.id}#ways`} className="text-[var(--color-accent)] underline underline-offset-4">
+              Choose a pass
+            </a>
           )}
         </p>
       </Card>
