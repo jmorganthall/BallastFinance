@@ -54,20 +54,19 @@ describe('debt over time, three ways', () => {
     ['truck', [step('2026-11-30', 4, 'stated', 2000000)]],
   ])
 
-  it('adds up each line on every day something was recorded, and today', () => {
+  it('adds up each line on every day something was recorded, from the first day it is whole, and today', () => {
     const [all, noMortgage, consumer] = debtOverTime({ debts, steps, today: '2026-12-31' })
     expect(all!.name).toBe('Total Debt')
-    expect(noMortgage!.points.map((p) => p.cents)).toEqual([2400000, 3939953, 3539953, 3939953, 3939953])
-    // A payoff charged back up is no progress; Citi joins the line on the day it has a balance.
+    expect(noMortgage!.points.map((p) => p.cents)).toEqual([3939953, 3539953, 3939953, 3939953])
+    // A payoff charged back up is no progress. The line starts once Citi, the last debt entered, has a balance.
     expect(consumer).toMatchObject({ key: 'consumer', name: 'Consumer Debt' })
     expect(consumer!.points).toEqual([
-      { on: '2026-11-30', cents: 400000 },
       { on: '2026-12-23', cents: 1939953 },
       { on: '2026-12-26', cents: 1539953 },
       { on: '2026-12-29', cents: 1939953 },
       { on: '2026-12-31', cents: 1939953 },
     ])
-    expect(all!.points[1]).toEqual({ on: '2026-12-02', cents: 32144076 })
+    expect(all!.points[0]).toEqual({ on: '2026-12-23', cents: 33684029 })
   })
 
   it('opens a range with where the line stood on its first day', () => {
@@ -86,7 +85,7 @@ describe('debt over time, three ways', () => {
       changeCents: 0,
     })
     const [, , consumer] = debtOverTime({ debts, steps, today: '2026-12-31' })
-    expect(consumer!.ranges['12'].points[0]!.on).toBe('2026-11-30')
+    expect(consumer!.ranges['12'].points[0]!.on).toBe('2026-12-23')
   })
 
   it('reads a range from the address, six months otherwise', () => {

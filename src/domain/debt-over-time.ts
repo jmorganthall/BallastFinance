@@ -15,8 +15,10 @@
  * - **A point** on every day any counted debt has something recorded, and
  *   today: each counted debt's figure that day, added up. A paid-off debt is
  *   its zero.
- * - **Never guessed backwards.** A debt with no balance in Ballast yet on a
- *   day is left out of that day's total.
+ * - **Only whole totals.** A line starts on the first day every debt it
+ *   counts has a balance in Ballast (`completeFrom`), never guessed
+ *   backwards: before that, debts were still being entered and the total
+ *   would rise only because they joined it.
  * - **A range** (3, 6 or 12 months, or all) starts with the total as it stood
  *   on its first day, so the change over it is last less first.
  *
@@ -88,7 +90,7 @@ export interface DebtOverTimePoint {
 export interface DebtOverTimeLine {
   key: DebtOverTimeKey
   name: string
-  /** Oldest first, one a day, ending today. Empty while no counted debt has a balance. */
+  /** Oldest first, one a day, from the first day every counted debt has a balance to today. Empty with none. */
   points: DebtOverTimePoint[]
   /** The line cut to each range (`debtLineWithin`), for the screen to pick from. */
   ranges: Record<DebtRange, DebtLineWithin>
@@ -117,8 +119,20 @@ function totalOn(ids: readonly Id[], steps: DebtOverTimeInput['steps'], day: Civ
 export function debtOverTime(input: DebtOverTimeInput): DebtOverTimeLine[] {
   return LINES.map(({ key, name, kinds }) => {
     const ids = input.debts.filter((d) => kinds.includes(d.category)).map((d) => d.id)
+    // The first day every counted debt with a balance by today has one.
+    const firsts = ids
+      .map((id) =>
+        (input.steps.get(id) ?? [])
+          .filter((s) => s.kind === 'stated' && compareDates(s.on, input.today) <= 0)
+          .map((s) => s.on)
+          .sort(compareDates)[0],
+      )
+      .filter((on): on is CivilDate => on !== undefined)
+      .sort(compareDates)
+    const completeFrom = firsts.at(-1)
     const days = [...new Set([...ids.flatMap((id) => (input.steps.get(id) ?? []).map((s) => s.on)), input.today])]
       .filter((on) => compareDates(on, input.today) <= 0)
+      .filter((on) => completeFrom !== undefined && compareDates(on, completeFrom) >= 0)
       .sort(compareDates)
     const points: DebtOverTimePoint[] = []
     for (const on of days) {
