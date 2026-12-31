@@ -1321,6 +1321,21 @@ principles, and they are non-negotiable.
   Universal hotel. `plan.restPlanned` marks a rest day the plan set, so it is
   decided but still the plan's to move. A night at a Universal hotel
   is one of Universal's parks: see the next entry.
+- **A trip's page leads with the question that is live** (asked for by the
+  household on Dec 31, 2026; not yet in the PRD). `tripStep` in
+  `src/domain/trip-next.ts`: `choosing` (when, how, what it costs),
+  `planning` (a day is undecided), `ready` (every day is decided), `on`,
+  `over`, by the parks' date; never stored. A trip is being gone on once it is
+  locked in, sent to Plans, or has a Lightning Lane, flight or room booked.
+  From then on the page opens with `NextUp` (today and tomorrow, or the first
+  two days once ready or within `NEXT_DAYS_WITHIN` days: where to go with its
+  hours, what is booked, which hotel, directions) and what was decided, and
+  there is no How: the priced ways sit folded inside Money (`#ways`) and the
+  other dates fold away last. `PARTS` and `FOLDED` in the page hold the order.
+  A priced way is a comparison, never what was booked: hotels are
+  `trip_stays`, Lightning Lanes are reservations, parks are the days.
+  "Directions" is a plain map link carrying a place's name; Ballast asks no
+  map service.
 - **On any one day every park's crowd level comes from one source** (asked
   for by the household on Dec 27, 2026; not yet in the PRD). A forecast for
   Disney's parks beside last year's level for Universal's is two scales, and
