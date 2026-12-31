@@ -27,6 +27,7 @@ import {
   shareOfLargest,
 } from '@/domain'
 import { PayoffImpact } from '@/components/payoff-impact'
+import { DebtOverTimeCards } from '@/components/debt-over-time-cards'
 import { DebtTable, type DebtRow } from './debt-table'
 
 const KIND: Record<string, string> = {
@@ -40,16 +41,23 @@ export const dynamic = 'force-dynamic'
 export default async function DebtsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ w?: string; amount?: string; error?: string }>
+  searchParams: Promise<{
+    w?: string
+    amount?: string
+    error?: string
+    all?: string
+    no_mortgage?: string
+    consumer?: string
+  }>
 }) {
-  const { w, amount, error } = await searchParams
+  const { w, amount, error, ...ranges } = await searchParams
   const { engine } = await requireEngine()
 
   const standingWeight = await engine.priorityWeight()
   const weight = w !== undefined && Number.isFinite(Number(w)) ? Number(w) : standingWeight
   const isPreview = Math.abs(weight - standingWeight) > 0.001
 
-  const [ladder, debtState, debts, today, annualFees, fees] = await engine.reading((e) =>
+  const [ladder, debtState, debts, today, annualFees, fees, debtLines] = await engine.reading((e) =>
     Promise.all([
       e.debtLadder(weight),
       e.debtStatuses(),
@@ -57,6 +65,7 @@ export default async function DebtsPage({
       Promise.resolve(e.today()),
       e.annualFees(),
       e.annualFeeSetup(),
+      e.debtOverTime(),
     ]),
   )
   // The debts the payoff order leaves out, so one can be brought back.
@@ -132,6 +141,11 @@ export default async function DebtsPage({
     row.interestLeftShare = shares[i] ?? null
   })
 
+  // Each card's range, kept when either form below reloads the page.
+  const rangePicks = (['all', 'no_mortgage', 'consumer'] as const).map((key) =>
+    ranges[key] ? <input key={key} type="hidden" name={key} value={ranges[key]} /> : null,
+  )
+
   return (
     // A page of figures (data-wide): the table takes the screen beside the sidebar, never scrolling sideways in a box.
     <div data-wide="">
@@ -198,13 +212,15 @@ export default async function DebtsPage({
             <Link href="/balances?show=owed" className="underline">
               See how it has changed
             </Link>
-            {' · '}
-            <Link href="/balances#debt-consumer" className="underline">
-              Consumer debt over time
-            </Link>
           </p>
         </Card>
       ) : null}
+
+      <DebtOverTimeCards
+        lines={debtLines}
+        params={{ w, amount, all: ranges.all, no_mortgage: ranges.no_mortgage, consumer: ranges.consumer }}
+        today={today}
+      />
 
       {ladder.length === 0 ? (
         <>
@@ -237,6 +253,7 @@ export default async function DebtsPage({
                 <span>Pay the least interest</span>
               </div>
               {amount ? <input type="hidden" name="amount" value={amount} /> : null}
+              {rangePicks}
               <button
                 type="submit"
                 className="w-full rounded-lg border border-[var(--color-line)] px-4 py-2 text-sm font-medium"
@@ -266,6 +283,7 @@ export default async function DebtsPage({
             <h2 className="mb-4 text-sm font-medium">Where should a lump sum go?</h2>
             <form method="GET" className="space-y-4">
               <input type="hidden" name="w" value={weight} />
+              {rangePicks}
               <label className="block text-sm font-medium">
                 If you had this much to put at debt
                 <input

@@ -478,8 +478,9 @@ principles, and they are non-negotiable.
   The chart is `src/components/balance-history-chart.tsx`, stepped inline SVG
   flat to today. The line is picked by GET (`?show=owed|held|account:<id>|debt:<id>`,
   `balanceSeriesFor`). Nothing is stored.
-- **Debt over time, three cards on `/balances`** (asked for by the household on
-  Dec 31, 2026; not yet in the PRD), so a payoff that is charged back up reads
+- **Debt over time, three cards across Debts, above the payoff order** (asked
+  for by the household on Dec 31, 2026; not yet in the PRD;
+  `src/components/debt-over-time-cards.tsx`, laid out by its own width), so a payoff that is charged back up reads
   as no progress: Total Debt, Total Debt Without Mortgage, and Consumer Debt
   (every debt whose kind is `consumer`, "Credit card or loan"; paid off ones as
   their zero). `debtOverTime` in `src/domain/debt-over-time.ts`, read through
