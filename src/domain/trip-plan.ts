@@ -406,9 +406,13 @@ export function lightningLaneWindow(trip: Pick<Trip, 'startDate'>, choices: Trip
   return { opensOn: addDays(first ?? trip.startDate, -LIGHTNING_LANE_OTHER_DAYS), daysBefore: LIGHTNING_LANE_OTHER_DAYS, countedFrom: 'first_park_day', pass }
 }
 
-/** Where a to-do is done in Ballast: the parks page for the one about parks, else the trip's to-do list. */
+/** The to-do to book the restaurants. */
+export const DINING_KEY = 'dining'
+
+/** Where a to-do is done in Ballast: the parks page for the one about parks, the dining page for the restaurants, else the trip's to-do list. */
 export function taskHref(task: Pick<TripTask, 'key' | 'tripId'>): string {
-  return task.key === SETTLE_PARKS_KEY ? `/trips/${task.tripId}/parks` : `/trips/${task.tripId}#to-do`
+  if (task.key === SETTLE_PARKS_KEY) return `/trips/${task.tripId}/parks`
+  return task.key === DINING_KEY ? `/trips/${task.tripId}/dining` : `/trips/${task.tripId}#to-do`
 }
 
 /**
@@ -442,7 +446,7 @@ export function bookingTimeline(
     push('dvc_pay', 'pay', 'Pay the DVC rental in full when it is booked', minDate(addDays(today, 14), before(RESORT_BALANCE_DAYS)), 'lodging')
   }
   push(
-    'dining',
+    DINING_KEY,
     'book',
     resort ? 'Book the restaurants. Disney resort guests: the whole stay opens on that day' : 'Book the restaurants',
     before(DINING_WINDOW_DAYS),

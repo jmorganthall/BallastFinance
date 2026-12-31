@@ -23,8 +23,10 @@ import {
   openMeteoSeasonalUrl,
   parkDataFetchEnabled,
   queueTimesWaitsUrl,
+  supaParkKey,
   themeParksChildrenUrl,
   themeParksScheduleUrl,
+  watchForTable,
 } from '../park-fetch'
 
 interface Seen {
@@ -178,5 +180,37 @@ describe('the live waits adapters', () => {
     expect(seen[0]!.url).toBe('https://queue-times.com/parks/6/queue_times.json')
     expect(seen[0]!.headers['user-agent']).toMatch(/^BallastFinance\//)
     await expect(fetchQueueTimesWaits({ park: 'magic_kingdom', id: '6', name: 'Magic Kingdom' }, answering('', 502))).rejects.toThrow('502')
+  })
+})
+
+describe('a table alert from SupaPark', () => {
+  const ask = { restaurant: 'nomad-lounge', date: '2027-03-08', partySize: 4 }
+
+  it('takes only a free account key, and none is the ordinary case', () => {
+    expect(supaParkKey({})).toBeNull()
+    expect(supaParkKey({ SUPAPARK_KEY: ' ' })).toBeNull()
+    expect(supaParkKey({ SUPAPARK_KEY: 'spk_live_abc' })).toBeNull()
+    expect(supaParkKey({ SUPAPARK_KEY: ' sp_abc ' })).toBe('sp_abc')
+  })
+
+  it('sends the documented call, and a refusal comes back in words without the key', async () => {
+    const sent: { url: string; init: RequestInit | undefined }[] = []
+    const answering = (status: number, body: unknown): typeof fetch => async (url, init) => {
+      sent.push({ url: String(url), init })
+      return new Response(JSON.stringify(body), { status })
+    }
+    expect(await watchForTable(ask, 'sp_secret', answering(200, {}))).toBeNull()
+    expect(sent[0]!.url).toBe('https://supapark.com/api/agent/tools/watch_dining')
+    expect(new Headers(sent[0]!.init?.headers).get('authorization')).toBe('Bearer sp_secret')
+    expect(new Headers(sent[0]!.init?.headers).get('origin')).toBeNull()
+    expect(JSON.parse(String(sent[0]!.init?.body))).toEqual({ restaurant: 'nomad-lounge', date: '2027-03-08', party_size: 4 })
+    const answers = [
+      await watchForTable(ask, 'sp_secret', answering(422, { error: 'Your plan allows one watch.' })),
+      await watchForTable(ask, 'sp_secret', answering(500, 'x')),
+      await watchForTable(ask, 'sp_secret', answering(401, {})),
+      await watchForTable(ask, 'sp_secret', async () => Promise.reject(new Error('sp_secret'))),
+    ]
+    expect(answers.slice(0, 2)).toEqual(['SupaPark said: Your plan allows one watch.', 'SupaPark answered 500.'])
+    expect(answers.join(' ')).not.toContain('sp_secret')
   })
 })

@@ -1154,6 +1154,12 @@ function backFrom(formData: FormData, message: string | null): never {
   redirect(`${path}?${query}`)
 }
 
+/** Back to the trip's dining page. */
+function backToDining(tripId: string, message: string | null, anchor: string = ''): never {
+  afterWrite()
+  redirect(`/trips/${tripId}/dining?${message ? `error=${encodeURIComponent(message)}` : `saved=1${anchor}`}`)
+}
+
 /** An engine or domain refusal becomes a message on the page; anything else is a real fault. */
 async function refusalOf(run: () => Promise<void>): Promise<string | null> {
   const { AssetDataError } = await import('@/domain')
@@ -2040,6 +2046,37 @@ export async function bookedLightningLaneAction(formData: FormData): Promise<str
   return stayHere(done)
 }
 
+/** "Watch for a table": SupaPark alerts the family itself. Offered only with the household's own key, which nothing else needs. */
+export async function watchTableAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { supaParkKey, watchForTable } = await import('@/server/park-fetch')
+  const field = (name: string) => String(formData.get(name) ?? '').trim()
+  const tripId = field('trip_id')
+  const key = supaParkKey()
+  if (!key) backToDining(tripId, 'There is no SupaPark key on this machine.')
+  // Only a restaurant and a day the page shows, for a party SupaPark can seat at one table.
+  const view = await engine.diningView(tripId)
+  const day = view?.days.find((d) => d.dayId === field('day_id'))
+  const table = day && [...day.inParks.flatMap((g) => g.tables), ...day.outside].find((t) => t.slug === field('restaurant'))
+  if (!day || !table) backToDining(tripId, 'That day or restaurant is no longer on this page. Have another look.')
+  const partySize = Number(field('party'))
+  if (!Number.isInteger(partySize) || partySize < 1 || partySize > 10) backToDining(tripId, 'SupaPark watches for a table for 1 to 10 people.')
+  const problem = await watchForTable({ restaurant: table.slug, date: day.date, partySize }, key)
+  if (problem) backToDining(tripId, `No watch was set. ${problem}`)
+  redirect(`/trips/${tripId}/dining?watching=${encodeURIComponent(table.name)}#day-${day.dayId}`)
+}
+
+/** "Read it now" on the dining page: SupaPark's figures, when today's are not here yet. */
+export async function readDiningAction(formData: FormData): Promise<void> {
+  const { engine } = await requireEngine()
+  const { parkDataFetchEnabled } = await import('@/server/park-fetch')
+  const { checkDining } = await import('@/server/dining-check')
+  const tripId = String(formData.get('trip_id'))
+  if (!parkDataFetchEnabled()) backToDining(tripId, 'Looking things up is switched off on this machine (PARK_DATA_FETCH=off).')
+  const { problem } = await checkDining(engine, { now: true })
+  backToDining(tripId, problem ? `The dining figures could not be read. ${problem}.` : null)
+}
+
 export async function typeCrowdLevelAction(formData: FormData): Promise<void> {
   const { engine } = await requireEngine()
   const { TRIP_PARKS, TripPlanError } = await import('@/domain')
@@ -2122,6 +2159,7 @@ export async function addReservationAction(formData: FormData): Promise<void> {
   const done = await tripRefusalOf(async () => {
     await engine.addReservation(tripId, await reservationInput(formData))
   })
+  if (formData.get('back') === 'dining') backToDining(tripId, done.message, `#day-${String(formData.get('day_id'))}`)
   backToTrip(tripId, done.message, 'saved=1#reservations')
 }
 
@@ -2141,7 +2179,9 @@ async function takeOffReservation(formData: FormData) {
 
 export async function removeReservationAction(formData: FormData): Promise<void> {
   const done = await takeOffReservation(formData)
-  backToTrip(String(formData.get('trip_id')), done.message, 'saved=1#reservations')
+  const tripId = String(formData.get('trip_id'))
+  if (formData.get('back') === 'dining') backToDining(tripId, done.message, `#day-${String(formData.get('day_id'))}`)
+  backToTrip(tripId, done.message, 'saved=1#reservations')
 }
 
 /** "Not booked after all" on the parks page, which stays where it is. */

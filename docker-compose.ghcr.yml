@@ -59,6 +59,8 @@ services:
       N8N_WEBHOOK_URL: "${N8N_WEBHOOK_URL:-}"
       N8N_WEBHOOK_TOKEN: "${N8N_WEBHOOK_TOKEN:-}"
 
+      # Optional: your own free SupaPark key, for table alerts. Nothing needs it.
+      SUPAPARK_KEY: "${SUPAPARK_KEY:-}"
       HOUSEHOLD_TIMEZONE: "${HOUSEHOLD_TIMEZONE:-America/Chicago}"
       TZ: "${HOUSEHOLD_TIMEZONE:-America/Chicago}"
       # Which image this container runs, so "Update now" is offered only when

@@ -4,6 +4,7 @@
  * in the first person), and the facts about every park.
  */
 
+import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { StayForm } from '@/components/stay-put'
 import { Card, Hint, Pill } from '@/components/ui'
@@ -423,6 +424,12 @@ export function DayCard({
         <p className={`mt-2 ${fine}`}>
           Also booked: {others.map((r) => `${r.name}${r.park ? ` (${PARK_LABELS[r.park]})` : ''}${r.time ? ` at ${clockWords(r.time)}` : ''}`).join(', ')}.
         </p>
+      ) : null}
+
+      {(day.state === 'yours' || day.state === 'locked' || settled) && day.places.some(isThemePark) ? (
+        <Link href={`/trips/${tripId}/dining#day-${day.dayId}`} aria-label={`Where to eat on ${dayName(day.date)}`} className={`flex items-center ${quiet}`}>
+          Where to eat this day
+        </Link>
       ) : null}
 
       {lanes.map((r) => (
