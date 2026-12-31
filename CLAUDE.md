@@ -478,19 +478,21 @@ principles, and they are non-negotiable.
   The chart is `src/components/balance-history-chart.tsx`, stepped inline SVG
   flat to today. The line is picked by GET (`?show=owed|held|account:<id>|debt:<id>`,
   `balanceSeriesFor`). Nothing is stored.
-- **Debt besides the home and cars, month by month, on `/balances`** (asked
-  for by the household on Dec 31, 2026; not yet in the PRD), so a payoff that
-  is charged back up reads as no progress. `debtByMonth` in
-  `src/domain/debt-by-month.ts`, read through `Engine.debtByMonth()`, counts
-  every debt whose kind is `consumer` ("Credit card or loan"), paid off ones
-  as their zero, and leaves out `auto` and `mortgage`. Each month's figure is
-  each debt's balance on the month's last day (today in the current month),
-  from `Ledger.debtBalanceSteps`: the last balance stated by then (the zero a
-  clearing payment writes included), less the payments recorded after it,
-  plus plan charges after it less their payments, as the balance today is
-  worked out but with no payment-day assumption. A debt with no figure yet is
-  named in `missing`, never guessed; the change is like for like over debts
-  with a figure at both month ends (`joined` names the rest). Nothing is stored.
+- **Debt over time, three cards on `/balances`** (asked for by the household on
+  Dec 31, 2026; not yet in the PRD), so a payoff that is charged back up reads
+  as no progress: Total Debt, Total Debt Without Mortgage, and Consumer Debt
+  (every debt whose kind is `consumer`, "Credit card or loan"; paid off ones as
+  their zero). `debtOverTime` in `src/domain/debt-over-time.ts`, read through
+  `Engine.debtOverTime()`, puts a point on every day a counted debt has
+  something recorded, and today: each debt's figure from
+  `Ledger.debtBalanceSteps` (the last balance stated by then, the zero a
+  clearing payment writes included, less the payments recorded after it, plus
+  plan charges after it less their payments; as the balance today is worked
+  out but with no payment-day assumption), a debt with no figure yet left out,
+  never guessed. Each line comes cut to 3, 6, 12 months and all
+  (`debtLineWithin`: the range opens with where the line stood on its first
+  day); each card picks its range by a link (`?all=|no_mortgage=|consumer=`,
+  `debtRangeFrom`, default 6). Nothing is stored.
 - **A debt can carry a standing transfer offer, worked out only when asked**
   (PRD D61, design `docs/superpowers/specs/2026-11-12-transfer-offers-design.md`).
   `debts.transfer_offer` (migration 0030, `TransferOffer` in `debt.ts`) is a

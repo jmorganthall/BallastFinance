@@ -47,7 +47,7 @@ import type { CloseOutSnooze } from './closeout'
 import { creditMovedPayload, creditPaidPayload, type CreditCharge } from './credit'
 import type { CivilDate } from './dates'
 import type { DebtHistoryEntry, DebtPaymentMade } from './debt'
-import type { DebtBalanceStep } from './debt-by-month'
+import type { DebtBalanceStep } from './debt-over-time'
 import { debtTermsChanged } from './debt'
 import { compareDates } from './dates'
 import {
@@ -139,7 +139,7 @@ export interface Ledger {
   creditSinceStated: Map<Id, { chargedCents: Cents; paidCents: Cents }>
   /**
    * Per debt, everything recorded that moves its balance, in the order
-   * recorded, with when (`debtByMonth` reads a balance on any day from it).
+   * recorded, with when (`debtOverTime` reads a balance on any day from it).
    */
   debtBalanceSteps: Map<Id, DebtBalanceStep[]>
 }

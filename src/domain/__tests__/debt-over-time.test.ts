@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { debtBalanceOn, debtByMonth, type DebtBalanceStep } from '../debt-by-month'
+import { debtBalanceOn, debtLineWithin, debtOverTime, debtRangeFrom, type DebtBalanceStep } from '../debt-over-time'
 import { ledgerOf, type RecordedEvent } from '../ledger'
 
 const step = (on: string, at: number, kind: DebtBalanceStep['kind'], amountCents: number): DebtBalanceStep => ({
@@ -40,42 +40,64 @@ describe('a debt’s balance on a day', () => {
   })
 })
 
-describe('debt besides the home and cars, month by month', () => {
+describe('debt over time, three ways', () => {
   const debts = [
-    { id: 'delta', name: 'Delta', category: 'consumer' as const },
-    { id: 'citi', name: 'Citi', category: 'consumer' as const },
-    { id: 'house', name: 'Mortgage', category: 'mortgage' as const },
-    { id: 'truck', name: 'Truck', category: 'auto' as const },
+    { id: 'delta', category: 'consumer' as const },
+    { id: 'citi', category: 'consumer' as const },
+    { id: 'house', category: 'mortgage' as const },
+    { id: 'truck', category: 'auto' as const },
   ]
+  const steps = new Map<string, DebtBalanceStep[]>([
+    ['delta', [step('2026-11-30', 1, 'stated', 400000), step('2026-12-26', 5, 'paid', 400000), step('2026-12-29', 6, 'stated', 400000)]],
+    ['citi', [step('2026-12-23', 7, 'stated', 1539953)]],
+    ['house', [step('2026-11-30', 2, 'stated', 30000000), step('2026-12-02', 3, 'paid', 255924)]],
+    ['truck', [step('2026-11-30', 4, 'stated', 2000000)]],
+  ])
 
-  it('shows a payoff charged back up as no progress', () => {
-    const steps = new Map<string, DebtBalanceStep[]>([
-      ['delta', [step('2026-11-30', 1, 'stated', 400000), step('2026-12-26', 5, 'paid', 400000), step('2026-12-29', 6, 'stated', 400000)]],
-      ['house', [step('2026-11-30', 2, 'stated', 30000000), step('2026-12-02', 3, 'paid', 255924)]],
-      ['truck', [step('2026-11-30', 4, 'stated', 2000000)]],
+  it('adds up each line on every day something was recorded, and today', () => {
+    const [all, noMortgage, consumer] = debtOverTime({ debts, steps, today: '2026-12-31' })
+    expect(all!.name).toBe('Total Debt')
+    expect(noMortgage!.points.map((p) => p.cents)).toEqual([2400000, 3939953, 3539953, 3939953, 3939953])
+    // A payoff charged back up is no progress; Citi joins the line on the day it has a balance.
+    expect(consumer).toMatchObject({ key: 'consumer', name: 'Consumer Debt' })
+    expect(consumer!.points).toEqual([
+      { on: '2026-11-30', cents: 400000 },
+      { on: '2026-12-23', cents: 1939953 },
+      { on: '2026-12-26', cents: 1539953 },
+      { on: '2026-12-29', cents: 1939953 },
+      { on: '2026-12-31', cents: 1939953 },
     ])
-    const result = debtByMonth({ debts, steps, today: '2026-12-31' })
-    expect(result.counted).toEqual(['Citi', 'Delta'])
-    expect(result.months).toEqual([
-      { month: '2026-11', endsOn: '2026-11-30', cents: 400000, includes: 1, missing: ['Citi'], changeCents: null, joined: [] },
-      { month: '2026-12', endsOn: '2026-12-31', cents: 400000, includes: 1, missing: ['Citi'], changeCents: 0, joined: [] },
-    ])
+    expect(all!.points[1]).toEqual({ on: '2026-12-02', cents: 32144076 })
   })
 
-  it('keeps the change like for like when a debt joins', () => {
-    const steps = new Map<string, DebtBalanceStep[]>([
-      ['delta', [step('2026-11-15', 1, 'stated', 1495100), step('2026-12-23', 3, 'stated', 2125)]],
-      ['citi', [step('2026-12-23', 2, 'stated', 1539953)]],
-    ])
-    const [nov, dec, jan] = debtByMonth({ debts, steps, today: '2027-01-10' }).months
-    expect(nov).toMatchObject({ cents: 1495100, missing: ['Citi'] })
-    // Citi has no figure in November, so it joins in December and only Delta's change counts.
-    expect(dec).toMatchObject({ cents: 1542078, changeCents: 2125 - 1495100, joined: ['Citi'] })
-    expect(jan).toMatchObject({ endsOn: '2027-01-10', cents: 1542078, changeCents: 0, joined: [] })
+  it('opens a range with where the line stood on its first day', () => {
+    const points = [
+      { on: '2026-06-01', cents: 500000 },
+      { on: '2026-11-15', cents: 300000 },
+      { on: '2026-12-31', cents: 200000 },
+    ]
+    expect(debtLineWithin(points, '3', '2026-12-31')).toEqual({
+      points: [{ on: '2026-09-30', cents: 500000 }, ...points.slice(1)],
+      changeCents: -300000,
+    })
+    expect(debtLineWithin(points, 'all', '2026-12-31').changeCents).toBe(-300000)
+    expect(debtLineWithin([{ on: '2026-12-31', cents: 1 }], '6', '2026-12-31')).toEqual({
+      points: [{ on: '2026-12-31', cents: 1 }],
+      changeCents: 0,
+    })
+    const [, , consumer] = debtOverTime({ debts, steps, today: '2026-12-31' })
+    expect(consumer!.ranges['12'].points[0]!.on).toBe('2026-11-30')
   })
 
-  it('has no months before any card or loan has a balance', () => {
-    expect(debtByMonth({ debts, steps: new Map(), today: '2026-12-31' })).toEqual({ counted: ['Citi', 'Delta'], months: [] })
+  it('reads a range from the address, six months otherwise', () => {
+    expect(debtRangeFrom('12')).toBe('12')
+    expect(debtRangeFrom('all')).toBe('all')
+    expect(debtRangeFrom('7')).toBe('6')
+    expect(debtRangeFrom(undefined)).toBe('6')
+  })
+
+  it('has no points before any counted debt has a balance', () => {
+    expect(debtOverTime({ debts, steps: new Map(), today: '2026-12-31' }).map((l) => l.points)).toEqual([[], [], []])
   })
 })
 
