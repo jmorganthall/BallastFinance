@@ -163,7 +163,7 @@ describeDb('when to go', () => {
     expect(best.excludedByBlackout).toBeGreaterThanOrEqual(8)
     expect(best.daysOffKnown).toBe(true)
     expect(best.top[0]).toMatchObject({ startDate: '2026-10-03', endDate: '2026-10-10', crowdAverage: 1, blackouts: [] })
-    expect(best.top[0]!.reasons[0]).toBe('quiet (1 avg)')
+    expect(best.top[0]!.reasons[0]).toBe('very quiet (1 avg)')
     expect(best.top[0]!.reasons.some((r) => /your current dates/.test(r))).toBe(true)
     expect(best.top.some((c) => c.startDate === '2027-06-12')).toBe(false)
     expect(best.top.some((c) => c.crowdAverage === 10)).toBe(false)

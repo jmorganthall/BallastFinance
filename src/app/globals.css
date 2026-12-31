@@ -25,6 +25,8 @@
   --color-accent-soft: oklch(0.95 0.03 235);
   --color-behind: oklch(0.55 0.17 25);
   --color-behind-soft: oklch(0.96 0.03 25);
+  /* The one solid red, white on it in both themes: data too old to plan from. */
+  --color-alarm: oklch(0.5 0.19 25);
   --color-ahead: oklch(0.52 0.12 155);
   --color-ahead-soft: oklch(0.95 0.04 155);
   /*

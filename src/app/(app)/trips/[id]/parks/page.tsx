@@ -8,13 +8,13 @@
 
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { StayForm, StayPut } from '@/components/stay-put'
 import { Card, humanDate, PageHeader, Problem } from '@/components/ui'
 import {
   adviceOn,
   headCount,
   isUniversalPark,
   LIGHTNING_LANE_OTHER_DAYS,
-  LIGHTNING_LANE_PASS_NAMES,
   mustDoSentence,
   PARK_LABELS,
   PARK_PRIORITIES,
@@ -23,12 +23,16 @@ import {
   QUEUE_TIMES_ATTRIBUTION,
   stayOnNight,
   type ParkDayPlan,
+  type DataAlarm,
   type ParkPriorities,
+  type TripHopper,
 } from '@/domain'
-import { applyParkDayPlanAction, saveParkPrioritiesAction } from '@/server/actions'
+import { applyParkDayPlanHereAction, saveParkPrioritiesAction, setTripParkHopperAction } from '@/server/actions'
 import { requireEngine } from '@/server/session'
 import { input, primaryButton, sectionTitle, smallButton } from '../../shared'
-import { DayCard, dayName } from './day-card'
+import { DayCard, HopLine } from './day-card'
+import { DayControls, DaySign, SwapLine } from './day-controls'
+import { dayName } from './day-name'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,9 +45,8 @@ function UsePlan({ tripId, plan, editable, label }: { tripId: string; plan: Park
   const changes = plan.assignments.filter((a) => a.changes).length
   if (changes === 0) return <p className={`mt-2 ${fine}`}>Your days already match this.</p>
   return (
-    <form action={applyParkDayPlanAction} className="mt-3">
+    <StayForm action={applyParkDayPlanHereAction} className="mt-3">
       <input type="hidden" name="trip_id" value={tripId} />
-      <input type="hidden" name="back" value="parks" />
       {plan.assignments.map((a) => (
         <input key={a.dayId} type="hidden" name="assignment" value={`${a.dayId}:${a.park}`} />
       ))}
@@ -51,9 +54,69 @@ function UsePlan({ tripId, plan, editable, label }: { tripId: string; plan: Park
         {label}
       </button>
       <p className={`mt-1 ${fine}`}>
-        Sets {changes} {changes === 1 ? 'day' : 'days'}. You can still change any day until its Lightning Lane is booked.
+        Sets {changes} {changes === 1 ? 'day' : 'days'}. You can still change any day until its Lightning Lane is booked. Park hops are added day by day, below.
       </p>
-    </form>
+    </StayForm>
+  )
+}
+
+/** The page's data is too old to plan from: large past a week, solid red past a month or when it never came. */
+function OldData({ alarm }: { alarm: DataAlarm }) {
+  const loud = alarm.level === 'loud'
+  return (
+    <div
+      role="alert"
+      className={`mb-4 flex items-start gap-3 rounded-xl p-4 sm:p-5 ${loud ? 'bg-[var(--color-alarm)] text-white' : 'border-2 border-[var(--color-caution)] bg-[var(--color-caution-soft)]'}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" className={`shrink-0 ${loud ? 'h-10 w-10' : 'h-8 w-8 text-[var(--color-caution)]'}`} fill="currentColor">
+        <path fillRule="evenodd" d="M12 2.5a1.6 1.6 0 0 1 1.4.8l9 15.8a1.6 1.6 0 0 1-1.4 2.4H3a1.6 1.6 0 0 1-1.4-2.4l9-15.8a1.6 1.6 0 0 1 1.4-.8Zm0 5.7a1.2 1.2 0 0 0-1.2 1.2v4.4a1.2 1.2 0 1 0 2.4 0V9.4A1.2 1.2 0 0 0 12 8.2Zm0 7.7a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z" />
+      </svg>
+      <div className="min-w-0">
+        <h2 className={`font-bold ${loud ? 'text-2xl' : 'text-xl'}`}>{alarm.headline}</h2>
+        <ul className={`mt-2 space-y-1 ${loud ? 'text-lg' : 'text-base'}`}>
+          {alarm.lines.map((l) => (
+            <li key={l.feed}>
+              <span className="font-semibold">{l.feed}:</span> {l.words}
+            </li>
+          ))}
+        </ul>
+        <Link href="/trips/data" className="mt-2 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+          Read it again on Data collection
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+/** Asked where the days are picked, for this trip alone. */
+function ParkHopper({ tripId, hopper, editable }: { tripId: string; hopper: TripHopper; editable: boolean }) {
+  const has = hopper.who !== 'nobody'
+  const whose = hopper.who === 'some' ? ` for ${hopper.names.join(' and ')} only` : ''
+  return (
+    <Card className="mb-4">
+      <div id="park-hopper" className="flex scroll-mt-4 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 grow basis-64">
+          <h3 className="font-semibold">{has ? `You have Park Hopper${whose}` : 'Do you have Park Hopper?'}</h3>
+          <p className={soft}>
+            {has ? 'A day can have more than one Disney park. Pick the first one, then tap “+ Add” beside the next.' : 'With it, a day can have more than one Disney park.'}
+            {hopper.said ? '' : has ? " That's what you usually buy." : " Say yes and I'll suggest a park to hop to each day."}
+          </p>
+        </div>
+        {editable ? (
+          <StayForm action={setTripParkHopperAction} className="flex gap-2">
+            <input type="hidden" name="trip_id" value={tripId} />
+            {(['yes', 'no'] as const).map((answer) => {
+              const on = answer === 'yes' ? has : !has && hopper.said
+              return (
+                <button key={answer} type="submit" name="park_hopper" value={answer} aria-pressed={on} aria-label={answer === 'yes' ? 'Yes, this trip has Park Hopper' : 'No Park Hopper on this trip'} className={`${smallButton} min-h-11 min-w-16 ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] font-semibold' : ''}`}>
+                  {answer === 'yes' ? 'Yes' : 'No'}
+                </button>
+              )
+            })}
+          </StayForm>
+        ) : null}
+      </div>
+    </Card>
   )
 }
 
@@ -63,14 +126,14 @@ export default async function SettleParksPage({ params, searchParams }: { params
   const { engine } = await requireEngine()
   const view = await engine.reading((e) => e.parkSettleView(id))
   if (!view) notFound()
-  const { trip, plan, advice, priorities, status, window, gaps } = view
+  const { trip, plan, advice, priorities, status, window, gaps, alarm } = view
   const today = engine.today()
   const editable = !trip.retiredAt
   const days = view.comparison.filter((d) => d.date >= today)
-  const passName = window ? LIGHTNING_LANE_PASS_NAMES[window.pass] : 'Lightning Lane'
 
   return (
-    <>
+    <StayPut>
+      {alarm ? <OldData alarm={alarm} /> : null}
       <PageHeader title="What are you doing each day?" subtitle={`${trip.name} · ${humanDate(trip.startDate)} to ${humanDate(trip.endDate)}`} />
       <p className="-mt-4 mb-4 text-sm">
         <Link href={`/trips/${trip.id}`} className="text-[var(--color-accent)] underline underline-offset-4">
@@ -100,10 +163,11 @@ export default async function SettleParksPage({ params, searchParams }: { params
               ? `${window.daysBefore} days before check-in, taken as the trip's first day. If you check in later, it opens later.`
               : `${window.daysBefore} days before your first park day, for a stay outside a Disney resort.`
             : null}{' '}
-          {window ? null : (
-            <Link href={`/trips/${trip.id}#how`} className="text-[var(--color-accent)] underline underline-offset-4">
-              Choose a pass under How
-            </Link>
+          {/* A plain link: only a full load opens the fold the ways sit in once the trip is booked. */}
+          {window || status.booked > 0 ? null : (
+            <a href={`/trips/${trip.id}#ways`} className="text-[var(--color-accent)] underline underline-offset-4">
+              Choose a pass
+            </a>
           )}
         </p>
       </Card>
@@ -127,9 +191,9 @@ export default async function SettleParksPage({ params, searchParams }: { params
       <h2 className={sectionTitle}>How many park days, and which matter most</h2>
       <Card>
         <p className={soft}>A must do always gets a day, and gets any second day first. Crowds, weather and hours decide which day. A park you skip is never planned.</p>
-        <form action={saveParkPrioritiesAction} className="mt-2">
+        <StayForm action={saveParkPrioritiesAction} className="mt-2">
           <input type="hidden" name="trip_id" value={trip.id} />
-          <label className="block text-sm font-medium">
+          <label id="park-days" className="block scroll-mt-4 text-sm font-medium">
             Days in a Disney park
             <input type="hidden" name="park_days_was" value={parkDaysField(view.parkDays)} />
             <input name="park_days" type="number" inputMode="numeric" min={0} max={view.comparison.length} defaultValue={parkDaysField(view.parkDays)} disabled={!editable} placeholder="every open day" className={`${input} sm:max-w-40`} />
@@ -158,28 +222,39 @@ export default async function SettleParksPage({ params, searchParams }: { params
               Save and plan again
             </button>
           ) : null}
-        </form>
+        </StayForm>
       </Card>
 
       {advice.onMyOwn.length > 0 ? (
         <>
-          <h2 className={sectionTitle}>If I was planning this trip</h2>
+          <h2 id="my-plan" className={`scroll-mt-4 ${sectionTitle}`}>If I was planning this trip</h2>
           <Card>
             <p className="font-medium">Here&apos;s what I&apos;d do.</p>
             <p className={fine}>The whole trip on my own, before any of your picks. It stays put while you pick.</p>
             <ul className="mt-2 divide-y divide-[var(--color-line)] text-sm">
               {advice.onMyOwn.map((a) => (
-                <li key={a.dayId} className="flex gap-4 py-2">
-                  <span className="w-20 shrink-0 text-[var(--color-ink-soft)]">{dayName(a.date)}</span>
-                  <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-4 gap-y-1">
-                    <span className="min-w-0 grow basis-48">
+                <li key={a.dayId} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-2 sm:grid-cols-[1.5rem_5rem_minmax(0,1fr)_auto]">
+                  <DaySign day={a} />
+                  <div className="col-start-2 sm:contents">
+                    <span className="block text-[var(--color-ink-soft)] sm:col-start-2">{dayName(a.date)}</span>
+                    <span className="block sm:col-start-3">
                       <span className="font-medium">{PARK_LABELS[a.park]}</span>
-                      <span className={`block ${fine}`}>{a.reasons.join(', ')}</span>
+                      {a.yours && a.sign !== 'same' ? <span className="mt-1 block w-fit rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs font-medium">You: {a.yours}</span> : null}
                     </span>
-                    {a.yours ? (
-                      <span className="rounded-lg bg-[var(--color-accent-soft)] px-2 py-1 text-xs">{a.agrees && a.yours === PARK_LABELS[a.park] ? 'You picked this too' : `You picked ${a.yours}`}</span>
+                  </div>
+                  {a.yours && a.date >= today ? (
+                    <div className="col-start-3 row-start-1 sm:col-start-4 sm:row-span-2">
+                      <DayControls tripId={trip.id} day={a} held={a.held} editable={editable} />
+                    </div>
+                  ) : null}
+                  <div className="col-span-2 col-start-2 sm:col-span-1 sm:col-start-3">
+                    <span className={`block ${fine}`}>{a.reasons.join(', ')}</span>
+                    {a.hop ? (
+                      <span className="mt-1 block text-xs">
+                        <HopLine hop={a.hop} />
+                      </span>
                     ) : null}
-                  </span>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -188,9 +263,16 @@ export default async function SettleParksPage({ params, searchParams }: { params
         </>
       ) : null}
 
-      {advice.picked > 0 && plan.assignments.length > 0 ? (
+      {advice.picked > 0 && (plan.assignments.length > 0 || advice.swapsCompared) ? (
         <>
-          <h2 className={sectionTitle}>Around your picks</h2>
+          <h2 id="around-your-picks" className={`scroll-mt-4 ${sectionTitle}`}>Around your picks</h2>
+          {advice.swaps.map((s) => (
+            <Card key={s.days[0].dayId} className="mb-4 border-dashed border-[var(--color-ahead)]">
+              <SwapLine tripId={trip.id} swap={s} editable={editable} />
+            </Card>
+          ))}
+          {advice.swapsCompared && advice.swaps.length === 0 ? <p className={`mb-4 ${soft}`}>No two of your unlocked days are better swapped.</p> : null}
+          {plan.assignments.length > 0 ? (
           <Card>
             <p className="font-medium">
               You&apos;ve picked {advice.picked} {advice.picked === 1 ? 'day' : 'days'}. Given that, here&apos;s what I&apos;d do with the {plan.assignments.length === 1 ? 'one' : plan.assignments.length} still open.
@@ -206,27 +288,14 @@ export default async function SettleParksPage({ params, searchParams }: { params
             </ul>
             <UsePlan tripId={trip.id} plan={plan} editable={editable} label="Do this with the rest" />
           </Card>
+          ) : null}
         </>
       ) : null}
 
       <h2 id="days" className={sectionTitle}>
         Day by day
       </h2>
-      <p className={`mb-3 ${fine}`}>
-        {advice.hopper.who === 'nobody' ? (
-          <>
-            One park a day, because this trip doesn&apos;t have Park Hopper. To go to more than one, choose it under{' '}
-            <Link href="/trips/preferences#usual-party" className="text-[var(--color-accent)] underline underline-offset-4">
-              Preferences
-            </Link>{' '}
-            or type its price on this trip.
-          </>
-        ) : (
-          <>
-            You have Park Hopper{advice.hopper.who === 'some' ? ` for ${advice.hopper.names.join(' and ')} only` : ''}: once a day has a park, &ldquo;Then here&rdquo; adds another. It goes between Disney&apos;s four parks, not to Universal.
-          </>
-        )}
-      </p>
+      <ParkHopper tripId={trip.id} hopper={advice.hopper} editable={editable} />
       {days.length === 0 ? (
         <Card>
           <p className={soft}>No days still to come.</p>
@@ -240,7 +309,7 @@ export default async function SettleParksPage({ params, searchParams }: { params
               tripId={trip.id}
               priorities={priorities}
               reservations={view.reservations.filter((r) => r.date === d.date)}
-              passName={passName}
+              pass={window ? window.pass : 'multi_pass'}
               party={headCount(trip.travelers).guests}
               editable={editable}
               stay={stayOnNight(view.stays, d.date)}
@@ -258,6 +327,6 @@ export default async function SettleParksPage({ params, searchParams }: { params
           {QUEUE_TIMES_ATTRIBUTION.text}
         </a>
       </p>
-    </>
+    </StayPut>
   )
 }

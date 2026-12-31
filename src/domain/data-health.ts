@@ -125,7 +125,7 @@ export type DataSourceKey = 'weather' | 'hours' | 'forecast' | 'outlook' | 'past
 
 /** What each source is for, how often it is asked, and what Ballast goes by while it is not answering. */
 export const DATA_SOURCES: Record<DataSourceKey, { name: string; from: string; everyDays: number; when: string; meanwhile: string }> = {
-  weather: { name: 'Weather', from: 'Open-Meteo', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, a day shows the last forecast with its date, then what is typical.' },
+  weather: { name: 'Weather', from: 'the National Weather Service, then Open-Meteo', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, a day shows the last forecast with its date, then what is typical.' },
   hours: { name: 'Park hours', from: 'ThemeParks.wiki', everyDays: 1, when: 'every night, as far ahead as they are posted', meanwhile: 'Until it answers, the hours already saved stay.' },
   forecast: { name: 'Crowds for the next 30 days', from: 'Parky', everyDays: 1, when: 'every night', meanwhile: 'Until it answers, the last forecast stays, and the days past it go by the same weekday last year.' },
   past: { name: 'Crowds after that, from last year', from: 'Queue-Times', everyDays: 7, when: 'every night, for whatever is new', meanwhile: 'Until it answers, the days already saved stay.' },

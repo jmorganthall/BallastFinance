@@ -313,7 +313,7 @@ export function ParkCalendar({
           <a href={QUEUE_TIMES_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
             {QUEUE_TIMES_ATTRIBUTION.text}
           </a>
-          . Weather by Open-Meteo. Park hours from ThemeParks.wiki.
+          . Weather by the National Weather Service and Open-Meteo. Park hours from ThemeParks.wiki.
           {calendar.prices ? (
             <>
               {' '}
