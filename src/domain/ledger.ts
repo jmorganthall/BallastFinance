@@ -47,6 +47,7 @@ import type { CloseOutSnooze } from './closeout'
 import { creditMovedPayload, creditPaidPayload, type CreditCharge } from './credit'
 import type { CivilDate } from './dates'
 import type { DebtHistoryEntry, DebtPaymentMade } from './debt'
+import type { DebtBalanceStep } from './debt-over-time'
 import { debtTermsChanged } from './debt'
 import { compareDates } from './dates'
 import {
@@ -136,6 +137,11 @@ export interface Ledger {
    * after its balance was last stated (those before are in the statement).
    */
   creditSinceStated: Map<Id, { chargedCents: Cents; paidCents: Cents }>
+  /**
+   * Per debt, everything recorded that moves its balance, in the order
+   * recorded, with when (`debtOverTime` reads a balance on any day from it).
+   */
+  debtBalanceSteps: Map<Id, DebtBalanceStep[]>
 }
 
 const ROUND_KINDS = { spend_recorded: 'spend', round_finished: 'finish', round_saved_back_up: 'save_back_up' } as const
@@ -419,7 +425,80 @@ export function ledgerOf(facts: LedgerFacts): Ledger {
     debtHistory: history,
     creditCharges,
     creditSinceStated: creditSinceStatedOf(creditCharges, facts.debts),
+    debtBalanceSteps: debtBalanceStepsOf(log, facts.debts, issuedById, firstConfirmation, creditCharges),
   }
+}
+
+/**
+ * Per debt, each recorded thing that moves its balance, in the order recorded
+ * (the same facts its balance today is worked from): each balance stated,
+ * the zero a clearing payment writes included; each payment, on the form or
+ * a to-do's first "Done"; each charge from a plan still standing and its
+ * payment. The row's own stated balance is added when no event records it
+ * (a debt entered or changed before every fact was logged), so the latest
+ * statement is always there.
+ */
+function debtBalanceStepsOf(
+  log: readonly RecordedEvent[],
+  debts: LedgerFacts['debts'],
+  issuedById: ReadonlyMap<Id, IssuedInstruction>,
+  firstConfirmation: ReadonlyMap<Id, Id>,
+  charges: readonly CreditCharge[],
+): Map<Id, DebtBalanceStep[]> {
+  const steps = new Map<Id, DebtBalanceStep[]>()
+  const push = (id: Id, step: DebtBalanceStep) => steps.set(id, [...(steps.get(id) ?? []), step])
+  for (const row of log) {
+    const p = row.payload
+    const at = row.recordedAtMicros
+    if (row.kind === 'debt_added') {
+      push(p.debt_id as Id, {
+        on: (p.as_of as CivilDate | undefined) ?? row.on,
+        at,
+        kind: 'stated',
+        amountCents: p.balance_cents as Cents,
+      })
+    } else if (row.kind === 'debt_balance_updated') {
+      push(p.debt_id as Id, { on: row.on, at, kind: 'stated', amountCents: p.balance_cents as Cents })
+    } else if (row.kind === 'payment_confirmed') {
+      push(p.debt_id as Id, { on: row.on, at, kind: 'paid', amountCents: p.amount_cents as Cents })
+    } else if (row.kind === 'instruction_confirmed') {
+      const instructionId = p.instruction_id as Id
+      if (firstConfirmation.get(instructionId) !== row.id) continue
+      const instruction = issuedById.get(instructionId)
+      if (instruction?.type !== 'debt_payment') continue
+      push(instruction.targetId, {
+        on: row.on,
+        at,
+        kind: 'paid',
+        amountCents: (p.actual_amount_cents as Cents | null) ?? instruction.amountCents,
+      })
+    }
+  }
+  for (const c of charges) {
+    push(c.debtId, { on: c.on, at: c.recordedAtMicros, kind: 'charged', amountCents: c.amountCents })
+    if (c.paidOn !== null && c.paidAtMicros !== null) {
+      push(c.debtId, { on: c.paidOn, at: c.paidAtMicros, kind: 'paid_charges', amountCents: c.amountCents })
+    }
+  }
+  for (const d of debts) {
+    if (d.statedBalanceCents === undefined || !d.balanceAsOf) continue
+    const recorded = (steps.get(d.id) ?? []).some(
+      (s) => s.kind === 'stated' && BigInt(s.at) >= BigInt(d.balanceRecordedAtMicros),
+    )
+    if (!recorded) {
+      push(d.id, { on: d.balanceAsOf, at: d.balanceRecordedAtMicros, kind: 'stated', amountCents: d.statedBalanceCents })
+    }
+  }
+  for (const [id, list] of steps) {
+    steps.set(
+      id,
+      [...list].sort((a, b) => {
+        const diff = BigInt(a.at) - BigInt(b.at)
+        return diff === 0n ? 0 : diff < 0n ? -1 : 1
+      }),
+    )
+  }
+  return steps
 }
 
 /** Charges whose money is in an account now: not yet paid, and in it (never moved out, or moved into it). */

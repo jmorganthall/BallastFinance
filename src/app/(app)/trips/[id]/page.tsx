@@ -1,8 +1,8 @@
 /**
- * One trip (PRD §16, D22): planned here, not only priced. In the PRD's
- * order: when to go (the candidate weeks side by side), how to do it (the
- * ways), what to book and when (the checklist), the days themselves, the
- * reservations, and the money. "Add to Plans" hands one way to the
+ * One trip (PRD §16, D22): planned here, not only priced. What it leads with
+ * follows the trip (tripStep): when to go, how and for how much while that is
+ * open; what each day is for once they are going; where to be next once the
+ * days are set. The comparisons stay, folded, at the bottom of a booked trip. "Add to Plans" hands one way to the
  * reservation engine through the intake contract; after that the money is
  * read-only and the plan is the truth, while the days, reservations and
  * to-dos go on being planned.
@@ -14,7 +14,7 @@
 
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { requireEngine } from '@/server/session'
 import { Card, Hint, humanDate, Money, PageHeader, Pill, Problem } from '@/components/ui'
 import {
@@ -27,9 +27,7 @@ import {
   checkDriveAction,
   checkDvcListingsAction,
   checkGasPriceAction,
-  discardCrowdPullAction,
   discardDvcPullAction,
-  keepCrowdPullAction,
   keepDvcPullAction,
   letPlanChooseDayAction,
   rebuildTimelineAction,
@@ -61,7 +59,6 @@ import {
   CROWD_SOURCES,
   CROWD_STALE_AFTER_DAYS,
   crowdFreshness,
-  crowdPullSummary,
   crowdWord,
   describeSource,
   dollarsForInput,
@@ -93,6 +90,16 @@ import {
   tripStayWords,
   nightsWithoutAStay,
   settledDays,
+  tripNext,
+  itinerary,
+  tasksStillMeant,
+  mapHref,
+  placeOnMap,
+  shortPassName,
+  type ItineraryDay,
+  type NextDay,
+  type TripNext,
+  type TripStep,
   isUniversalPark,
   type TripStay,
   type Trip,
@@ -114,7 +121,7 @@ import {
 } from '@/domain'
 import { TravelerFields } from '../traveler-fields'
 import { CarFields } from '../car-fields'
-import { ParkCalendar, WeatherWords } from '../park-calendar'
+import { clockWords, ParkCalendar, WeatherWords } from '../park-calendar'
 
 export const dynamic = 'force-dynamic'
 
@@ -132,6 +139,26 @@ const CHOICE_WORDS = {
   lightningLane: { none: 'No Lightning Lane', multi_pass: 'Multi Pass', premier: 'Premier Pass' },
   dining: { plan: 'Dining plan', out_of_pocket: 'Food out of pocket' },
 } as const
+
+type Part = 'when' | 'how' | 'money' | 'to-do' | 'days' | 'reservations'
+
+/** What the page shows below the top, in order, at each step. Once they are going the priced ways sit inside Money, not in a How of their own. */
+const PARTS: Record<TripStep, readonly Part[]> = {
+  choosing: ['when', 'how', 'money', 'to-do', 'days', 'reservations'],
+  planning: ['days', 'reservations', 'to-do', 'money', 'when'],
+  ready: ['reservations', 'to-do', 'days', 'money', 'when'],
+  on: ['reservations', 'to-do', 'days', 'money', 'when'],
+  over: ['reservations', 'to-do', 'days', 'money', 'when'],
+}
+
+/** Folded until somebody opens it: the comparisons once they are going, and the planning once it is done. */
+const FOLDED: Record<TripStep, readonly Part[]> = {
+  choosing: [],
+  planning: ['when'],
+  ready: ['when', 'money', 'days'],
+  on: ['when', 'money', 'days'],
+  over: ['when', 'money', 'days', 'to-do'],
+}
 
 const hoursAndMinutes = (minutes: number) => `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 
@@ -191,6 +218,14 @@ export default async function TripPage({
   const chosen = view.variants.find((v) => v.id === trip.chosenVariantId) ?? null
   const followed = plan.variant
 
+  const hours = await engine.parkHours({ from: trip.startDate, to: trip.endDate }, trip.destination)
+  const next = tripNext({ trip, dayViews: plan.dayViews, reservations: plan.reservations, stays: plan.stays, hours, now: new Date() })
+  // A trip put away is read as it was, comparisons and all.
+  const step: TripStep = trip.retiredAt ? 'choosing' : next.step
+  const going = step !== 'choosing'
+  const folded = (part: Part) => FOLDED[step].includes(part)
+  const tasks = tasksStillMeant(plan.tasks, plan.dayViews)
+
   // A looked-up figure waits in the URL until the person accepts it; anything that does not read as one is ignored.
   const driveParts = pendingDrive?.split(':').map(Number) ?? []
   const gasParts = pendingGas?.split(':') ?? []
@@ -202,12 +237,12 @@ export default async function TripPage({
         : null,
   }
 
-  const openTasks = plan.tasks.filter((t) => !t.doneOn)
+  const openTasks = tasks.filter((t) => !t.doneOn)
   const buckets = {
-    overdue: plan.tasks.filter((t) => taskBucket(t, today) === 'overdue'),
-    this_month: plan.tasks.filter((t) => taskBucket(t, today) === 'this_month'),
-    later: plan.tasks.filter((t) => taskBucket(t, today) === 'later'),
-    done: plan.tasks.filter((t) => taskBucket(t, today) === 'done'),
+    overdue: tasks.filter((t) => taskBucket(t, today) === 'overdue'),
+    this_month: tasks.filter((t) => taskBucket(t, today) === 'this_month'),
+    later: tasks.filter((t) => taskBucket(t, today) === 'later'),
+    done: tasks.filter((t) => taskBucket(t, today) === 'done'),
   }
   const currentWeek = plan.weeks.find((w) => w.current)
   const lineName = (lineId: string | null) => (lineId ? followed?.lines.find((l) => l.id === lineId)?.label ?? null : null)
@@ -221,6 +256,88 @@ export default async function TripPage({
   const [calendar, year] = await Promise.all([engine.calendarMonth(month, trip.destination), engine.calendarYear(trip.destination)])
   const tappedDay = dayParam && /^\d{4}-\d{2}-\d{2}$/.test(dayParam) ? dayParam : null
   const calendarHref = (m: string, d?: string) => `/trips/${trip.id}?month=${m}${d ? `&day=${d}` : ''}#when`
+
+  // The ways it was priced: the How section while they are choosing, a fold inside Money after.
+  const ways = (
+    <div id="ways" className="scroll-mt-4">
+          {view.variants.length === 0 ? (
+            <p className="text-sm text-[var(--color-ink-soft)]">
+              None yet. Add one below: drive or fly, where to stay, how many park days. Each gets its own price tag under Money.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--color-line)]">
+              {view.variants.map((variant) => {
+                const c = variant.choices
+                const isChosen = variant.id === trip.chosenVariantId
+                return (
+                  <li key={variant.id} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h3 className="font-semibold">{variant.name}</h3>
+                        <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">
+                          {CHOICE_WORDS.travel[c.travel]} · {CHOICE_WORDS.lodging[c.lodging]} · {CHOICE_WORDS.lightningLane[c.lightningLane]} ·{' '}
+                          {CHOICE_WORDS.dining[c.dining]} · {c.parkDays} park {c.parkDays === 1 ? 'day' : 'days'}
+                          {c.promotion ? ` · ${c.promotion.name}` : ''}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <Money cents={variant.price.totalCents} className="font-semibold" />
+                        {isChosen ? (
+                          <div className="mt-1">
+                            <Pill tone="ahead">This is the plan</Pill>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                    {editable ? (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-xs text-[var(--color-accent)]">Change the choices</summary>
+                        <form action={updateVariantAction} className="mt-2 space-y-2">
+                          <input type="hidden" name="trip_id" value={trip.id} />
+                          <input type="hidden" name="variant_id" value={variant.id} />
+                          <ChoiceFields choices={c} name={variant.name} maxParkDays={nights + 1} daysParkDays={parkDays} />
+                          <p className="text-xs text-[var(--color-ink-soft)]">
+                            The parts are re-listed for the new choices. Figures you typed stay; parts you added stay.
+                          </p>
+                          <button type="submit" className={secondaryButton}>
+                            Save the choices
+                          </button>
+                        </form>
+                        {/* Asked twice: a way taken off cannot be brought back. */}
+                        <details className="mt-4">
+                          <summary className={quietButton + ' w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>Take this way off</summary>
+                          <form action={removeVariantAction} className="mt-2 rounded-xl bg-[var(--color-behind-soft)] p-3">
+                            <input type="hidden" name="trip_id" value={trip.id} />
+                            <input type="hidden" name="variant_id" value={variant.id} />
+                            <p className="text-sm">
+                              {`"${variant.name}" and its parts go, with any figures typed on them, and it cannot be brought back.`}
+                            </p>
+                            <button type="submit" className={smallButton + ' mt-3'}>
+                              Yes, take it off
+                            </button>
+                          </form>
+                        </details>
+                      </details>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {editable ? (
+            <details className="mt-4">
+              <summary className="cursor-pointer text-sm font-medium">Another way to do it</summary>
+              <form action={addVariantAction} className="mt-2 space-y-2">
+                <input type="hidden" name="trip_id" value={trip.id} />
+                <ChoiceFields maxParkDays={nights + 1} daysParkDays={parkDays} />
+                <button type="submit" className={primaryButton}>
+                  Price it
+                </button>
+              </form>
+            </details>
+          ) : null}
+    </div>
+  )
 
   return (
     <>
@@ -249,7 +366,22 @@ export default async function TripPage({
         <p className="mb-4 rounded-xl bg-[var(--color-ahead-soft)] p-3 text-sm text-[var(--color-ahead)]">Saved.</p>
       ) : null}
 
-      {planning ? <DecidedCard trip={trip} stays={plan.stays} days={settledDays(plan.days, today)} /> : null}
+      {/* What the How link opens once they are going: what is next, then what was decided. */}
+      <div id={going ? 'how' : undefined} className="scroll-mt-20">
+      {planning && going ? <NextUp next={next} trip={trip} openTasks={openTasks} /> : null}
+      {planning ? (
+        <DecidedCard
+          trip={trip}
+          step={step}
+          stays={plan.stays}
+          days={settledDays(plan.days, next.today)}
+          itinerary={itinerary(plan.dayViews, next.today)}
+          rooms={plan.reservations.filter((r) => r.kind === 'lodging')}
+          // Said only when it is known: with several ways and none chosen, the first is a guess.
+          travel={followed && (chosen || view.variants.length === 1) ? CHOICE_WORDS.travel[followed.choices.travel] : null}
+        />
+      ) : null}
+      </div>
 
       <div className="grid items-start gap-x-4 xl:grid-cols-2">
         {trip.packageId ? (
@@ -312,40 +444,6 @@ export default async function TripPage({
                 Not now
               </Link>
             </form>
-          </Card>
-        ) : null}
-
-        {plan.pendingPull && planning ? (
-          <Card className="mb-4 bg-[var(--color-accent-soft)]">
-            <h2 className="font-semibold">How busy, as {plan.pendingPull.label} sees it</h2>
-            <p className="mt-1 text-sm">
-              {plan.pendingPull.levels.length} park-days read for {plan.pendingPull.months.join(', ')}, fetched{' '}
-              {humanDate(plan.pendingPull.fetchedOn)}. Keep them? A level you typed yourself is always shown over these.
-            </p>
-            <ul className="mt-2 text-xs text-[var(--color-ink-soft)]">
-              {crowdPullSummary(plan.pendingPull.levels).map((s) => (
-                <li key={s.park}>
-                  {s.label}: {s.days} days, {shortDate(s.from)} to {shortDate(s.to)}, how busy {s.lowest} to {s.highest}
-                </li>
-              ))}
-              {plan.pendingPull.notes.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-            <div className="mt-4 flex gap-2">
-              <form action={keepCrowdPullAction} className="flex-1">
-                <input type="hidden" name="trip_id" value={trip.id} />
-                <button type="submit" className={secondaryButton}>
-                  Keep these
-                </button>
-              </form>
-              <form action={discardCrowdPullAction} className="flex-1">
-                <input type="hidden" name="trip_id" value={trip.id} />
-                <button type="submit" className={secondaryButton}>
-                  Not now
-                </button>
-              </form>
-            </div>
           </Card>
         ) : null}
 
@@ -469,12 +567,14 @@ export default async function TripPage({
 
       {/* Wide screens: the calendar and the money across the page, the rest side by side (D48). */}
       <div data-wide="" className="grid grid-cols-1 items-start gap-x-4 xl:grid-cols-2">
-        {/* ------------------------------------------------------------ When */}
+        {inOrder(PARTS[step], {
+        // ------------------------------------------------------------ When
+        when: (
         <Section
           id="when"
           wide
-          folded={trip.lockedOn !== null && !monthParam && !dayParam && !refreshed}
-          title="When"
+          folded={(folded('when') || trip.lockedOn !== null) && !monthParam && !dayParam && !refreshed}
+          title={going ? 'Other dates we looked at' : 'When'}
           headline={
             currentWeek?.crowd.average !== null && currentWeek?.crowd.average !== undefined
               ? `This week: how busy ${currentWeek.crowd.average} on average, ${currentWeek.crowd.worst} at worst`
@@ -631,9 +731,12 @@ export default async function TripPage({
           </p>
         </Section>
 
-        {/* ------------------------------------------------------------ How */}
+        ),
+        // ------------------------------------------------------------ How
+        how: (
         <Section
           id="how"
+          wide
           title="How"
           headline={
             view.variants.length === 0
@@ -641,91 +744,19 @@ export default async function TripPage({
               : `${view.variants.length} ${view.variants.length === 1 ? 'way' : 'ways'} priced${followed ? ` · to-dos follow "${followed.name}"` : ''}`
           }
         >
-          {view.variants.length === 0 ? (
-            <p className="text-sm text-[var(--color-ink-soft)]">
-              None yet. Add one below: drive or fly, where to stay, how many park days. Each gets its own price tag under Money.
-            </p>
-          ) : (
-            <ul className="divide-y divide-[var(--color-line)]">
-              {view.variants.map((variant) => {
-                const c = variant.choices
-                const isChosen = variant.id === trip.chosenVariantId
-                return (
-                  <li key={variant.id} className="py-3 first:pt-0 last:pb-0">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <h3 className="font-semibold">{variant.name}</h3>
-                        <p className="mt-0.5 text-xs text-[var(--color-ink-soft)]">
-                          {CHOICE_WORDS.travel[c.travel]} · {CHOICE_WORDS.lodging[c.lodging]} · {CHOICE_WORDS.lightningLane[c.lightningLane]} ·{' '}
-                          {CHOICE_WORDS.dining[c.dining]} · {c.parkDays} park {c.parkDays === 1 ? 'day' : 'days'}
-                          {c.promotion ? ` · ${c.promotion.name}` : ''}
-                        </p>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <Money cents={variant.price.totalCents} className="font-semibold" />
-                        {isChosen ? (
-                          <div className="mt-1">
-                            <Pill tone="ahead">This is the plan</Pill>
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                    {editable ? (
-                      <details className="mt-2">
-                        <summary className="cursor-pointer text-xs text-[var(--color-accent)]">Change the choices</summary>
-                        <form action={updateVariantAction} className="mt-2 space-y-2">
-                          <input type="hidden" name="trip_id" value={trip.id} />
-                          <input type="hidden" name="variant_id" value={variant.id} />
-                          <ChoiceFields choices={c} name={variant.name} maxParkDays={nights + 1} daysParkDays={parkDays} />
-                          <p className="text-xs text-[var(--color-ink-soft)]">
-                            The parts are re-listed for the new choices. Figures you typed stay; parts you added stay.
-                          </p>
-                          <button type="submit" className={secondaryButton}>
-                            Save the choices
-                          </button>
-                        </form>
-                        {/* Asked twice: a way taken off cannot be brought back. */}
-                        <details className="mt-4">
-                          <summary className={quietButton + ' w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>Take this way off</summary>
-                          <form action={removeVariantAction} className="mt-2 rounded-xl bg-[var(--color-behind-soft)] p-3">
-                            <input type="hidden" name="trip_id" value={trip.id} />
-                            <input type="hidden" name="variant_id" value={variant.id} />
-                            <p className="text-sm">
-                              {`"${variant.name}" and its parts go, with any figures typed on them, and it cannot be brought back.`}
-                            </p>
-                            <button type="submit" className={smallButton + ' mt-3'}>
-                              Yes, take it off
-                            </button>
-                          </form>
-                        </details>
-                      </details>
-                    ) : null}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          {editable ? (
-            <details className="mt-4">
-              <summary className="cursor-pointer text-sm font-medium">Another way to do it</summary>
-              <form action={addVariantAction} className="mt-2 space-y-2">
-                <input type="hidden" name="trip_id" value={trip.id} />
-                <ChoiceFields maxParkDays={nights + 1} daysParkDays={parkDays} />
-                <button type="submit" className={primaryButton}>
-                  Price it
-                </button>
-              </form>
-            </details>
-          ) : null}
+          {ways}
         </Section>
 
-        {/* ------------------------------------------------------------ What to book, and when */}
+        ),
+        // ------------------------------------------------------------ What to book, and when
+        'to-do': (
         <Section
           id="to-do"
+          folded={folded('to-do')}
           title="What to book, and when"
           headline={
             openTasks.length === 0
-              ? plan.tasks.length === 0
+              ? tasks.length === 0
                 ? 'Nothing yet'
                 : 'All done'
               : [
@@ -816,16 +847,20 @@ export default async function TripPage({
           ) : null}
         </Section>
 
-        {/* ------------------------------------------------------------ The days */}
+        ),
+        // ------------------------------------------------------------ The days
+        days: (
         <Section
           id="days"
+          wide={going}
+          folded={folded('days')}
           title="The days"
           headline={`${plan.dayViews.length} ${plan.dayViews.length === 1 ? 'day' : 'days'}, ${parkDays} in the parks`}
         >
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
               Which park, rope drop or a lie-in, and what is booked that day. How busy comes from a public crowd calendar
-              (1 quiet to 10 packed), fetched only when you ask, shown before it is kept, and never over a level you typed.
+              (1 quiet to 10 packed), saved as it comes, and never shown over a level you typed.
               A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by the National Weather Service and Open-Meteo, is what is typical for the date
               until the trip is close enough for an outlook, then a forecast.
             </p>
@@ -861,7 +896,9 @@ export default async function TripPage({
           </div>
         </Section>
 
-        {/* ------------------------------------------------------------ Reservations */}
+        ),
+        // ------------------------------------------------------------ Reservations
+        reservations: (
         <Section
           id="reservations"
           title="Reservations"
@@ -911,10 +948,13 @@ export default async function TripPage({
           ) : null}
         </Section>
 
-        {/* ------------------------------------------------------------ Money */}
+        ),
+        // ------------------------------------------------------------ Money
+        money: (
         <Section
           id="money"
           wide
+          folded={folded('money')}
           title="Money"
           headline={followedPrice !== null && followed ? `${formatCents(followedPrice)} for "${followed.name}"` : 'Nothing priced yet'}
         >
@@ -973,7 +1013,7 @@ export default async function TripPage({
           ) : null}
 
           {view.variants.length === 0 ? (
-            <p className="text-sm text-[var(--color-ink-soft)]">Price a way of doing it under How, and its price tag appears here.</p>
+            <p className="text-sm text-[var(--color-ink-soft)]">Price a way of doing it{going ? '' : ' under How'}, and its price tag appears here.</p>
           ) : null}
           <div className="grid gap-4 md:grid-cols-2">
             {view.variants.map((variant) => {
@@ -1121,15 +1161,161 @@ export default async function TripPage({
               )
             })}
           </div>
+          {going ? (
+            <details className="mt-4">
+              <summary className="cursor-pointer text-sm font-medium">What the price is based on</summary>
+              <p className="mb-4 mt-1 text-xs leading-snug text-[var(--color-ink-soft)]">
+                The choices you priced before you booked. They set the price and the to-dos; your hotels, parks and Lightning Lanes are at the top of the page.
+              </p>
+              {ways}
+            </details>
+          ) : null}
         </Section>
+        ),
+        })}
       </div>
     </>
   )
 }
 
-/** The one decision at the top: lock the trip in, or, once it is, what was decided and the way on to the days. */
-function DecidedCard({ trip, stays, days }: { trip: Trip; stays: TripStay[]; days: { settled: number; ahead: number } }) {
-  if (!trip.lockedOn) {
+const inOrder = (order: readonly Part[], parts: Record<Part, ReactNode>) => order.map((part) => <Fragment key={part}>{parts[part]}</Fragment>)
+
+const outLink = 'text-[var(--color-accent)] underline underline-offset-4'
+
+function Directions({ to }: { to: string }) {
+  return (
+    <a href={mapHref(to)} target="_blank" rel="noreferrer" aria-label={`Directions to ${to}`} className={`${outLink} -my-2 inline-block whitespace-nowrap py-2 text-sm`}>
+      Directions
+    </a>
+  )
+}
+
+/** What is next: today and tomorrow while they are away, the first days before that. */
+function NextUp({ next, trip, openTasks }: { next: TripNext; trip: Trip; openTasks: TripTask[] }) {
+  if (next.days.length === 0) return null
+  const inPark = next.step === 'on' && next.days[0]!.places.some((p) => THEME_PARKS.includes(p.park))
+  return (
+    <section aria-label="What is next" className="mb-4">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+        <h2 className="text-lg font-semibold">
+          {next.step === 'on' ? 'What’s next' : next.daysToGo === 1 ? 'You leave tomorrow' : `${next.daysToGo} days to go`}
+        </h2>
+        {openTasks.length > 0 ? (
+          <Link href="#to-do" className={`${outLink} text-sm`}>
+            {openTasks.length} {openTasks.length === 1 ? 'to-do' : 'to-dos'} not ticked off
+          </Link>
+        ) : null}
+      </div>
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        {next.days.map((d, i) => (
+          <NextDayCard key={d.date} day={d} today={next.today} tripId={trip.id} first={i === 0} inPark={i === 0 && inPark} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function NextDayCard({ day, today, tripId, first, inPark }: { day: NextDay; today: string; tripId: string; first: boolean; inPark: boolean }) {
+  return (
+    <Card className={first ? 'border-[var(--color-accent)]' : ''}>
+      <p className={subTitle}>
+        {day.when ? `${day.when} · ` : ''}
+        {weekdayName(day.date)}, {shortDate(day.date)}
+      </p>
+      {day.places.length === 0 ? (
+        <p className="mt-1 text-lg font-semibold">
+          Nothing decided yet.{' '}
+          <Link href={`/trips/${tripId}/parks${day.dayId ? `#day-${day.dayId}` : ''}`} className={`${outLink} text-sm font-normal`}>
+            Choose what it&apos;s for
+          </Link>
+        </p>
+      ) : (
+        <ul className="mt-1 space-y-1">
+          {day.places.map(({ park, hours }, i) => {
+            const map = placeOnMap(park)
+            return (
+              <li key={park}>
+                <span className="flex items-baseline justify-between gap-4">
+                  <span className="text-lg font-semibold">
+                    {i > 0 ? 'Then ' : ''}
+                    {PARK_LABELS[park]}
+                  </span>
+                  {map ? <Directions to={map} /> : null}
+                </span>
+                {hours ? (
+                  <span className="block text-sm">
+                    Opens {clockWords(hours.opens)}, closes {clockWords(hours.closes)}
+                    {hours.earlyEntry ? ` · early entry ${clockWords(hours.earlyEntry)}` : ''}
+                    {i === 0 && day.ropeDrop ? ' · be at the gate before it opens' : ''}
+                  </span>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {day.bookings.length > 0 ? (
+        <ul className="mt-3 divide-y divide-[var(--color-line)] border-t border-[var(--color-line)]">
+          {day.bookings.map(({ reservation: r, earlier }) => (
+            <li key={r.id} className={`flex gap-4 py-2 text-sm ${earlier ? 'text-[var(--color-ink-soft)]' : ''}`}>
+              <span className="w-20 shrink-0 font-semibold tabular-nums">{r.time ? clockWords(r.time) : 'All day'}</span>
+              <span className="min-w-0">
+                {r.name}
+                {r.park ? ` · ${PARK_LABELS[r.park]}` : ''}
+                {earlier ? ' · earlier today' : ''}
+                {r.confirmation ? <span className="block select-all">Confirmation {r.confirmation}</span> : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {day.checkOut || day.sleep ? (
+        <div className="mt-3 space-y-1 border-t border-[var(--color-line)] pt-2 text-sm">
+          {day.checkOut ? <p>Check out of {day.checkOut.name}</p> : null}
+          {day.sleep ? (
+            <p className="flex items-baseline justify-between gap-4">
+              <span>
+                {day.checkIn ? 'Check in to' : 'Sleep at'} <strong>{day.sleep.name}</strong>
+              </span>
+              <Directions to={day.sleep.name} />
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="mt-3 text-sm">
+        <WeatherWords weather={day.weather} today={today} />
+      </p>
+      {day.notes ? <p className="mt-2 whitespace-pre-line text-sm">{day.notes}</p> : null}
+      {inPark ? (
+        <Link href={`/trips/${tripId}/today`} className={`${primaryButton} mt-4 flex min-h-11 items-center justify-center`}>
+          Ride waits right now
+        </Link>
+      ) : null}
+    </Card>
+  )
+}
+
+/** The one decision at the top: lock the trip in, or, once they are going, what was decided: getting there, hotels, and each day with its Lightning Lanes. */
+function DecidedCard({
+  trip,
+  step,
+  stays,
+  days,
+  itinerary,
+  rooms,
+  travel,
+}: {
+  trip: Trip
+  step: TripStep
+  stays: TripStay[]
+  days: { settled: number; ahead: number }
+  itinerary: ItineraryDay[]
+  /** Rooms kept as reservations: what there is to show until the hotels are locked in. */
+  rooms: TripReservation[]
+  travel: string | null
+}) {
+  const locked = trip.lockedOn !== null
+  if (step === 'choosing') {
     return (
       <Card className="mb-4 bg-[var(--color-accent-soft)]">
         <h2 className="text-lg font-semibold">Is this the trip you&apos;re taking?</h2>
@@ -1141,39 +1327,81 @@ function DecidedCard({ trip, stays, days }: { trip: Trip; stays: TripStay[]; day
     )
   }
   const open = nightsWithoutAStay(trip, stays)
+  const allSet = days.settled === days.ahead
   return (
-    <Card className="mb-4 bg-[var(--color-ahead-soft)]">
-      <div className="flex items-start justify-between gap-4">
-        <h2 className="text-lg font-semibold">This is what we&apos;re doing</h2>
-        <Pill tone="ahead">Locked in</Pill>
-      </div>
-      <ul className="mt-2 space-y-1 text-sm">
-        {stays.map((s) => (
-          <li key={s.id}>
-            <span className="font-medium">{s.name}</span> <span className="text-[var(--color-ink-soft)]">· {tripStayWords(s)}</span>
-          </li>
-        ))}
-      </ul>
-      {open.length > 0 ? (
-        <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
-          No hotel yet for {open.length === 1 ? 'the night of' : 'the nights of'} {open.map(shortDate).join(', ')}.
-        </p>
-      ) : null}
-      <Link href={`/trips/${trip.id}/parks`} className={`${primaryButton} mt-4 flex min-h-11 items-center justify-center`}>
-        {days.settled === days.ahead ? 'See the plan for each day' : `Plan each day (${days.settled} of ${days.ahead} decided)`}
-      </Link>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4">
-        <Link href={`/trips/${trip.id}/lock`} className="flex min-h-11 items-center text-sm text-[var(--color-accent)] underline underline-offset-4">
-          Change what we decided
-        </Link>
-        <form action={unlockTripAction}>
-          <input type="hidden" name="trip_id" value={trip.id} />
-          <button type="submit" className="min-h-11 text-sm text-[var(--color-accent)] underline underline-offset-4">
-            Open it up again
-          </button>
-        </form>
-      </div>
-    </Card>
+      <Card className="mb-4 bg-[var(--color-ahead-soft)]">
+        <div className="flex items-start justify-between gap-4">
+          <h2 className="text-lg font-semibold">{step === 'over' ? 'What we did' : "This is what we're doing"}</h2>
+          <Pill tone="ahead">{locked ? 'Locked in' : 'Booked'}</Pill>
+        </div>
+        <ul className="mt-2 space-y-1 text-sm">
+          {travel ? (
+            <li>
+              <span className="font-medium">{travel}</span> <span className="text-[var(--color-ink-soft)]">· getting there</span>
+            </li>
+          ) : null}
+          {stays.map((s) => (
+            <li key={s.id}>
+              <span className="font-medium">{s.name}</span> <span className="text-[var(--color-ink-soft)]">· {tripStayWords(s)}</span>
+            </li>
+          ))}
+          {locked
+            ? null
+            : rooms.map((r) => (
+                <li key={r.id}>
+                  <span className="font-medium">{r.name}</span> <span className="text-[var(--color-ink-soft)]">· from {shortDate(r.date)}</span>
+                </li>
+              ))}
+        </ul>
+        {locked && open.length > 0 ? (
+          <p className="mt-1 text-sm text-[var(--color-ink-soft)]">
+            No hotel yet for {open.length === 1 ? 'the night of' : 'the nights of'} {open.map(shortDate).join(', ')}.
+          </p>
+        ) : null}
+        {itinerary.length > 0 ? (
+          <ul className="mt-3 divide-y divide-[var(--color-line)] border-t border-[var(--color-line)] text-sm">
+            {itinerary.map((d) => (
+              <li key={d.date} className="flex gap-4 py-1.5">
+                <span className="w-20 shrink-0 text-[var(--color-ink-soft)]">
+                  {weekdayName(d.date).slice(0, 3)} {shortDate(d.date)}
+                </span>
+                <span className="min-w-0">
+                  {d.places.length > 0 ? <span className="font-medium">{dayParksWords(d.places)}</span> : <span className="text-[var(--color-ink-soft)]">Not decided yet</span>}
+                  {d.lanes.map((r) => (
+                    <span key={r.id} className="block text-xs text-[var(--color-ink-soft)]">
+                      Lightning Lane: {shortPassName(r.name)}
+                      {r.park && d.places.length > 1 ? ` at ${PARK_LABELS[r.park]}` : ''}
+                      {r.time ? `, ${clockWords(r.time)}` : ''}
+                    </span>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {step === 'over' ? null : (
+          <Link href={`/trips/${trip.id}/parks`} className={`${allSet ? secondaryButton : primaryButton} mt-4 flex min-h-11 items-center justify-center`}>
+            {allSet ? 'See or change each day' : `Plan each day (${days.settled} of ${days.ahead} decided)`}
+          </Link>
+        )}
+        {locked ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-4">
+            <Link href={`/trips/${trip.id}/lock`} className="flex min-h-11 items-center text-sm text-[var(--color-accent)] underline underline-offset-4">
+              Change what we decided
+            </Link>
+            <form action={unlockTripAction}>
+              <input type="hidden" name="trip_id" value={trip.id} />
+              <button type="submit" className="min-h-11 text-sm text-[var(--color-accent)] underline underline-offset-4">
+                Open it up again
+              </button>
+            </form>
+          </div>
+        ) : (
+          <Link href={`/trips/${trip.id}/lock`} className="mt-2 flex min-h-11 items-center text-sm text-[var(--color-accent)] underline underline-offset-4">
+            Say which hotel is which night
+          </Link>
+        )}
+      </Card>
   )
 }
 

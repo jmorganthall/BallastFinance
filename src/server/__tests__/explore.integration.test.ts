@@ -128,17 +128,14 @@ describeDb('what a night costs', () => {
     await client?.end()
   })
 
-  it('holds a pasted page until it is kept, refuses a page with nothing readable, and keeps it once', async () => {
+  it('saves a pasted page, refuses one with nothing readable, and saves it once', async () => {
     await expect(engine.readLodgingPaste('nothing here')).rejects.toThrow(EngineError)
-    const pull = await engine.readLodgingPaste(PAGE)
-    expect(pull.rates).toHaveLength(8)
     expect(await engine.lodgingStays()).toEqual([])
-    expect(await engine.keepLodgingPull()).toBe(8)
+    expect(await engine.readLodgingPaste(PAGE)).toEqual({ kept: 8, swings: [], unchanged: false })
     expect(await engine.pendingLodgingPull()).toBeNull()
     expect(await engine.lodgingStays()).toEqual(['all', 'tier:value', 'tier:moderate', 'tier:deluxe'])
     // The same page again replaces, never doubles.
-    await engine.readLodgingPaste(PAGE)
-    await engine.keepLodgingPull()
+    expect(await engine.readLodgingPaste(PAGE)).toEqual({ kept: 0, swings: [], unchanged: true })
     expect(await engine.lodgingRates({ from: '2027-01-01', to: '2027-02-28' })).toHaveLength(8)
   })
 
