@@ -58,7 +58,7 @@ export default async function TripsCalendarPage({
           dayHref={(d) => calendarHref(month, d)}
           ranks={ranks}
           refresh={
-            <Link href={`/trips/data?month=${month}#park-data`} className={smallButton}>
+            <Link href={`/trips/data`} className={smallButton}>
               Refresh park data
             </Link>
           }

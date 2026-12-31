@@ -27,9 +27,7 @@ import {
   checkDriveAction,
   checkDvcListingsAction,
   checkGasPriceAction,
-  discardCrowdPullAction,
   discardDvcPullAction,
-  keepCrowdPullAction,
   keepDvcPullAction,
   letPlanChooseDayAction,
   rebuildTimelineAction,
@@ -61,7 +59,6 @@ import {
   CROWD_SOURCES,
   CROWD_STALE_AFTER_DAYS,
   crowdFreshness,
-  crowdPullSummary,
   crowdWord,
   describeSource,
   dollarsForInput,
@@ -443,40 +440,6 @@ export default async function TripPage({
                 Not now
               </Link>
             </form>
-          </Card>
-        ) : null}
-
-        {plan.pendingPull && planning ? (
-          <Card className="mb-4 bg-[var(--color-accent-soft)]">
-            <h2 className="font-semibold">How busy, as {plan.pendingPull.label} sees it</h2>
-            <p className="mt-1 text-sm">
-              {plan.pendingPull.levels.length} park-days read for {plan.pendingPull.months.join(', ')}, fetched{' '}
-              {humanDate(plan.pendingPull.fetchedOn)}. Keep them? A level you typed yourself is always shown over these.
-            </p>
-            <ul className="mt-2 text-xs text-[var(--color-ink-soft)]">
-              {crowdPullSummary(plan.pendingPull.levels).map((s) => (
-                <li key={s.park}>
-                  {s.label}: {s.days} days, {shortDate(s.from)} to {shortDate(s.to)}, how busy {s.lowest} to {s.highest}
-                </li>
-              ))}
-              {plan.pendingPull.notes.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-            <div className="mt-4 flex gap-2">
-              <form action={keepCrowdPullAction} className="flex-1">
-                <input type="hidden" name="trip_id" value={trip.id} />
-                <button type="submit" className={secondaryButton}>
-                  Keep these
-                </button>
-              </form>
-              <form action={discardCrowdPullAction} className="flex-1">
-                <input type="hidden" name="trip_id" value={trip.id} />
-                <button type="submit" className={secondaryButton}>
-                  Not now
-                </button>
-              </form>
-            </div>
           </Card>
         ) : null}
 
@@ -893,7 +856,7 @@ export default async function TripPage({
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <p className="text-xs leading-snug text-[var(--color-ink-soft)]">
               Which park, rope drop or a lie-in, and what is booked that day. How busy comes from a public crowd calendar
-              (1 quiet to 10 packed), fetched only when you ask, shown before it is kept, and never over a level you typed.
+              (1 quiet to 10 packed), saved as it comes, and never shown over a level you typed.
               A level over {CROWD_STALE_AFTER_DAYS} days old is marked. Weather, by the National Weather Service and Open-Meteo, is what is typical for the date
               until the trip is close enough for an outlook, then a forecast.
             </p>

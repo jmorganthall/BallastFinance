@@ -563,37 +563,6 @@ export function busynessSources(crowdLevels: readonly CrowdLevel[], given?: Busy
   return { crowdLevels, ...(given ?? {}) }
 }
 
-export interface CrowdPullSummary {
-  park: TripPark
-  /** The park's name; a level for park "other" is the whole resort (a crowd calendar's own figure), never "somewhere else". */
-  label: string
-  days: number
-  from: CivilDate
-  to: CivilDate
-  lowest: number
-  highest: number
-}
-
-/** What a pull found, park by park, for the person to look at before keeping it. */
-export function crowdPullSummary(levels: readonly ParsedCrowdLevel[]): CrowdPullSummary[] {
-  const out: CrowdPullSummary[] = []
-  for (const park of TRIP_PARKS) {
-    const mine = levels.filter((l) => l.park === park)
-    if (mine.length === 0) continue
-    const dates = mine.map((l) => l.date).sort()
-    out.push({
-      park,
-      label: park === 'other' ? 'Whole resort' : PARK_LABELS[park],
-      days: mine.length,
-      from: dates[0]!,
-      to: dates[dates.length - 1]!,
-      lowest: Math.min(...mine.map((l) => l.level)),
-      highest: Math.max(...mine.map((l) => l.level)),
-    })
-  }
-  return out
-}
-
 export function crowdFreshness(level: Pick<CrowdLevel, 'fetchedOn'>, today: CivilDate, staleAfterDays: number = CROWD_STALE_AFTER_DAYS): { ageDays: number; stale: boolean } {
   const ageDays = Math.max(0, compareDates(today, level.fetchedOn))
   return { ageDays, stale: ageDays > staleAfterDays }

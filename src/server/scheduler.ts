@@ -221,6 +221,15 @@ async function pullCrowdCalendars(): Promise<void> {
   if ((await runCrowds(engine, { past: false, calendar: true })) === null) console.log('[cron:crowd-calendars] a read is already running; this one was not started')
 }
 
+/** At start, once per hold: what waited for a person before collected data saved itself (Dec 27, 2026). */
+async function settleWaitingData(): Promise<void> {
+  await forEachHousehold('settle-waiting', async (householdId, timezone) => {
+    const done = await new Engine({ householdId, actorUserId: null, timezone }).settleWaitingData()
+    for (const line of done.notes) console.error(`[settle-waiting] ${line}`)
+    if (done.crowds + done.rates + done.nights > 0) console.log(`[settle-waiting] saved what was waiting: ${done.crowds} park-days, ${done.rates} rates, ${done.nights} nights of points`)
+  })
+}
+
 /**
  * At start: whatever today's jobs would have brought and has not come yet,
  * so a new install or an update has data in minutes and not the next
@@ -255,10 +264,9 @@ async function catchUpParkData(): Promise<void> {
 async function pullLodgingPrices(): Promise<void> {
   const engine = await referenceEngine()
   if (!engine || !(await engine.lodgingPullOn())) return
-  const done = await engine.pullAndKeepLodging()
+  const done = await engine.pullLodgingPage()
   if (done.unchanged) console.log('[cron:lodging-prices] resortings.com unchanged')
-  else if (done.swings.length > 0) console.log(`[cron:lodging-prices] ${done.swings.length} rates moved more than a fifth; the pull waits on Data collection`)
-  else console.log(`[cron:lodging-prices] kept ${done.kept} rates`)
+  else console.log(`[cron:lodging-prices] kept ${done.kept} rates; ${done.swings.length} moved more than a fifth and wait on Data collection as one question`)
 }
 
 async function pullPointsCharts(): Promise<void> {
@@ -266,12 +274,7 @@ async function pullPointsCharts(): Promise<void> {
   if (!engine || !(await engine.pointsPullOn())) return
   const done = await engine.pullPointCharts()
   for (const line of done.failed) console.error(`[cron:points-charts] ${line}`)
-  if (done.read === 0) {
-    console.log(`[cron:points-charts] ${done.unchanged} charts unchanged, ${done.reread} waiting read again`)
-    return
-  }
-  const kept = await engine.keepPointsPull()
-  console.log(`[cron:points-charts] kept ${kept.nights} nights across ${kept.resorts} resorts`)
+  console.log(`[cron:points-charts] ${done.unchanged} charts unchanged, kept ${done.nights} nights across ${done.resorts} resorts, ${done.leftOut} left out`)
 }
 
 async function pullDvcAvailability(): Promise<void> {
@@ -305,7 +308,9 @@ export function startScheduler(): void {
   if (tripFetchEnabled()) schedule(POINTS_CHARTS_CRON, 'points-charts', pullPointsCharts)
   if (tripFetchEnabled()) schedule(DVC_AVAILABILITY_CRON, 'dvc-availability', pullDvcAvailability)
 
-  void catchUpParkData().catch((error) => console.error('[cron:park-catch-up] failed:', error))
+  void settleWaitingData()
+    .then(catchUpParkData)
+    .catch((error) => console.error('[cron:park-catch-up] failed:', error))
 
   if (marketRateFetchEnabled()) {
     schedule(MARKET_RATE_CRON, 'market-rate', refreshMarketRate)
