@@ -67,6 +67,8 @@ import {
 import {
   balanceHistory,
   type BalanceHistory,
+  debtByMonth,
+  type DebtByMonth,
   parseResortingsPrices,
   RESORTINGS_SOURCE,
   rateSwings,
@@ -3829,6 +3831,21 @@ export class Engine {
       counts: ledger.countHistory,
       debts: debts.map((d) => ({ id: d.id, name: d.name })),
       debtHistory: ledger.debtHistory,
+    })
+  }
+
+  /**
+   * Debt besides the home and the cars, month by month (`debtByMonth` in
+   * `src/domain/debt-by-month.ts`): each month's end, every "Credit card or
+   * loan" debt added up, and the like-for-like change. Read from the event
+   * log; nothing is stored for it.
+   */
+  async debtByMonth(): Promise<DebtByMonth> {
+    const [ledger, debts] = await Promise.all([this.ledger(), this.listDebts()])
+    return debtByMonth({
+      debts: debts.map((d) => ({ id: d.id, name: d.name, category: d.category })),
+      steps: ledger.debtBalanceSteps,
+      today: this.today(),
     })
   }
 
