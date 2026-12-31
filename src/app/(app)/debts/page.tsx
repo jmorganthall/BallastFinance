@@ -199,8 +199,8 @@ export default async function DebtsPage({
               See how it has changed
             </Link>
             {' · '}
-            <Link href="/balances#debt-by-month" className="underline">
-              Cards and loans month by month
+            <Link href="/balances#debt-consumer" className="underline">
+              Consumer debt over time
             </Link>
           </p>
         </Card>
