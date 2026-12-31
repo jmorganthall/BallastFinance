@@ -64,6 +64,7 @@ const trip: Trip = {
   retiredAt: null,
   lockedOn: null,
   parkDaysWanted: null,
+  parkHopper: null,
 }
 
 const choices = (over: Partial<VariantChoices> = {}): VariantChoices => ({

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 /**
  * Ballast's own park data (PRD §16, D28-D29): the parsers on fixtures
  * written from each service's documented shape (none is reachable from the
@@ -10,6 +11,12 @@ import { describe, expect, it } from 'vitest'
 import {
   blendWeather,
   busynessFor,
+  CROWD_PARKS,
+  THEME_PARKS,
+  type TripPark,
+  measuredLevels,
+  parseParkyCrowds,
+  type BusynessSources,
   busynessStep,
   calendarMonth,
   yearStrip,
@@ -19,9 +26,16 @@ import {
   earliestClose,
   indexWaitHistory,
   monthBounds,
+  bestForecast,
   normalsForDates,
   normalsFromArchive,
   parseOpenMeteoDaily,
+  parseOpenMeteoRainRuns,
+  parseOpenMeteoRuns,
+  parseOpenMeteoTempRuns,
+  parseWeatherServiceHours,
+  weatherServiceHoursUrl,
+  rainChanceBetween,
   parseOpenMeteoSeasonal,
   parseQueueTimesParks,
   parseQueueTimesWaits,
@@ -31,6 +45,7 @@ import {
   shiftMonth,
   summariseWaits,
   waitHistoryToBusyness,
+  weatherBetween,
   type CrowdLevel,
   type ParkHours,
   type ParkWeather,
@@ -54,7 +69,90 @@ const weather = (date: string, horizon: ParkWeather['horizon'], highF: number, l
 const crowd = (date: string, park: CrowdLevel['park'], level: number, source = 'thrill_data', fetchedOn = TODAY): CrowdLevel => ({ destination: 'wdw', date, park, level, source, fetchedOn })
 
 describe('the weather', () => {
-  it('reads the Open-Meteo daily block to whole degrees and a whole percent, skipping a day with a null', () => {
+  it('averages every forecast run, by the day and by the hour, and never reads one alone', () => {
+    // Open-Meteo's real answer for two trip days, December 27, 2026: 31 American, 102 European and 21 Canadian runs.
+    const json: unknown = JSON.parse(readFileSync(new URL('./fixtures/open-meteo-runs-2026-12-27.json', import.meta.url), 'utf8'))
+    const read = parseOpenMeteoRuns(json)
+    expect(read.days.reason).toBeNull()
+    expect(read.rainReason).toBeNull()
+    expect(read.hourly.map((r) => [r.date, r.rainRuns.length])).toEqual([['2027-01-07', 154], ['2027-01-08', 154]])
+    // One run alone said a high of 81 on January 8; AccuWeather said 71.
+    expect(read.days.rows).toEqual([{ date: '2027-01-07', highF: 70, lowF: 57, precipChance: 52 }, { date: '2027-01-08', highF: 66, lowF: 55, precipChance: 41 }])
+    // Never warmer or wetter while a park is open than over the whole day.
+    read.hourly.forEach((h, i) => {
+      const open = weatherBetween(h, '09:00', '21:00')!
+      expect(open.highF).toBeLessThanOrEqual(read.days.rows[i]!.highF)
+      expect(open.precipChance!).toBeLessThanOrEqual(read.days.rows[i]!.precipChance!)
+    })
+  })
+
+  it('goes by the National Weather Service for the days it covers, and by the runs after that', () => {
+    const period = (date: string, h: number, temperature: number, value: number) => ({ startTime: `${date}T${String(h).padStart(2, '0')}:00:00-05:00`, temperature, temperatureUnit: 'F', probabilityOfPrecipitation: { value } })
+    const hoursOf = (date: string, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => period(date, from + i, from + i === 14 ? 70 : 60, from + i >= 15 ? 20 : 10))
+    const service = parseWeatherServiceHours({ properties: { periods: [...hoursOf('2026-12-27', 9, 23), ...hoursOf('2026-12-28', 0, 23), ...hoursOf('2026-12-29', 0, 20), ...hoursOf('2026-12-30', 0, 12)] } })
+    expect(service.reason).toBeNull()
+    // The last date stops at noon, before the high: not read.
+    expect(service.rows.map((r) => r.date)).toEqual(['2026-12-27', '2026-12-28', '2026-12-29'])
+    const dates = ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30']
+    const runs = {
+      days: dates.map((date) => ({ date, highF: 55, lowF: 50, precipChance: 90 })),
+      hourly: dates.map((date) => ({ date, tempsF: Array.from({ length: 24 }, () => 50), rainRuns: [], chances: null })),
+    }
+    const best = bestForecast(runs, service.rows)
+    expect(best.map((d) => [d.date, d.source, d.highF, d.lowF, d.precipChance])).toEqual([
+      ['2026-12-27', 'weather_gov', 70, 50, 20],
+      ['2026-12-28', 'weather_gov', 70, 60, 20],
+      ['2026-12-29', 'weather_gov', 70, 50, 20],
+      ['2026-12-30', 'open_meteo', 55, 50, 90],
+    ])
+    // A park open only in the morning has the morning's chance.
+    expect(weatherBetween(best[1]!.hourly, '08:00', '14:00')).toEqual({ highF: 70, precipChance: 10 })
+    // Hours gone by have no chance; the ones after its last hour keep the last it gave.
+    expect(best[0]!.hourly.chances!.slice(7, 10)).toEqual([0, 0, 10])
+    expect(best[2]!.hourly.chances!.slice(20)).toEqual([20, 20, 20, 20])
+    // Without the runs, only a date it covers whole.
+    expect(bestForecast({ days: [], hourly: [] }, service.rows).map((d) => d.date)).toEqual(['2026-12-28'])
+    expect(parseWeatherServiceHours('<html>').rows).toEqual([])
+    expect(weatherServiceHoursUrl({ properties: { forecastHourly: 'https://api.weather.gov/gridpoints/MLB/20,61/forecast/hourly' } })).toBe('https://api.weather.gov/gridpoints/MLB/20,61/forecast/hourly')
+    expect(weatherServiceHoursUrl({ properties: { forecastHourly: 'https://example.com/x' } })).toBeNull()
+  })
+
+  it('counts a day as wet at 0.03 inch, the amount that matches a rain gauge', () => {
+    const runs = (thousandths: number) => Array.from({ length: 10 }, () => Array.from({ length: 24 }, (_, h) => (h === 12 ? thousandths : 0)))
+    expect(rainChanceBetween(runs(29), 0, 24)).toBe(0)
+    expect(rainChanceBetween(runs(30), 0, 24)).toBe(100)
+  })
+
+  it('puts an hour of rain in the hour it fell, midnight in the day before, and leaves out a day with too few runs', () => {
+    const time = [...Array.from({ length: 24 }, (_, h) => `2026-09-27T${String(h).padStart(2, '0')}:00`), '2026-09-28T00:00', '2026-09-28T01:00']
+    // Stamped 10:00, so it fell from 9 to 10; stamped the next midnight, so from 11 at night.
+    const run = (wet: boolean) => time.map((t) => (wet && (t === '2026-09-27T10:00' || t === '2026-09-28T00:00') ? 0.02 : 0))
+    const series = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`precipitation_member${i}`, run(i < 3)]))
+    const read = parseOpenMeteoRainRuns({ hourly: { time, ...series } })
+    expect(read.rows.map((r) => r.date)).toEqual(['2026-09-27'])
+    expect(read.rows[0]!.rainRuns[0]!.flatMap((r, h) => (r > 0 ? [h] : []))).toEqual([9, 23])
+    expect(rainChanceBetween(read.rows[0]!.rainRuns, 0, 24)).toBe(30)
+    expect(parseOpenMeteoRainRuns({ hourly: { time, precipitation: run(true) } }).rows).toEqual([])
+    expect(parseOpenMeteoRainRuns({ error: true, reason: 'busy' }).reason).toBe('The rain service refused: busy.')
+    expect(parseOpenMeteoRainRuns('<html>').rows).toEqual([])
+  })
+
+  it('averages the runs at each hour, fills the one hour the clocks skip, and keeps a day whose rain is missing', () => {
+    const at = (date: string, skip?: number) => Array.from({ length: 24 }, (_, h) => h).filter((h) => h !== skip).map((h) => ({ t: `${date}T${String(h).padStart(2, '0')}:00`, f: 60 + h / 2 }))
+    const hours = [...at('2027-03-14', 2), ...at('2027-03-15').slice(0, 5)]
+    // Half the runs a degree under, half a degree over.
+    const temps = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`temperature_2m_member${i}`, hours.map((h) => h.f + (i % 2 ? 1 : -1))]))
+    const read = parseOpenMeteoRuns({ hourly: { time: hours.map((h) => h.t), ...temps } })
+    expect(read.days.rows).toEqual([{ date: '2027-03-14', highF: 72, lowF: 60, precipChance: null }])
+    expect(read.hourly[0]!.tempsF.slice(0, 5)).toEqual([60, 61, 61, 62, 62])
+    expect(read.hourly[0]!.tempsF).toHaveLength(24)
+    expect(read.rainReason).toMatch(/enough forecast runs/)
+    // A single run is not an average.
+    expect(parseOpenMeteoTempRuns({ hourly: { time: hours.map((h) => h.t), temperature_2m: hours.map((h) => h.f) } }).rows).toEqual([])
+    expect(parseOpenMeteoTempRuns({ daily: {} }).reason).toBe('The answer had no hourly block.')
+  })
+
+  it('reads the Open-Meteo daily block to whole degrees, skipping a day with a null, and never its wettest-hour chance of rain', () => {
     const json = {
       latitude: 28.375,
       daily_units: { temperature_2m_max: '°F' },
@@ -68,7 +166,7 @@ describe('the weather', () => {
     }
     expect(parseOpenMeteoDaily(json)).toEqual({
       rows: [
-        { date: '2026-09-27', highF: 91, lowF: 75, precipChance: 45 },
+        { date: '2026-09-27', highF: 91, lowF: 75, precipChance: null },
         // A low above the high is clamped to the high, not refused.
         { date: '2026-09-29', highF: 89, lowF: 89, precipChance: null },
       ],
@@ -373,6 +471,40 @@ describe('how busy, in order', () => {
     expect(busynessFor({ date, park: 'other', crowdLevels: [], waitHistory })).toMatchObject({ level: 10, source: 'wait_history', detail: '1 of 4 parks' })
   })
 
+  describe('every park on a day is read from one source', () => {
+    const all = (source: string, level: number, parks: readonly TripPark[] = CROWD_PARKS, on = date) => parks.map((p) => crowd(on, p, level, source))
+    const lastYear = measuredLevels(CROWD_PARKS.map((p) => crowd('2026-06-21', p, 6, 'queue_times', '2026-07-01')))
+    const said = (sources: BusynessSources, on = date) => CROWD_PARKS.map((park) => busynessFor({ ...sources, date: on, park })).map((b) => b && `${b.detail} ${b.source} ${b.level}`)
+
+    it('Parky for all seven, whatever else knows some of them', () => {
+      const sources = { crowdLevels: [...all('queue_times', 9, THEME_PARKS), ...all('parky', 4), ...all('thrill_data', 2)], waitHistory, measured: lastYear }
+      expect(said(sources)).toEqual(CROWD_PARKS.map(() => 'parky outlook 4'))
+      expect(busynessFor({ ...sources, date, park: 'other' })).toMatchObject({ level: 4, source: 'outlook' })
+    })
+
+    it("past Parky's days, last year for all seven and never a forecast for Disney's beside last year for Universal's", () => {
+      expect(said({ crowdLevels: all('queue_times', 9, THEME_PARKS), measured: lastYear })).toEqual(CROWD_PARKS.map(() => 'queue_times last_year 6'))
+      // Parky without one of the parks gives the day up rather than have that park filled from elsewhere.
+      expect(said({ crowdLevels: all('parky', 4, CROWD_PARKS.slice(1)), measured: lastYear })).toEqual(CROWD_PARKS.map(() => 'queue_times last_year 6'))
+    })
+
+    it('with nothing that knows them all, the source that knows most, and the rest stay blank', () => {
+      expect(said({ crowdLevels: [...all('queue_times', 9, THEME_PARKS), ...all('thrill_data', 2, ['epic_universe'])] })).toEqual([...THEME_PARKS.map(() => 'queue_times outlook 9'), null, null, null])
+    })
+
+    it('a level a person typed wins for its own park, and changes nothing at the others', () => {
+      expect(said({ crowdLevels: [...all('parky', 4), crowd(date, 'epcot', 1, 'typed')] })).toEqual(CROWD_PARKS.map((p) => (p === 'epcot' ? 'typed typed 1' : 'parky outlook 4')))
+    })
+  })
+
+  it("reads Parky's forecast as its API answered on 2026-12-27, and leaves out a day without a level", () => {
+    const day = (date: string, crowd_level: unknown) => ({ date, crowd_level, level_low: 2, level_high: 8, drivers: [{ label: 'Longer park hours', effect: 0.212 }], notes: [], generated_at: '2026-12-26T09:58:23.242Z' })
+    const answer = { schema_version: 1, park_id: 'universal-orlando-resort-epic-universe', days: [day('2027-01-04', 8), day('2027-01-05', 6), day('2027-01-06', null), day('2027-01-07', 11), day('2027-01-08', 6.5)], missing_dates: [], data_status: 'available' }
+    expect(parseParkyCrowds(answer, 'epic_universe')).toEqual({ rows: [{ date: '2027-01-04', park: 'epic_universe', level: 8 }, { date: '2027-01-05', park: 'epic_universe', level: 6 }], reason: null })
+    expect(parseParkyCrowds({ days: [] }, 'epcot')).toEqual({ rows: [], reason: 'Parky had no days for this park.' })
+    expect(parseParkyCrowds({ error: 'rate_limited' }, 'epcot').reason).toMatch(/list of days/)
+  })
+
   it('maps a level to one of five colour steps', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(busynessStep)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
     expect(busynessStep(6.4)).toBe(3)
@@ -496,7 +628,7 @@ describe('the calendar', () => {
     expect(strip[0]!.days.slice(13, 17).map((d) => d.start)).toEqual([null, 1, 5, null])
   })
 
-  it("a tapped day carries each park's own figure from its own best tier, beside the resort's one figure (D54)", () => {
+  it("a tapped day carries each park's own figure, a typed level over the day's one source, beside the resort's one figure (D54)", () => {
     const date = '2026-11-26'
     const month = calendarMonth({
       month: '2026-11',
@@ -508,7 +640,7 @@ describe('the calendar', () => {
           crowd(date, 'magic_kingdom', 9, 'thrill_data'),
           crowd(date, 'epcot', 5, 'thrill_data'),
           crowd(date, 'epcot', 3, 'typed'),
-          crowd(date, 'animal_kingdom', 7, 'queue_times'),
+          crowd(date, 'animal_kingdom', 7, 'thrill_data'),
         ],
       },
       daysOff: [],
@@ -521,7 +653,7 @@ describe('the calendar', () => {
       { park: 'magic_kingdom', busyness: { level: 9, source: 'crowd_level', detail: 'thrill_data', fetchedOn: TODAY } },
       { park: 'epcot', busyness: { level: 3, source: 'typed', detail: 'typed', fetchedOn: TODAY } },
       { park: 'hollywood_studios', busyness: null },
-      { park: 'animal_kingdom', busyness: { level: 7, source: 'outlook', detail: 'queue_times', fetchedOn: TODAY } },
+      { park: 'animal_kingdom', busyness: { level: 7, source: 'crowd_level', detail: 'thrill_data', fetchedOn: TODAY } },
     ])
     // The cell's one figure is still busynessFor for the resort: here the mean of the three parks known.
     expect(cell.busyness).toMatchObject({ level: 6.3, detail: '3 of 4 parks' })

@@ -550,6 +550,8 @@ export const trips = pgTable(
     lockedOn: date('locked_on'),
     /** null means: nobody has said how many Disney park days they want. */
     parkDaysWanted: integer('park_days_wanted'),
+    /** null means: nobody has said for this trip, so what the household usually buys stands in. */
+    parkHopper: boolean('park_hopper'),
   },
   (t) => [
     check('trips_park_days_wanted_in_range', sql`${t.parkDaysWanted} is null or ${t.parkDaysWanted} between 0 and 60`),
@@ -704,7 +706,7 @@ export const tripDays = pgTable(
       .references(() => trips.id, { onDelete: 'cascade' }),
     date: date('date').notNull(),
     park: tripParkEnum('park').notNull().default('rest'),
-    /** {notes, ropeDrop, parkChosen, restPlanned, alsoParks} -- alsoParks is where the day goes on to with Park Hopper, absent when nowhere; parkChosen (D32) is absent on rows from before it and reads as false, as restPlanned does unless the plan set a rest day. */
+    /** {notes, ropeDrop, parkChosen, locked, restPlanned, alsoParks} -- locked is a day a person said stays as it is, absent when not; alsoParks is where the day goes on to with Park Hopper, absent when nowhere; parkChosen (D32) is absent on rows from before it and reads as false, as restPlanned does unless the plan set a rest day. */
     plan: jsonb('plan').notNull().default(sql`'{"notes":"","ropeDrop":false}'::jsonb`),
     sort: integer('sort').notNull().default(0),
   },
@@ -1184,6 +1186,36 @@ export const parkWeather = pgTable(
   (t) => [
     uniqueIndex('park_weather_key_idx').on(t.destination, t.date, t.horizon),
     check('park_weather_precip_range', sql`${t.precipChance} is null or ${t.precipChance} between 0 and 100`),
+  ],
+)
+
+/**
+ * The forecast hour by hour, one row a date it reaches (about 15 days): the
+ * temperature at each hour from midnight, and the rain in each hour of every
+ * forecast run, in thousandths of an inch, the runs end to end (24 a run,
+ * none when the rain read failed). The chance of rain while a park is open
+ * is worked out from the runs on read, except on the days the National
+ * Weather Service gives its own, hour by hour (`chances`). Reference data
+ * like the weather.
+ */
+export const parkWeatherHours = pgTable(
+  'park_weather_hours',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    destination: text('destination').notNull().default('wdw'),
+    date: date('date').notNull(),
+    tempsF: integer('temps_f').array().notNull(),
+    rain: integer('rain').array().notNull(),
+    // null means: no forecaster gave a chance for the date, so it is worked out from the runs.
+    chances: integer('chances').array(),
+    source: text('source').notNull(),
+    fetchedOn: date('fetched_on').notNull(),
+  },
+  (t) => [
+    uniqueIndex('park_weather_hours_key_idx').on(t.destination, t.date),
+    check('park_weather_hours_a_day', sql`cardinality(${t.tempsF}) = 24`),
+    check('park_weather_hours_whole_runs', sql`cardinality(${t.rain}) % 24 = 0`),
+    check('park_weather_hours_chances_a_day', sql`${t.chances} is null or cardinality(${t.chances}) = 24`),
   ],
 )
 

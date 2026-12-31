@@ -11,19 +11,22 @@
  * is stored: busyness is derived on every read.
  *
  * HOW BUSY (D28). One function, busynessFor, answers for a date and a park,
- * and every screen and score reads through it. In order:
+ * and every screen and score reads through it. A level a person typed for
+ * that day and park always wins (D23). Past that, **every park on a date is
+ * read from one source, Disney's and Universal's alike**, because two sources
+ * side by side are two scales, and a forecast beside last year is no
+ * comparison at all. Each date takes the source that answers for the most of
+ * the seven parks, and between equals the one higher here:
  *
- *   1. a level a person typed for that day (crowd_levels, source "typed"):
- *      the household's own word, kept over anything fetched (D23);
- *   2. the forward outlook: Queue-Times' own forecast, park by park, about
- *      three months out (crowd_levels rows from the outlook source);
- *   3. the household's own wait history, scaled to 1-10 (below);
- *   4. a level a crowd-calendar parser read (crowd_levels, any other source);
- *   5. nothing.
+ *   1. Parky's forecast: all seven parks, 30 days out;
+ *   2. Queue-Times' forecast: Disney's four, about three months out;
+ *   3. the household's own wait history, scaled to 1-10 (below): Disney's four;
+ *   4. a level a crowd-calendar parser read;
+ *   5. what each park measured on the same weekday a year earlier: all seven.
  *
- * Each answer says which of these it is, so the screen can show its source
- * on tap. The resort as a whole on a date is the resort-wide figure a tier
- * gives (park "other"), else the mean of the theme parks that tier knows.
+ * A park the chosen source does not know is blank, never filled from another.
+ * Each answer says which source it is, so the screen can show it. The resort
+ * as a whole on a date is the mean of Disney's parks' own answers.
  *
  * WAIT HISTORY TO BUSYNESS. Queue-Times is polled every few minutes into
  * wait_observations. A day's figure for a park is the mean posted wait
@@ -37,7 +40,8 @@
  * fewer than WAIT_HISTORY_MIN_DAYS month-days of history, the ranks would
  * say little, so the history answers nothing and the next tier is asked.
  *
- * WEATHER. Three horizons from Open-Meteo: a forecast to 16 days, a
+ * WEATHER. Three horizons: a forecast to about 15 days (the National Weather
+ * Service for the first week, the average of Open-Meteo's runs after), a
  * sub-seasonal outlook to about six weeks, and the typical figures for the
  * date from ten years of archive, averaged per month-day here. For a date
  * the closest horizon wins, and the cell is marked with which one it was.
@@ -49,6 +53,7 @@ import { pickLevel, THEME_PARKS, isUniversalPark, UNIVERSAL_PARKS, TripPlanError
 import type { DayOffInput, Holiday } from './trip-when'
 import { outOfSchool, schoolYearSpans, type SchoolYearDay } from './school-year'
 import { stayWords, type DayPrice } from './night-cost'
+import { chanceOfRain, HOURS_IN_DAY, MIN_RUNS, rainChanceBetween, type HourlyWeather } from './park-hours-weather'
 
 // ---------------------------------------------------------------- facts
 
@@ -68,7 +73,7 @@ export interface ParkWeather {
   /** Whole degrees Fahrenheit. */
   highF: number
   lowF: number
-  /** 0-100, or nothing when the horizon does not say. */
+  /** 0-100, the chance of measurable rain at any time that day, or nothing when the horizon does not say. */
   precipChance: number | null
   horizon: WeatherHorizon
   source: string
@@ -125,7 +130,7 @@ export type BusynessSource = 'typed' | 'outlook' | 'wait_history' | 'crowd_level
 
 export const BUSYNESS_SOURCE_WORDS: Record<BusynessSource, string> = {
   typed: 'typed by you',
-  outlook: 'Queue-Times forecast',
+  outlook: 'forecast',
   wait_history: 'from our own wait history',
   crowd_level: 'crowd calendar',
   last_year: 'the same weekday last year, not a forecast',
@@ -140,8 +145,26 @@ export interface Busyness {
   fetchedOn: CivilDate | null
 }
 
-/** The source key the outlook is stored under in crowd_levels. */
+/** The source key Queue-Times' calendar is stored under in crowd_levels: its forecast, and what days gone by measured. */
 export const OUTLOOK_SOURCE = 'queue_times'
+
+/** The source key Parky's forecast is stored under in crowd_levels. */
+export const PARKY_SOURCE = 'parky'
+/** Parky's terms: one visible link on every page that shows its levels, or anything worked out from them. */
+export const PARKY_ATTRIBUTION = { text: 'Crowd forecast from Parky', url: 'https://parkypass.com/' }
+/** The seven parks by the names Parky's API takes. */
+export type CrowdPark = 'magic_kingdom' | 'epcot' | 'hollywood_studios' | 'animal_kingdom' | UniversalPark
+export const PARKY_PARKS: Record<CrowdPark, string> = {
+  magic_kingdom: 'magic-kingdom',
+  epcot: 'epcot',
+  hollywood_studios: 'hollywood-studios',
+  animal_kingdom: 'animal-kingdom',
+  universal_studios: 'universal-studios-florida',
+  islands_of_adventure: 'islands-of-adventure',
+  epic_universe: 'epic-universe',
+}
+/** Every park a day's one source is judged on. */
+export const CROWD_PARKS: readonly CrowdPark[] = ['magic_kingdom', 'epcot', 'hollywood_studios', 'animal_kingdom', 'universal_studios', 'islands_of_adventure', 'epic_universe']
 
 export const WAIT_HISTORY_MIN_DAYS = 14
 
@@ -149,6 +172,7 @@ export const QUEUE_TIMES_SOURCE = 'queue_times'
 export const QUEUE_TIMES_ATTRIBUTION = { text: 'Powered by Queue-Times.com', url: 'https://queue-times.com/en-US' }
 
 export const OPEN_METEO_SOURCE = 'open_meteo'
+export const WEATHER_SERVICE_SOURCE = 'weather_gov'
 export const THEMEPARKS_SOURCE = 'themeparks_wiki'
 
 /** The park names Queue-Times uses, as its list gave them on 2026-12-27. The names first shipped were guesses, and no park ever matched. */
@@ -364,7 +388,7 @@ function busynessFromWaits(index: WaitHistoryIndex, date: CivilDate, park: TripP
 
 /** Everything busynessFor can draw on, gathered once by the engine. */
 export interface BusynessSources {
-  /** Outlook rows (crowd_levels with the outlook source). */
+  /** Forecast rows (crowd_levels from Parky or Queue-Times). */
   outlook?: readonly CrowdLevel[]
   /** The household's own wait history, indexed; or the raw summaries. */
   waitHistory?: WaitHistoryIndex | readonly WaitDaySummary[]
@@ -513,50 +537,79 @@ function meanOfParks(answers: readonly (Busyness | null)[]): Busyness | null {
   return { level: Math.round(mean * 10) / 10, source: best.source, detail: `${found.length} of 4 parks`, fetchedOn: best.fetchedOn }
 }
 
+/** Crowd rows by date, indexed once an array: a year of seven parks is asked for thousands of times a page. */
+const rowsByDate = new WeakMap<readonly CrowdLevel[], ReadonlyMap<CivilDate, readonly CrowdLevel[]>>()
+const NO_ROWS: readonly CrowdLevel[] = []
+function rowsOn(levels: readonly CrowdLevel[] | undefined, date: CivilDate): readonly CrowdLevel[] {
+  if (!levels) return NO_ROWS
+  let index = rowsByDate.get(levels)
+  if (!index) {
+    const made = new Map<CivilDate, CrowdLevel[]>()
+    for (const l of levels) {
+      const day = made.get(l.date)
+      if (day) day.push(l)
+      else made.set(l.date, [l])
+    }
+    index = made
+    rowsByDate.set(levels, index)
+  }
+  return index.get(date) ?? NO_ROWS
+}
+
+const isForecast = (l: CrowdLevel) => l.source === PARKY_SOURCE || l.source === OUTLOOK_SOURCE
+
+/** Every park's answer on a date from the one source that knows the most of them; the order is at the top of the file. */
+function dayFromOneSource(date: CivilDate, crowd: readonly CrowdLevel[], outlook: readonly CrowdLevel[], sources: BusynessSources): ReadonlyMap<TripPark, Busyness> {
+  const index = sources.waitHistory instanceof Map ? sources.waitHistory : sources.waitHistory ? indexWaitHistory(sources.waitHistory) : null
+  const from = (rows: readonly CrowdLevel[], source: BusynessSource) => (p: TripPark) => {
+    const l = pickLevel(rows, date, p)
+    return l ? fromCrowd(l, source) : null
+  }
+  const kinds: ((p: TripPark) => Busyness | null)[] = [
+    from(outlook.filter((l) => l.source === PARKY_SOURCE), 'outlook'),
+    from(outlook.filter((l) => l.source !== PARKY_SOURCE), 'outlook'),
+    (p) => (index ? busynessFromWaits(index, date, p, sources.waitParkNames ?? QUEUE_TIMES_PARKS, sources.waitHistoryAsOf ?? null) : null),
+    from(crowd.filter((l) => l.source !== 'typed' && !isForecast(l)), 'crowd_level'),
+    (p) => (sources.measured ? sameDayLastYear(sources.measured, date, p) : null),
+  ]
+  let best: ReadonlyMap<TripPark, Busyness> = new Map()
+  for (const kind of kinds) {
+    const day = new Map<TripPark, Busyness>()
+    for (const p of CROWD_PARKS) {
+      const b = kind(p)
+      if (b) day.set(p, b)
+    }
+    if (day.size > best.size) best = day
+    if (best.size === CROWD_PARKS.length) break
+  }
+  return best
+}
+
 /**
- * The one answer to "how busy" for a date and a park (D28): the tiers in
- * the order at the top of the file, the first that knows wins, and the
- * answer says which it was. Park "other" is the resort as a whole: a
- * resort-wide figure a person typed or the outlook gave, else the mean of
- * each theme park's own answer (each from its best tier, so a typed level
- * for one park and a calendar's for another are averaged together, as a
- * person would), else a crowd calendar's resort-wide figure.
+ * The one answer to "how busy" for a date and a park (D28): a typed level,
+ * else that day's one source (the order at the top of the file), and the
+ * answer says which it was. Any other park is the resort as a whole: a
+ * resort-wide figure a person typed, else the mean of Disney's parks' own
+ * answers, else a resort-wide figure the forecast or a crowd calendar gave.
  */
 export function busynessFor(input: { date: CivilDate; park: TripPark } & BusynessSources): Busyness | null {
   const { date, park } = input
-  const crowd = input.crowdLevels ?? []
-  const typed = input.typed ?? crowd.filter((l) => l.source === 'typed')
-  const fetched = crowd.filter((l) => l.source !== 'typed' && l.source !== OUTLOOK_SOURCE)
-  const outlook = input.outlook ?? crowd.filter((l) => l.source === OUTLOOK_SOURCE)
-  const index = input.waitHistory instanceof Map ? input.waitHistory : input.waitHistory ? indexWaitHistory(input.waitHistory) : null
-  const parkNames = input.waitParkNames ?? QUEUE_TIMES_PARKS
-
-  const tiers: ((p: TripPark) => Busyness | null)[] = [
-    (p) => {
-      const l = pickLevel(typed, date, p)
-      return l ? fromCrowd(l, 'typed') : null
-    },
-    (p) => {
-      const l = pickLevel(outlook, date, p)
-      return l ? fromCrowd(l, 'outlook') : null
-    },
-    (p) => (index ? busynessFromWaits(index, date, p, parkNames, input.waitHistoryAsOf ?? null) : null),
-    (p) => {
-      const l = pickLevel(fetched, date, p)
-      return l ? fromCrowd(l, 'crowd_level') : null
-    },
-  ]
-  const lastYear = (p: TripPark) => (input.measured ? sameDayLastYear(input.measured, date, p) : null)
-  const own = (p: TripPark): Busyness | null => {
-    for (const tier of tiers) {
-      const hit = tier(p)
-      if (hit) return hit
-    }
-    return null
+  const crowd = rowsOn(input.crowdLevels, date)
+  const typed = input.typed ? rowsOn(input.typed, date) : crowd.filter((l) => l.source === 'typed')
+  const outlook = input.outlook ? rowsOn(input.outlook, date) : crowd.filter(isForecast)
+  const typedFor = (p: TripPark) => {
+    const l = pickLevel(typed, date, p)
+    return l ? fromCrowd(l, 'typed') : null
   }
-  // A Universal park never falls back to Disney's levels, and the resort-wide figure is Disney's.
-  if (THEME_PARKS.includes(park) || isUniversalPark(park)) return own(park) ?? lastYear(park)
-  return tiers[0]!('other') ?? tiers[1]!('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? tiers[3]!('other') ?? meanOfParks(THEME_PARKS.map(lastYear))
+  const day = dayFromOneSource(date, crowd, outlook, input)
+  const own = (p: TripPark): Busyness | null => typedFor(p) ?? day.get(p) ?? null
+  // The resort-wide figure is Disney's.
+  if (THEME_PARKS.includes(park) || isUniversalPark(park)) return own(park)
+  const whole = (rows: readonly CrowdLevel[], source: BusynessSource) => {
+    const l = pickLevel(rows, date, 'other')
+    return l ? fromCrowd(l, source) : null
+  }
+  return typedFor('other') ?? meanOfParks(THEME_PARKS.map(own)) ?? whole(outlook, 'outlook') ?? whole(crowd.filter((l) => l.source !== 'typed' && !isForecast(l)), 'crowd_level')
 }
 
 // ---------------------------------------------------------------- the calendar (D29)
@@ -829,11 +882,6 @@ export function yearStrip(input: {
   return months
 }
 
-/** The colour step for a level, 1 to 5: two levels a step on the green-to-red scale (--color-busy-1..5, D32), so it reads at a glance. */
-export function busynessStep(level: number): 1 | 2 | 3 | 4 | 5 {
-  return Math.max(1, Math.min(5, Math.ceil(Math.round(level) / 2))) as 1 | 2 | 3 | 4 | 5
-}
-
 export function dataAge(fetchedOn: CivilDate | null, today: CivilDate): string {
   if (!fetchedOn) return 'never fetched'
   const days = Math.max(0, compareDates(today, fetchedOn))
@@ -855,11 +903,13 @@ const finite = (v: unknown): number | null => (typeof v === 'number' && Number.i
 const civil = (v: unknown): CivilDate | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null)
 
 /**
- * Open-Meteo's daily block, forecast or archive alike:
- * {daily: {time: [...], temperature_2m_max: [...], temperature_2m_min: [...], precipitation_probability_max?: [...]}}.
+ * Open-Meteo's daily block, as the archive answers it:
+ * {daily: {time: [...], temperature_2m_max: [...], temperature_2m_min: [...]}}.
  * Temperatures are read as the unit that was asked for (Fahrenheit) and
  * rounded to whole degrees; a day with a null in either temperature is
- * skipped. Anything else is nothing with a reason.
+ * skipped. Anything else is nothing with a reason. The chance of rain is
+ * never read here: Open-Meteo's daily figure is the day's wettest single
+ * hour, not the day (parseOpenMeteoRainRuns reads the day).
  */
 export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
   if (!isRecord(json)) return { rows: [], reason: 'The weather service did not answer with JSON.' }
@@ -868,7 +918,6 @@ export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
   if (!isRecord(daily) || !Array.isArray(daily.time)) return { rows: [], reason: 'The answer had no daily block.' }
   const highs = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : []
   const lows = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min : []
-  const rain = Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max : null
   const rows: ParsedWeatherDay[] = []
   daily.time.forEach((t, i) => {
     const date = civil(t)
@@ -876,10 +925,186 @@ export function parseOpenMeteoDaily(json: unknown): Parsed<ParsedWeatherDay> {
     const low = finite(lows[i])
     if (!date || high === null || low === null) return
     if (high < -50 || high > 130 || low < -50 || low > 130) return
-    const chance = rain ? finite(rain[i]) : null
-    rows.push({ date, highF: wholeDegrees(high), lowF: wholeDegrees(Math.min(low, high)), precipChance: chance === null ? null : Math.max(0, Math.min(100, Math.round(chance))) })
+    rows.push({ date, highF: wholeDegrees(high), lowF: wholeDegrees(Math.min(low, high)), precipChance: null })
   })
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The daily block had no readable days.' }
+}
+
+/** An hourly answer's block, or why there is none. */
+function hourlyBlock(json: unknown, who: string): { block: Record<string, unknown>; times: unknown[] } | { reason: string } {
+  if (!isRecord(json)) return { reason: `The ${who} service did not answer with JSON.` }
+  if (typeof json.error !== 'undefined' && json.error) return { reason: `The ${who} service refused: ${typeof json.reason === 'string' ? json.reason : 'no reason given'}.` }
+  const hourly = json.hourly
+  if (!isRecord(hourly) || !Array.isArray(hourly.time)) return { reason: 'The answer had no hourly block.' }
+  return { block: hourly, times: hourly.time }
+}
+
+const hourOf = (v: unknown): number | null => {
+  const hour = typeof v === 'string' ? /T(\d{2}):00/.exec(v)?.[1] : undefined
+  return hour === undefined ? null : Number(hour)
+}
+
+/** A day may miss one hour and still be read: the hour the clocks skip, or the last one of the last day. */
+const HOURS_ENOUGH = HOURS_IN_DAY - 1
+
+/**
+ * The temperature over every forecast run, per date, from the same answer as
+ * the rain ({hourly: {time: [...], temperature_2m_member01_...: [...]}}).
+ * The high is the average of the runs' own highs, and the low of their lows;
+ * `tempsF` is their average at each hour, so a park's high over its open
+ * hours is never above the day's. One run alone is never read: past a week a
+ * single run said 81 where the average of 82 said 68 (January 8, 2027,
+ * checked December 27, 2026). A skipped hour takes the one before it.
+ */
+export function parseOpenMeteoTempRuns(json: unknown): Parsed<{ date: CivilDate; highF: number; lowF: number; tempsF: number[] }> {
+  const read = hourlyBlock(json, 'weather')
+  if ('reason' in read) return { rows: [], reason: read.reason }
+  const days = new Map<CivilDate, number[][]>()
+  for (const [key, series] of Object.entries(read.block)) {
+    if (!key.startsWith('temperature_2m') || !Array.isArray(series)) continue
+    const run = new Map<CivilDate, Map<number, number>>()
+    read.times.forEach((t, i) => {
+      const date = civil(t)
+      const hour = hourOf(t)
+      const temp = finite(series[i])
+      if (!date || hour === null || temp === null || temp < -50 || temp > 130) return
+      run.set(date, (run.get(date) ?? new Map<number, number>()).set(hour, temp))
+    })
+    for (const [date, byHour] of run) {
+      if (byHour.size < HOURS_ENOUGH) continue
+      const temps: number[] = []
+      for (let h = 0; h < HOURS_IN_DAY; h++) temps.push(byHour.get(h) ?? temps[h - 1] ?? byHour.get(h + 1) ?? 0)
+      days.set(date, [...(days.get(date) ?? []), temps])
+    }
+  }
+  const mean = (of: readonly number[]) => wholeDegrees(of.reduce((a, b) => a + b, 0) / of.length)
+  const rows = [...days].flatMap(([date, runs]) =>
+    runs.length < MIN_RUNS
+      ? []
+      : [{ date, highF: mean(runs.map((r) => Math.max(...r))), lowF: mean(runs.map((r) => Math.min(...r))), tempsF: Array.from({ length: HOURS_IN_DAY }, (_, h) => mean(runs.map((r) => r[h] ?? 0))) }],
+  )
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'No date had enough forecast runs to give a temperature.' }
+}
+
+/**
+ * Every forecast run's rain, hour by hour, from Open-Meteo's ensemble
+ * endpoint: the same forecast run many times over, one hourly series in
+ * inches a run (precipitation_member01_ncep_gefs05, ...), every model asked
+ * for together. A figure stamped 10:00 is the rain of the hour before it, so
+ * it is kept as the hour from 9, and one stamped midnight as the last hour of
+ * the day before. A run counts for a date only when it has the whole day.
+ *
+ * The chance of rain is worked out from these (rainChanceBetween), over the
+ * whole day or a park's open hours. The forecast endpoint's own figure is the
+ * chance in the day's wettest single hour, which reads far too dry: 18% on a
+ * day when half the runs had rain (January 5, 2027, checked December 27, 2026).
+ */
+export function parseOpenMeteoRainRuns(json: unknown): Parsed<{ date: CivilDate; rainRuns: number[][] }> {
+  const read = hourlyBlock(json, 'rain')
+  if ('reason' in read) return { rows: [], reason: read.reason }
+  const slots = read.times.map((t) => {
+    const date = civil(t)
+    const hour = hourOf(t)
+    if (!date || hour === null) return null
+    return hour === 0 ? { date: addDays(date, -1), hour: HOURS_IN_DAY - 1 } : { date, hour: hour - 1 }
+  })
+  const days = new Map<CivilDate, number[][]>()
+  for (const [key, series] of Object.entries(read.block)) {
+    if (!key.startsWith('precipitation') || !Array.isArray(series)) continue
+    const run = new Map<CivilDate, { hours: number[]; seen: Set<number> }>()
+    slots.forEach((slot, i) => {
+      const inches = finite(series[i])
+      if (!slot || inches === null) return
+      const day = run.get(slot.date) ?? { hours: Array<number>(HOURS_IN_DAY).fill(0), seen: new Set<number>() }
+      day.hours[slot.hour] = (day.hours[slot.hour] ?? 0) + Math.max(0, Math.round(inches * 1000))
+      day.seen.add(slot.hour)
+      run.set(slot.date, day)
+    })
+    for (const [date, day] of run) if (day.seen.size >= HOURS_ENOUGH) days.set(date, [...(days.get(date) ?? []), day.hours])
+  }
+  const rows = [...days].flatMap(([date, rainRuns]) => (rainRuns.length >= MIN_RUNS ? [{ date, rainRuns }] : []))
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'No date had enough forecast runs to give a chance of rain.' }
+}
+
+/** The forecast, day by day, from one answer holding every run's temperature and rain: the day's own figures, and the hours a park's are worked out from. A day without its rain runs says nothing about rain. */
+export function parseOpenMeteoRuns(json: unknown): { days: Parsed<ParsedWeatherDay>; hourly: HourlyWeather[]; rainReason: string | null } {
+  const temps = parseOpenMeteoTempRuns(json)
+  const rain = parseOpenMeteoRainRuns(json)
+  const runsOf = new Map(rain.rows.map((r) => [r.date, r.rainRuns]))
+  return {
+    days: { rows: temps.rows.map(({ date, highF, lowF }) => ({ date, highF, lowF, precipChance: rainChanceBetween(runsOf.get(date) ?? [], 0, HOURS_IN_DAY) })), reason: temps.reason },
+    hourly: temps.rows.map(({ date, tempsF }) => ({ date, tempsF, rainRuns: runsOf.get(date) ?? [], chances: null })),
+    rainReason: rain.reason,
+  }
+}
+
+/** One date of the National Weather Service's hourly forecast, holding only the hours it covers. */
+export interface WeatherServiceDay {
+  date: CivilDate
+  hours: ReadonlyMap<number, { tempF: number; chance: number }>
+}
+
+/** A date the forecast stops partway through still counts once it is past the afternoon, when the high comes. */
+const PAST_THE_HIGH = 18
+
+/** Where a point's hourly forecast is, from {properties: {forecastHourly}}; only ever an address of the service itself. */
+export function weatherServiceHoursUrl(json: unknown): string | null {
+  const url = isRecord(json) && isRecord(json.properties) ? json.properties.forecastHourly : null
+  return typeof url === 'string' && /^https:\/\/api\.weather\.gov\/gridpoints\/[A-Z]{3}\/\d+,\d+\/forecast\/hourly$/.test(url) ? url : null
+}
+
+/** The National Weather Service's hourly forecast: {properties: {periods: [{startTime, temperature, temperatureUnit, probabilityOfPrecipitation: {value}}]}}, times on the park's own clock. */
+export function parseWeatherServiceHours(json: unknown): Parsed<WeatherServiceDay> {
+  const periods = isRecord(json) && isRecord(json.properties) ? json.properties.periods : null
+  if (!Array.isArray(periods)) return { rows: [], reason: 'The National Weather Service did not answer with an hourly forecast.' }
+  const days = new Map<CivilDate, Map<number, { tempF: number; chance: number }>>()
+  for (const p of periods) {
+    if (!isRecord(p) || p.temperatureUnit !== 'F') continue
+    const date = civil(p.startTime)
+    const hour = hourOf(p.startTime)
+    const temp = finite(p.temperature)
+    const chance = isRecord(p.probabilityOfPrecipitation) ? finite(p.probabilityOfPrecipitation.value) : null
+    if (!date || hour === null || temp === null || chance === null || temp < -50 || temp > 130 || chance < 0 || chance > 100) continue
+    days.set(date, (days.get(date) ?? new Map<number, { tempF: number; chance: number }>()).set(hour, { tempF: wholeDegrees(temp), chance: Math.round(chance) }))
+  }
+  const rows = [...days].flatMap(([date, hours]) => (Math.max(...hours.keys()) >= PAST_THE_HIGH ? [{ date, hours }] : []))
+  return rows.length > 0 ? { rows, reason: null } : { rows, reason: 'The National Weather Service gave no whole day.' }
+}
+
+export interface ForecastDay extends ParsedWeatherDay {
+  source: string
+  hourly: HourlyWeather
+}
+
+/**
+ * The forecast Ballast keeps: the National Weather Service for the days it
+ * covers (about a week, set by forecasters who know the place), and the
+ * average of the runs after that. An hour it leaves out takes the runs'
+ * temperature; its chance is 0 when the hour has gone by, else the last it
+ * gave. A date with hours missing and no runs behind it is left out.
+ */
+export function bestForecast(runs: { days: readonly ParsedWeatherDay[]; hourly: readonly HourlyWeather[] }, service: readonly WeatherServiceDay[]): ForecastDay[] {
+  const kept = new Map<CivilDate, ForecastDay>()
+  const hourlyOf = new Map(runs.hourly.map((h) => [h.date, h]))
+  for (const day of runs.days) {
+    const hourly = hourlyOf.get(day.date)
+    if (hourly) kept.set(day.date, { ...day, source: OPEN_METEO_SOURCE, hourly })
+  }
+  for (const { date, hours } of service) {
+    const behind = hourlyOf.get(date)
+    if (hours.size < HOURS_IN_DAY && !behind) continue
+    const first = Math.min(...hours.keys())
+    const tempsF: number[] = []
+    const chances: number[] = []
+    for (let h = 0; h < HOURS_IN_DAY; h++) {
+      const said = hours.get(h)
+      tempsF.push(said ? said.tempF : behind?.tempsF[h] ?? 0)
+      chances.push(said ? said.chance : h < first ? 0 : chances[h - 1] ?? 0)
+    }
+    const hourly: HourlyWeather = { date, tempsF, rainRuns: behind?.rainRuns ?? [], chances }
+    kept.set(date, { date, highF: Math.max(...tempsF), lowF: Math.min(...tempsF), precipChance: chanceOfRain(hourly, 0, HOURS_IN_DAY), source: WEATHER_SERVICE_SOURCE, hourly })
+  }
+  return [...kept.values()].sort((a, b) => compareDates(a.date, b.date))
 }
 
 /**
@@ -1016,6 +1241,23 @@ export function parseQueueTimesCalendar(html: string, month: string, park: TripP
     rows.push({ date, park, level: Math.max(1, Math.min(10, Math.ceil(Number(percent[1]) / 10))) })
   }
   return rows.length > 0 ? { rows, reason: null } : { rows, reason: `The crowd calendar had no days for ${monthLabel(month)}.` }
+}
+
+/**
+ * Parky's forecast for one park: {days: [{date, crowd_level, ...}]}, a whole
+ * number from 1, among the park's quietest days, to 10, among its busiest. A
+ * day without one is left out.
+ */
+export function parseParkyCrowds(json: unknown, park: TripPark): Parsed<ParsedOutlookLevel> {
+  if (!isRecord(json) || !Array.isArray(json.days)) return { rows: [], reason: 'Parky did not answer with a list of days.' }
+  const byDate = new Map<CivilDate, ParsedOutlookLevel>()
+  for (const day of json.days) {
+    if (!isRecord(day) || typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date)) continue
+    const level = finite(day.crowd_level)
+    if (level === null || !Number.isInteger(level) || level < 1 || level > 10) continue
+    byDate.set(day.date, { date: day.date, park, level })
+  }
+  return byDate.size > 0 ? { rows: [...byDate.values()], reason: null } : { rows: [], reason: 'Parky had no days for this park.' }
 }
 
 /**
